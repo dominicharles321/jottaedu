@@ -44,7 +44,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
         <span
           className={`rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
             isDarkMode
-              ? 'bg-[#181A20] text-[#00D6C9]'
+              ? 'bg-[#16181D] text-[#00D6C9]'
               : 'bg-[#E1E8F8] text-[#2563EB]'
           }`}
         >
@@ -97,7 +97,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
               key={qIndex}
               className={`rounded-2xl border p-4 sm:p-5 ${
                 isDarkMode
-                  ? 'border-[#262B36] bg-[#14161B]'
+                  ? 'border-[#22252C] bg-[#0D0E12]'
                   : 'border-[#E4DFD3] bg-white'
               }`}
             >
@@ -123,7 +123,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                   const letter = String.fromCharCode(65 + optIndex);
 
                   let optionStyle = isDarkMode
-                    ? 'border-[#262B36] bg-[#181A20] text-[#E2E6ED] hover:border-[#3A4150]'
+                    ? 'border-[#22252C] bg-[#16181D] text-[#E2E6ED] hover:border-[#3A4150]'
                     : 'border-[#E4DFD3] bg-[#FAF7F0] text-[#1F242D] hover:border-[#CBD5E1]';
 
                   if (hasPicked) {
@@ -137,7 +137,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                         : 'border-[#DC2626]/40 bg-[#FEE2E2] text-[#111318]';
                     } else {
                       optionStyle = isDarkMode
-                        ? 'border-[#262B36] bg-[#14161B] text-[#6B7280] opacity-65'
+                        ? 'border-[#22252C] bg-[#0D0E12] text-[#6B7280] opacity-65'
                         : 'border-[#E4DFD3] bg-[#FAF7F0] text-[#6B7280] opacity-65';
                     }
                   }
@@ -199,7 +199,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                 <div
                   className={`mt-3 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
                     isDarkMode
-                      ? 'bg-[#181A20] text-[#A1A8B3]'
+                      ? 'bg-[#16181D] text-[#A1A8B3]'
                       : 'bg-[#EFECE4] text-[#4B5563]'
                   }`}
                 >

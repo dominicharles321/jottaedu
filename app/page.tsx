@@ -344,7 +344,7 @@ function YardPost({
   const isExpanded = expandedReplyIds.includes(message.id);
 
   return (
-    <article className={`rounded-xl border border-[#262B36] bg-[#1D2028] p-3 ${depth > 0 ? 'ml-3' : ''}`}>
+    <article className={`rounded-xl border border-[#22252C] bg-[#16181D] p-3 ${depth > 0 ? 'ml-3' : ''}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-xs font-extrabold text-[#F5F5F7]">@{message.nickname}</span>
@@ -391,7 +391,7 @@ function YardPost({
         </button>
       </div>
       {isExpanded && (
-        <div className="mt-3 space-y-2 border-l border-[#2E3442] pl-2">
+        <div className="mt-3 space-y-2 border-l border-[#22252C] pl-2">
           {message.replies.map((reply) => (
             <YardPost
               key={reply.id}
@@ -414,7 +414,7 @@ function YardPost({
               value={replyDrafts[message.id] ?? ''}
               onChange={(event) => onReplyDraftChange(message.id, event.target.value)}
               placeholder="Write a reply..."
-              className="min-w-0 flex-1 rounded-lg border border-[#2E3442] bg-[#14161B] px-3 py-2 text-xs text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
+              className="min-w-0 flex-1 rounded-lg border border-[#22252C] bg-[var(--bg-control)] px-3 py-2 text-xs text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
             />
             <button
               type="submit"
@@ -981,7 +981,7 @@ export default function HomePage() {
   return (
     <div data-theme={isDarkMode ? 'dark' : 'light'} className="min-h-screen bg-obsidian pb-24 text-[#F5F5F7]">
       {/* 1. Sticky Top Header */}
-      <header className="sticky top-0 z-30 bg-obsidian/90 backdrop-blur-md border-b border-[#232732] px-3.5 py-2.5 flex items-center justify-between">
+      <header className="sticky top-0 z-30 bg-obsidian/90 backdrop-blur-md border-b border-[#22252C] px-3.5 py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#00D6C9] to-[#2563EB] flex items-center justify-center shadow-sm relative">
             <BookOpen className="w-4 h-4 text-white" strokeWidth={2} />
@@ -993,7 +993,7 @@ export default function HomePage() {
           <button
             onClick={() => setShowSchoolModal(true)}
             aria-label={`Change campus, currently ${selectedSchool.short}`}
-            className="ml-1 flex items-center gap-1 px-3 py-1.5 bg-[#14161B] hover:bg-[#1D2028] border border-[#262B36] rounded-full text-xs font-bold text-[#F5F5F7] transition-colors"
+            className="ml-1 flex items-center gap-1 px-3 py-1.5 bg-[var(--bg-control)] hover:bg-[#16181D] border border-[#22252C] rounded-full text-xs font-bold text-[#F5F5F7] transition-colors"
           >
             <span>{selectedSchool.short}</span>
             <ChevronDown className="w-3 h-3 text-[#969BA7]" strokeWidth={2} />
@@ -1009,7 +1009,7 @@ export default function HomePage() {
             type="button"
             onClick={() => setIsDarkMode((current) => !current)}
             aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#262B36] bg-[#14161B] text-[#F5F5F7]"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#22252C] bg-[var(--bg-control)] text-[#F5F5F7]"
           >
             {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
           </button>
@@ -1025,7 +1025,7 @@ export default function HomePage() {
       {/* MAIN CONTAINER */}
       <main className="w-full sm:max-w-md mx-auto px-4 pt-3.5 space-y-4">
         {bootstrapWarning && (
-          <p role="status" className="rounded-xl border border-[#B6FF55]/30 bg-[#14161B] p-3 text-xs text-[#B6FF55]">
+          <p role="status" className="rounded-xl border border-[#B6FF55]/30 bg-[#0D0E12] p-3 text-xs text-[#B6FF55]">
             {bootstrapWarning}
           </p>
         )}
@@ -1033,7 +1033,7 @@ export default function HomePage() {
         {activeTab === 'home' && (
           <>
             {/* A. Carryover Shield + Founding Strip */}
-            <div className="p-3.5 bg-[#14161B] border border-[#262B36] rounded-2xl shadow-sm space-y-2.5">
+            <div className="p-3.5 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <Shield className="w-4 h-4 text-[#00D6C9]" strokeWidth={2} />
@@ -1060,7 +1060,7 @@ export default function HomePage() {
               {/* Tile 1: Fact or Cap 30s Game */}
               <button
                 onClick={() => setActiveTab('blitz')}
-                className={`text-left p-4 bg-[#14161B] text-[#F5F5F7] border rounded-2xl shadow-md relative overflow-hidden active:scale-[0.98] transition-transform ${blitzCompleted ? 'border-[#B6FF55]/40' : 'border-[#262B36]'}`}
+                className={`text-left p-4 bg-[#0D0E12] text-[#F5F5F7] border rounded-2xl shadow-md relative overflow-hidden active:scale-[0.98] transition-transform ${blitzCompleted ? 'border-[#B6FF55]/40' : 'border-[#22252C]'}`}
               >
                 <div className="flex items-center justify-between mb-2">
                   <span className="p-1.5 bg-[#B6FF55]/10 text-[#B6FF55] rounded-lg">
@@ -1104,7 +1104,7 @@ export default function HomePage() {
             </div>
 
             {/* C. Campus Wars Leaderboard Ticker */}
-            <div className="p-3.5 bg-[#14161B] border border-[#262B36] rounded-2xl shadow-sm">
+            <div className="p-3.5 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm">
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-1.5">
                   <Trophy className="w-4 h-4 text-[#F59E0B]" strokeWidth={2} />
@@ -1124,7 +1124,7 @@ export default function HomePage() {
                       className={`p-2 rounded-xl border text-center ${
                         isMine
                           ? 'bg-[#00D6C9]/5 border-[#00D6C9]'
-                          : 'bg-[#1D2028] border-[#262B36]'
+                          : 'bg-[#16181D] border-[#22252C]'
                       }`}
                     >
                       <span className="text-xs block font-black text-[#F5F5F7]">
@@ -1151,7 +1151,7 @@ export default function HomePage() {
             </div>
 
             {/* D. "The Yard" Live Campus Chat Preview */}
-            <div className="p-4 bg-[#14161B] border border-[#262B36] rounded-2xl shadow-sm space-y-3">
+            <div className="p-4 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[#B6FF55] animate-pulse" />
@@ -1195,7 +1195,7 @@ export default function HomePage() {
             </div>
 
             {/* E. 1-Tap Daily Campus Poll */}
-            <div className="p-4 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-2xl shadow-md space-y-3">
+            <div className="p-4 bg-[#0D0E12] border border-[#22252C] text-[#F5F5F7] rounded-2xl shadow-md space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#00D6C9] flex items-center gap-1.5">
                   <BarChart2 className="w-4 h-4" strokeWidth={2} />
@@ -1222,7 +1222,7 @@ export default function HomePage() {
                       className={`w-full text-left px-3 py-3 rounded-xl border text-sm relative overflow-hidden transition-all ${
                         picked
                           ? 'border-[#2563EB] bg-[#2563EB]/15 font-bold'
-                          : 'border-[#2E3442] bg-[#1D2028] hover:bg-[#262B36]'
+                          : 'border-[#22252C] bg-[#16181D] hover:bg-[#16181D]'
                       }`}
                     >
                       {pollChoice !== null && (
@@ -1243,7 +1243,7 @@ export default function HomePage() {
             </div>
 
             {/* F. Founding Offer + Quick Courses Preview */}
-            <div className="p-3 bg-[#14161B] border border-[#262B36] rounded-xl flex items-center justify-between">
+            <div className="p-3 bg-[#0D0E12] border border-[#22252C] rounded-xl flex items-center justify-between">
               <div>
                 <p className="font-heading text-xs font-extrabold text-[#F5F5F7]">Founding Semester Pass: <span className="tabular-nums">₦2,500</span></p>
                 <p className="text-xs text-[#969BA7]">Unlocks all courses, unlimited chat &amp; AI Coach</p>
@@ -1276,7 +1276,7 @@ export default function HomePage() {
               <button
                 onClick={() => setYardFilter('all')}
                 className={`flex-1 py-2.5 text-sm font-bold rounded-lg ${
-                  yardFilter === 'all' ? 'bg-[#14161B] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
+                  yardFilter === 'all' ? 'bg-[var(--bg-control)] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
                 }`}
               >
                 All Naija Campuses
@@ -1284,7 +1284,7 @@ export default function HomePage() {
               <button
                 onClick={() => setYardFilter('myschool')}
                 className={`flex-1 py-2.5 text-sm font-bold rounded-lg ${
-                  yardFilter === 'myschool' ? 'bg-[#14161B] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
+                  yardFilter === 'myschool' ? 'bg-[var(--bg-control)] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
                 }`}
               >
                 {selectedSchool.short} Only
@@ -1292,7 +1292,7 @@ export default function HomePage() {
               <button
                 onClick={() => setYardFilter('hot')}
                 className={`flex-1 py-2.5 text-sm font-bold rounded-lg ${
-                  yardFilter === 'hot' ? 'bg-[#14161B] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
+                  yardFilter === 'hot' ? 'bg-[var(--bg-control)] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
                 }`}
               >
                 Hot / Trending
@@ -1300,7 +1300,7 @@ export default function HomePage() {
             </div>
 
             {/* Compose Form */}
-            <form onSubmit={handleSendChat} className="bg-[#14161B] p-3 rounded-2xl border border-[#262B36] shadow-sm space-y-2">
+            <form onSubmit={handleSendChat} className="bg-[#0D0E12] p-3 rounded-2xl border border-[#22252C] shadow-sm space-y-2">
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1308,7 +1308,7 @@ export default function HomePage() {
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   placeholder={`Drop gist as @you_fresh (${selectedSchool.short})...`}
-                  className="flex-1 min-w-0 px-3 py-3 bg-[#1D2028] border border-[#2E3442] rounded-xl text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
+                  className="flex-1 min-w-0 px-3 py-3 bg-[#16181D] border border-[#22252C] rounded-xl text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
                 />
                 <button
                   type="submit"
@@ -1352,7 +1352,7 @@ export default function HomePage() {
         {activeTab === 'blitz' && (
           <div className="space-y-4">
             {blitzCompleted ? (
-              <div className="p-6 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-3xl shadow-xl space-y-4 text-center">
+              <div className="p-6 bg-[#0D0E12] border border-[#22252C] text-[#F5F5F7] rounded-3xl shadow-xl space-y-4 text-center">
                 <CheckCircle2 className="w-10 h-10 mx-auto text-[#B6FF55]" strokeWidth={2} />
                 <h2 className="font-heading text-xl font-extrabold">Done for the day</h2>
                 <p className="font-heading text-sm font-bold tabular-nums">
@@ -1373,7 +1373,7 @@ export default function HomePage() {
                   {copiedResult ? <Check className="w-4 h-4" strokeWidth={2} /> : <Share2 className="w-4 h-4" strokeWidth={2} />}
                   {copiedResult ? 'Copied!' : 'Share Score on WhatsApp'}
                 </button>
-                <section className="rounded-2xl border border-[#262B36] bg-[#1D2028] p-4 text-left">
+                <section className="rounded-2xl border border-[#22252C] bg-[#16181D] p-4 text-left">
                   <h3 className="font-heading text-sm font-bold text-[#F5F5F7]">Campus Rank Impact</h3>
                   <div className="mt-3 flex items-center justify-between gap-3">
                     <span className="text-sm font-bold text-[#00D6C9]">{selectedSchool.short}</span>
@@ -1385,7 +1385,7 @@ export default function HomePage() {
                     <span className="tabular-nums">{correctIds.length * 15}</span> points contributed today
                   </p>
                 </section>
-                <section className="rounded-2xl border border-[#262B36] bg-[#1D2028] p-4 text-left">
+                <section className="rounded-2xl border border-[#22252C] bg-[#16181D] p-4 text-left">
                   <h3 className="font-heading text-sm font-bold text-[#F5F5F7]">Today&apos;s Answer Breakdown</h3>
                   <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
                     {blitzCards
@@ -1393,7 +1393,7 @@ export default function HomePage() {
                       .map((card) => {
                         const wasCorrect = correctIds.includes(card.id);
                         return (
-                          <article key={card.id} className="rounded-xl border border-[#2E3442] bg-[#14161B] p-3">
+                          <article key={card.id} className="rounded-xl border border-[#22252C] bg-[#0D0E12] p-3">
                             <p className="text-xs leading-relaxed text-[#F5F5F7]">{card.statement}</p>
                             <p className="mt-2 flex items-center gap-1.5 text-xs font-bold text-[#00D6C9]">
                               {card.isFact ? (
@@ -1431,8 +1431,8 @@ export default function HomePage() {
                   </span>
                 </div>
 
-                <div className="p-6 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-3xl shadow-xl space-y-5">
-                  <span className="inline-block text-xs font-bold uppercase tracking-wider bg-[#1D2028] px-2.5 py-1 rounded-md text-[#969BA7]">
+                <div className="p-6 bg-[#0D0E12] border border-[#22252C] text-[#F5F5F7] rounded-3xl shadow-xl space-y-5">
+                  <span className="inline-block text-xs font-bold uppercase tracking-wider bg-[#16181D] px-2.5 py-1 rounded-md text-[#969BA7]">
                     {blitzCards[blitzIdx]?.tag}
                   </span>
 
@@ -1452,7 +1452,7 @@ export default function HomePage() {
                       <button
                         onClick={() => handleBlitzAnswer(false)}
                         disabled={blitzSubmitting}
-                        className="py-3.5 bg-[#1D2028] border border-[#FF5364]/50 text-[#FF5364] font-heading font-bold rounded-2xl text-sm active:scale-95 transition-all flex items-center justify-center gap-2"
+                        className="py-3.5 bg-[#16181D] border border-[#FF5364]/50 text-[#FF5364] font-heading font-bold rounded-2xl text-sm active:scale-95 transition-all flex items-center justify-center gap-2"
                       >
                         <X className="w-4 h-4" strokeWidth={2} /> CAP
                       </button>
@@ -1468,7 +1468,7 @@ export default function HomePage() {
                       <p className="text-sm font-bold">{blitzResult.msg}</p>
                       <button
                         onClick={nextBlitzCard}
-                        className="w-full py-2.5 bg-[#1D2028] border border-[#2E3442] text-[#F5F5F7] font-heading font-bold text-xs rounded-xl"
+                        className="w-full py-2.5 bg-[#16181D] border border-[#22252C] text-[#F5F5F7] font-heading font-bold text-xs rounded-xl"
                       >
                         {playedIds.length >= blitzCards.length
                           ? "Finish Today's Blitz →"
@@ -1486,7 +1486,7 @@ export default function HomePage() {
         {/* ================= COURSES TAB ================= */}
         {activeTab === 'courses' && (
           <div className="space-y-3.5">
-            <Link href="/cgpa" className="flex items-center justify-between gap-3 rounded-xl border border-[#262B36] bg-[#14161B] p-4 hover:border-[#00D6C9]/40">
+            <Link href="/cgpa" className="flex items-center justify-between gap-3 rounded-xl border border-[#22252C] bg-[#0D0E12] p-4 hover:border-[#00D6C9]/40">
               <span>
                 <span className="block font-heading text-sm font-bold text-[#F5F5F7]">CGPA Calculator</span>
                 <span className="mt-1 block text-xs text-[#969BA7]">Plan your semester results and target GPA.</span>
@@ -1501,7 +1501,7 @@ export default function HomePage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search courses or topics (e.g. GST 101, PUH)..."
-                className="w-full pl-10 pr-4 py-2.5 bg-[#1D2028] border border-[#2E3442] rounded-xl text-xs text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
+                className="w-full pl-10 pr-4 py-2.5 bg-[#16181D] border border-[#22252C] rounded-xl text-xs text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
               />
             </div>
 
@@ -1509,7 +1509,7 @@ export default function HomePage() {
               <button
                 onClick={() => setLevel('100')}
                 className={`flex-1 py-2.5 text-sm font-bold rounded-lg ${
-                  level === '100' ? 'bg-[#14161B] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
+                  level === '100' ? 'bg-[var(--bg-control)] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
                 }`}
               >
                 100 Level
@@ -1517,7 +1517,7 @@ export default function HomePage() {
               <button
                 onClick={() => setLevel('200')}
                 className={`flex-1 py-2.5 text-sm font-bold rounded-lg ${
-                  level === '200' ? 'bg-[#14161B] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
+                  level === '200' ? 'bg-[var(--bg-control)] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
                 }`}
               >
                 200 Level
@@ -1530,7 +1530,7 @@ export default function HomePage() {
 
             <div className="space-y-3">
               {filteredCourses.length === 0 && (
-                <div className="p-6 bg-[#14161B] border border-dashed border-[#2E3442] rounded-2xl text-center">
+                <div className="p-6 bg-[#0D0E12] border border-dashed border-[#22252C] rounded-2xl text-center">
                   <p className="font-heading text-sm font-bold text-[#F5F5F7]">No courses match &ldquo;{searchQuery}&rdquo;</p>
                   <p className="text-xs text-[#969BA7] mt-1">Try a course code like PUH 201 or switch level.</p>
                 </div>
@@ -1540,7 +1540,7 @@ export default function HomePage() {
                 <Link
                   href={course.id ? `/courses/${course.id}` : '/'}
                   key={course.code}
-                  className={`block p-4 bg-[#14161B] border border-[#262B36] rounded-2xl shadow-sm transition-colors ${
+                  className={`block p-4 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm transition-colors ${
                     course.isFree ? 'hover:border-[#00D6C9]' : ''
                   }`}
                 >
@@ -1564,14 +1564,14 @@ export default function HomePage() {
                         <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} /> Free Preview Inside
                       </span>
                     ) : (
-                      <span className="text-xs font-medium text-[#969BA7] bg-[#1D2028] px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
+                      <span className="text-xs font-medium text-[#969BA7] bg-[#16181D] px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
                         <Lock className="w-3.5 h-3.5" /> Pass Required
                       </span>
                     )}
                   </div>
                   <h3 className="font-heading font-bold text-base text-[#F5F5F7] mb-1 text-pretty">{course.title}</h3>
                   <p className="text-sm text-[#969BA7] mb-3 leading-relaxed">{course.description}</p>
-                  <div className="flex items-center justify-between text-sm pt-2.5 border-t border-[#262B36]">
+                  <div className="flex items-center justify-between text-sm pt-2.5 border-t border-[#22252C]">
                     <span className="text-[#969BA7]">
                       <span className="tabular-nums">{course.topicCount}</span> {course.topicCount === 1 ? 'Topic' : 'Topics'} • Quizzes
                     </span>
@@ -1592,7 +1592,7 @@ export default function HomePage() {
         {/* ================= PASS & PRICING TAB ================= */}
         {activeTab === 'pass' && (
           <div className="space-y-3.5">
-            <div className="p-5 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-2xl shadow-lg">
+            <div className="p-5 bg-[#0D0E12] border border-[#22252C] text-[#F5F5F7] rounded-2xl shadow-lg">
             <span className="text-xs font-bold uppercase tracking-widest text-[#00D6C9] tabular-nums">
               Founding Offer • {foundingSeatsLeft} of 100 seats left
               </span>
@@ -1602,7 +1602,7 @@ export default function HomePage() {
               </p>
             </div>
 
-            <section className="rounded-2xl border border-[#262B36] bg-[#14161B] p-4">
+            <section className="rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4">
               <h3 className="font-heading text-sm font-bold text-[#F5F5F7]">
                 Why ₦2,500 saves you ₦10,000+ this semester
               </h3>
@@ -1619,12 +1619,12 @@ export default function HomePage() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 border-t border-[#262B36] pt-3 text-xs text-[#969BA7]">
+              <p className="mt-3 border-t border-[#22252C] pt-3 text-xs text-[#969BA7]">
                 Cheaper than a single departmental handout (₦3,500+)
               </p>
             </section>
 
-            <div className="p-4 bg-[#14161B] border border-[#262B36] rounded-2xl shadow-sm space-y-2">
+            <div className="p-4 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-heading font-extrabold text-sm text-[#F5F5F7]">Semester Pass (150 Days)</span>
                 <div className="text-right">
@@ -1638,7 +1638,7 @@ export default function HomePage() {
               </button>
             </div>
 
-            <div className="p-4 bg-charcoal border border-[#262B36] rounded-2xl shadow-sm flex items-center justify-between">
+            <div className="p-4 bg-charcoal border border-[#22252C] rounded-2xl shadow-sm flex items-center justify-between">
               <div>
                 <p className="font-heading font-bold text-sm text-[#F5F5F7]">Monthly Pass (30 Days)</p>
                 <p className="text-xs text-[#969BA7]">Quick test &amp; assignment rescue</p>
@@ -1646,7 +1646,7 @@ export default function HomePage() {
               <span className="font-black text-sm text-[#F5F5F7] tabular-nums">₦1,200</span>
             </div>
 
-            <div className="p-4 bg-charcoal border border-[#262B36] rounded-2xl shadow-sm flex items-center justify-between">
+            <div className="p-4 bg-charcoal border border-[#22252C] rounded-2xl shadow-sm flex items-center justify-between">
               <div>
                 <p className="font-heading font-bold text-sm text-[#F5F5F7] flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-[#00D6C9]" /> Study Group (3–8 Friends)
@@ -1660,7 +1660,7 @@ export default function HomePage() {
       </main>
 
       {/* 2. Sticky Native-Feel Mobile Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 w-full bg-obsidian/95 backdrop-blur-md border-t border-[#232732]">
+      <nav className="fixed bottom-0 inset-x-0 z-30 w-full bg-obsidian/95 backdrop-blur-md border-t border-[#22252C]">
         <div className="w-full sm:max-w-md mx-auto px-2 py-1.5 flex items-center justify-around">
         <button
           onClick={() => setActiveTab('home')}
@@ -1718,8 +1718,8 @@ export default function HomePage() {
       {/* 3. School Selection Modal (Multi-School Architecture) */}
       {showSchoolModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
-          <div className="bg-[#14161B] border border-[#262B36] rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-3 max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-[#262B36] pb-2.5">
+          <div className="bg-[#0D0E12] border border-[#22252C] rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-3 max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#22252C] pb-2.5">
               <div>
                 <h3 className="font-heading font-extrabold text-base text-[#F5F5F7]">Choose Your Campus</h3>
                 <p className="text-xs text-[#969BA7]">Added by Admin • Earn points for your school</p>
@@ -1744,7 +1744,7 @@ export default function HomePage() {
                   className={`w-full text-left p-3 rounded-xl border flex items-center justify-between transition-all ${
                     selectedSchool.id === sch.id
                       ? 'border-[#00D6C9] bg-[#00D6C9]/5'
-                      : 'border-[#262B36] hover:bg-[#1D2028]'
+                      : 'border-[#22252C] hover:bg-[#16181D]'
                   }`}
                 >
                   <div>
@@ -1762,7 +1762,7 @@ export default function HomePage() {
       {/* 4. Snap Assignment Rescue Preview Modal */}
       {showCoachModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#14161B] border border-[#262B36] rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-3">
+          <div className="bg-[#0D0E12] border border-[#22252C] rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold uppercase tracking-wider text-[#00D6C9] flex items-center gap-1.5">
                 <Camera className="w-4 h-4" strokeWidth={2} /> Assignment Rescue
@@ -1784,13 +1784,13 @@ export default function HomePage() {
               onChange={(e) => setCoachText(e.target.value)}
               placeholder="e.g. Differentiate between active and passive disease surveillance..."
               rows={3}
-              className="w-full p-2.5 bg-[#1D2028] border border-[#2E3442] rounded-xl text-xs text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
+              className="w-full p-2.5 bg-[#16181D] border border-[#22252C] rounded-xl text-xs text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
             />
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => cameraInputRef.current?.click()} className="rounded-xl border border-[#2E3442] bg-[#1D2028] px-3 py-2.5 text-xs font-semibold text-[#F5F5F7]">
+              <button type="button" onClick={() => cameraInputRef.current?.click()} className="rounded-xl border border-[#22252C] bg-[#16181D] px-3 py-2.5 text-xs font-semibold text-[#F5F5F7]">
                 <Camera className="mr-1.5 inline h-4 w-4" strokeWidth={2} /> Take Photo
               </button>
-              <button type="button" onClick={() => uploadInputRef.current?.click()} className="rounded-xl border border-[#2E3442] bg-[#1D2028] px-3 py-2.5 text-xs font-semibold text-[#F5F5F7]">
+              <button type="button" onClick={() => uploadInputRef.current?.click()} className="rounded-xl border border-[#22252C] bg-[#16181D] px-3 py-2.5 text-xs font-semibold text-[#F5F5F7]">
                 <BookOpen className="mr-1.5 inline h-4 w-4" strokeWidth={2} /> Upload Image
               </button>
               <input
@@ -1812,7 +1812,7 @@ export default function HomePage() {
               />
             </div>
             {coachImageUrl && coachImage && (
-              <div className="rounded-xl border border-[#2E3442] bg-[#1D2028] p-2">
+              <div className="rounded-xl border border-[#22252C] bg-[#16181D] p-2">
                 <img src={coachImageUrl} alt={`Assignment image: ${coachImage.name}`} className="max-h-48 w-full rounded-lg object-contain" />
                 <p className="mt-1 truncate text-[11px] text-[#969BA7]">{coachImage.name}</p>
               </div>

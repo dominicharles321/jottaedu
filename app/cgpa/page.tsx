@@ -195,10 +195,10 @@ export default function CgpaPage() {
           : `You need a ${requiredGpa.toFixed(2)} GPA across your remaining units.`;
 
   return (
-    <main data-theme={isDarkMode ? 'dark' : 'light'} className="min-h-screen bg-[#090A0D] px-4 pb-12 pt-5 text-[#F5F5F7] sm:px-6">
+    <main data-theme={isDarkMode ? 'dark' : 'light'} className="min-h-screen bg-[#000000] px-4 pb-12 pt-5 text-[#F5F5F7] sm:px-6">
       <div className="mx-auto max-w-3xl">
         <header className="mb-6 flex items-center gap-3">
-          <Link href="/" aria-label="Back to Jotta home" className="rounded-xl border border-[#262B36] bg-[#14161B] p-2.5 text-[#C4C8D1]">
+          <Link href="/" aria-label="Back to Jotta home" className="rounded-xl border border-[#22252C] bg-[var(--bg-control)] p-2.5 text-[#C4C8D1]">
             <ArrowLeft className="h-5 w-5" strokeWidth={2} />
           </Link>
           <div className="min-w-0 flex-1">
@@ -209,20 +209,20 @@ export default function CgpaPage() {
             type="button"
             onClick={() => setIsDarkMode((prev) => !prev)}
             aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="rounded-xl border border-[#262B36] bg-[#14161B] p-2.5 text-[#F5F5F7]"
+            className="rounded-xl border border-[#22252C] bg-[var(--bg-control)] p-2.5 text-[#F5F5F7]"
           >
             {isDarkMode ? <Sun className="h-5 w-5" strokeWidth={2} /> : <Moon className="h-5 w-5" strokeWidth={2} />}
           </button>
           <Calculator className="h-6 w-6 text-[#B6FF55]" strokeWidth={2} />
         </header>
 
-        <section className="rounded-3xl border border-[#262B36] bg-[#14161B] p-4 sm:p-6">
+        <section className="rounded-3xl border border-[#22252C] bg-[#0D0E12] p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-heading text-base font-bold">Choose your grading scale</h2>
               <p className="mt-1 text-xs text-[#969BA7]">Enter a score from 0–100 or a letter grade.</p>
             </div>
-            <div className="flex rounded-xl bg-[#1D2028] p-1">
+            <div className="flex rounded-xl bg-[#16181D] p-1">
               {([5, 4] as const).map((value) => (
                 <button
                   key={value}
@@ -236,7 +236,7 @@ export default function CgpaPage() {
               ))}
             </div>
           </div>
-          <div className="mt-4 rounded-xl border border-[#262B36] bg-[#1D2028] p-3 text-xs leading-5 text-[#C4C8D1]">
+          <div className="mt-4 rounded-xl border border-[#22252C] bg-[#16181D] p-3 text-xs leading-5 text-[#C4C8D1]">
             {scale === 5
               ? 'A 70–100 · B 60–69 · C 50–59 · D 45–49 · E 40–44 · F 0–39'
               : 'A 90–100 · B 80–89 · C 70–79 · D 60–69 · F 0–59'}
@@ -249,7 +249,7 @@ export default function CgpaPage() {
             { label: 'Cumulative CGPA', value: formatGpa(cumulative.gpa), icon: GraduationCap },
             { label: 'Degree Class', value: degreeClass, icon: Check },
           ].map(({ label, value, icon: Icon }) => (
-            <div key={label} className="rounded-2xl border border-[#262B36] bg-[#14161B] p-4">
+            <div key={label} className="rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4">
               <p className="flex items-center gap-2 text-xs font-semibold text-[#969BA7]"><Icon className="h-4 w-4 text-[#00D6C9]" strokeWidth={2} />{label}</p>
               <p className="mt-2 font-heading text-lg font-bold tabular-nums text-[#F5F5F7]">{value}</p>
               {label === 'Cumulative CGPA' && (
@@ -267,7 +267,7 @@ export default function CgpaPage() {
         </div>
         <div className="mt-3 space-y-4">
           {semesters.map((semester, semesterIndex) => (
-            <section key={semester.id} className="rounded-2xl border border-[#262B36] bg-[#14161B] p-4">
+            <section key={semester.id} className="rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <h3 className="font-heading font-bold">{semester.title}</h3>
                 <span className="text-xs text-[#969BA7]">
@@ -284,14 +284,14 @@ export default function CgpaPage() {
               </div>
               <div className="space-y-3">
                 {semester.courses.map((course) => (
-                  <div key={course.id} className="grid grid-cols-2 gap-2 rounded-xl bg-[#1D2028] p-3 sm:grid-cols-[1.4fr_0.7fr_0.8fr_auto_auto] sm:items-end">
+                  <div key={course.id} className="grid grid-cols-2 gap-2 rounded-xl bg-[#16181D] p-3 sm:grid-cols-[1.4fr_0.7fr_0.8fr_auto_auto] sm:items-end">
                     <label className="col-span-2 text-[11px] font-semibold text-[#969BA7] sm:col-span-1">
                       Course Code
                       <input
                         value={course.code}
                         onChange={(event) => updateCourse(semester.id, course.id, { code: event.target.value })}
                         placeholder="e.g. GST 101"
-                        className="mt-1 w-full rounded-lg border border-[#343A47] bg-[#14161B] px-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#00D6C9] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#22252C] bg-[var(--bg-control)] px-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#00D6C9] focus:outline-none"
                       />
                     </label>
                     <label className="text-[11px] font-semibold text-[#969BA7]">
@@ -303,7 +303,7 @@ export default function CgpaPage() {
                         step="1"
                         value={course.units}
                         onChange={(event) => updateCourse(semester.id, course.id, { units: event.target.value })}
-                        className="mt-1 w-full rounded-lg border border-[#343A47] bg-[#14161B] px-3 py-2 text-sm tabular-nums text-[#F5F5F7] focus:border-[#00D6C9] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#22252C] bg-[var(--bg-control)] px-3 py-2 text-sm tabular-nums text-[#F5F5F7] focus:border-[#00D6C9] focus:outline-none"
                       />
                     </label>
                     <label className="text-[11px] font-semibold text-[#969BA7]">
@@ -313,7 +313,7 @@ export default function CgpaPage() {
                         onChange={(event) => updateCourse(semester.id, course.id, { grade: event.target.value })}
                         placeholder="e.g. 72 or A"
                         inputMode="decimal"
-                        className="mt-1 w-full rounded-lg border border-[#343A47] bg-[#14161B] px-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#00D6C9] focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-[#22252C] bg-[var(--bg-control)] px-3 py-2 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:border-[#00D6C9] focus:outline-none"
                       />
                     </label>
                     <label className="flex items-center gap-2 self-center text-xs text-[#C4C8D1]">
@@ -361,7 +361,7 @@ export default function CgpaPage() {
           ))}
         </div>
 
-        <section className="mt-6 rounded-2xl border border-[#262B36] bg-[#14161B] p-4 sm:p-5">
+        <section className="mt-6 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 sm:p-5">
           <div className="flex items-center gap-2">
             <Target className="h-5 w-5 text-[#B6FF55]" strokeWidth={2} />
             <h2 className="font-heading text-lg font-bold">Target GPA Planner</h2>
@@ -382,7 +382,7 @@ export default function CgpaPage() {
                   step="0.01"
                   value={planner[key]}
                   onChange={(event) => updatePlanner(key, event.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#343A47] bg-[#1D2028] px-3 py-2 text-sm tabular-nums text-[#F5F5F7] focus:border-[#00D6C9] focus:outline-none"
+                  className="mt-1 w-full rounded-lg border border-[#22252C] bg-[#16181D] px-3 py-2 text-sm tabular-nums text-[#F5F5F7] focus:border-[#00D6C9] focus:outline-none"
                 />
               </label>
             ))}
@@ -396,7 +396,7 @@ export default function CgpaPage() {
           This calculator uses common grading bands. Confirm your university&apos;s grading scale and degree-class rules with your department.
         </p>
 
-        <Link href="/" className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-[#262B36] bg-[#14161B] p-4 hover:border-[#00D6C9]/40">
+        <Link href="/" className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 hover:border-[#00D6C9]/40">
           <span>
             <span className="block font-heading text-sm font-bold text-[#F5F5F7]">Study smarter with Jotta</span>
             <span className="mt-1 block text-xs text-[#969BA7]">Try a free course topic and its practice quiz.</span>

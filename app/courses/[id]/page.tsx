@@ -104,14 +104,14 @@ export default function CoursePage() {
   return (
     <main
       data-theme={isDarkMode ? 'dark' : 'light'}
-      className="min-h-screen bg-[#090A0D] px-4 pb-12 pt-5 text-[#F5F5F7] sm:px-6"
+      className="min-h-screen bg-[#000000] px-4 pb-12 pt-5 text-[#F5F5F7] sm:px-6"
     >
       <div className="mx-auto max-w-3xl">
         <nav className="mb-6 flex items-start gap-3">
           <Link
             href="/"
             aria-label="Back to Jotta home"
-            className="rounded-xl border border-[#262B36] bg-[#14161B] p-2.5 text-[#C4C8D1]"
+            className="rounded-xl border border-[#22252C] bg-[var(--bg-control)] p-2.5 text-[#C4C8D1]"
           >
             <ArrowLeft className="h-5 w-5" strokeWidth={2} />
           </Link>
@@ -131,29 +131,29 @@ export default function CoursePage() {
             type="button"
             onClick={() => setIsDarkMode((prev) => !prev)}
             aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="rounded-xl border border-[#262B36] bg-[#14161B] p-2.5 text-[#F5F5F7]"
+            className="rounded-xl border border-[#22252C] bg-[var(--bg-control)] p-2.5 text-[#F5F5F7]"
           >
             {isDarkMode ? <Sun className="h-5 w-5" strokeWidth={2} /> : <Moon className="h-5 w-5" strokeWidth={2} />}
           </button>
           <Link
             href="/cgpa"
             aria-label="Open CGPA calculator"
-            className="rounded-xl border border-[#262B36] bg-[#14161B] p-2.5 text-[#00D6C9]"
+            className="rounded-xl border border-[#22252C] bg-[var(--bg-control)] p-2.5 text-[#00D6C9]"
           >
             <Calculator className="h-5 w-5" strokeWidth={2} />
           </Link>
         </nav>
 
         {loading ? (
-          <div role="status" className="rounded-2xl border border-[#262B36] bg-[#14161B] p-6 text-sm text-[#969BA7]">
+          <div role="status" className="rounded-2xl border border-[#22252C] bg-[#0D0E12] p-6 text-sm text-[#969BA7]">
             Loading published topics…
           </div>
         ) : error || !course ? (
-          <div role="alert" className="rounded-2xl border border-[#FF5364]/30 bg-[#14161B] p-6 text-sm text-[#FF8A96]">
+          <div role="alert" className="rounded-2xl border border-[#FF5364]/30 bg-[#0D0E12] p-6 text-sm text-[#FF8A96]">
             {error || 'Course not found.'}
           </div>
         ) : lockedTopic ? (
-          <section className="rounded-3xl border border-[#262B36] bg-[#14161B] p-6 sm:p-8">
+          <section className="rounded-3xl border border-[#22252C] bg-[#0D0E12] p-6 sm:p-8">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#B6FF55]/10 text-[#B6FF55]">
               <Lock className="h-6 w-6" strokeWidth={2} />
             </div>
@@ -162,7 +162,7 @@ export default function CoursePage() {
             <p className="mt-2 text-sm leading-6 text-[#969BA7]">
               Unlock the full {course.code} library with the Founding Semester Pass.
             </p>
-            <div className="mt-5 rounded-2xl border border-[#262B36] bg-[#1D2028] p-4">
+            <div className="mt-5 rounded-2xl border border-[#22252C] bg-[#16181D] p-4">
               <p className="font-heading text-lg font-bold tabular-nums text-[#F5F5F7]">
                 ₦2,500 <span className="font-sans text-sm font-medium text-[#969BA7]">for the semester</span>
               </p>
@@ -180,7 +180,7 @@ export default function CoursePage() {
               <button
                 type="button"
                 onClick={() => setLockedTopic(null)}
-                className="rounded-xl border border-[#313743] px-4 py-3 text-sm font-semibold text-[#C4C8D1]"
+                className="rounded-xl border border-[#22252C] px-4 py-3 text-sm font-semibold text-[#C4C8D1]"
               >
                 Back to topics
               </button>
@@ -189,24 +189,24 @@ export default function CoursePage() {
         ) : (
           <div className="space-y-5">
             {chapters.length === 0 ? (
-              <div className="rounded-2xl border border-[#262B36] bg-[#14161B] p-6 text-sm text-[#969BA7]">
+              <div className="rounded-2xl border border-[#22252C] bg-[#0D0E12] p-6 text-sm text-[#969BA7]">
                 No published topics are available for this course yet.
               </div>
             ) : (
               chapters.map(([chapter, topics]) => (
-                <section key={chapter} className="overflow-hidden rounded-2xl border border-[#262B36] bg-[#14161B]">
-                  <h2 className="border-b border-[#262B36] px-4 py-3 font-heading text-sm font-bold text-[#F5F5F7]">
+                <section key={chapter} className="overflow-hidden rounded-2xl border border-[#22252C] bg-[#0D0E12]">
+                  <h2 className="border-b border-[#22252C] px-4 py-3 font-heading text-sm font-bold text-[#F5F5F7]">
                     {chapter}
                   </h2>
-                  <div className="divide-y divide-[#262B36]">
+                  <div className="divide-y divide-[#22252C]">
                     {topics.map((topic) => (
                       <button
                         key={topic.id}
                         type="button"
                         onClick={() => openTopic(topic)}
-                        className="flex w-full items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-[#1D2028]"
+                        className="flex w-full items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-[#16181D]"
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1D2028] text-xs font-bold tabular-nums text-[#969BA7]">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#16181D] text-xs font-bold tabular-nums text-[#969BA7]">
                           {topic.order}
                         </span>
                         <span className="min-w-0 flex-1">

@@ -4,12 +4,13 @@
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #090a0d;
-  --bg-surface: #14161b;
-  --bg-muted: #181a20;
+  --bg-canvas: #000000;
+  --bg-surface: #0d0e12;
+  --bg-muted: #16181d;
+  --bg-control: #16181d;
   --text-primary: #f8fafc;
   --text-secondary: #a1a8b3;
-  --border-subtle: #262b36;
+  --border-subtle: #22252c;
   --accent-primary: #00d6c9;
   --accent-fact: #b6ff55;
 }
@@ -31,6 +32,7 @@ body {
   --bg-canvas: #faf7f0;
   --bg-surface: #ffffff;
   --bg-muted: #efece4;
+  --bg-control: #ffffff;
   --text-primary: #111318;
   --text-secondary: #4b5563;
   --border-subtle: #e4dfd3;
@@ -45,25 +47,31 @@ body {
 [data-theme='light'] [class~='bg-obsidian/90'],
 [data-theme='light'] [class~='bg-obsidian/95'],
 [data-theme='light'] [class~='bg-[#090A0D]'],
-[data-theme='light'] [class~='bg-[#090A0D]/90'] {
+[data-theme='light'] [class~='bg-[#090A0D]/90'],
+[data-theme='light'] [class~='bg-[#000000]'],
+[data-theme='light'] [class~='bg-[#000000]/90'] {
   background-color: #faf7f0;
 }
 
 /* Cards */
 [data-theme='light'] .bg-charcoal,
 [data-theme='light'] [class~='bg-[#14161B]'],
-[data-theme='light'] [class~='bg-[#14161B]/90'] {
+[data-theme='light'] [class~='bg-[#14161B]/90'],
+[data-theme='light'] [class~='bg-[#0D0E12]'],
+[data-theme='light'] [class~='bg-[#0D0E12]/90'] {
   background-color: #ffffff;
 }
 
 /* Muted Controls / Inputs / Pills */
 [data-theme='light'] .bg-elevated,
 [data-theme='light'] [class~='bg-[#1D2028]'],
+[data-theme='light'] [class~='bg-[#16181D]'],
 [data-theme='light'] [class~='bg-[#20232B]'] {
   background-color: #efece4;
 }
 
 [data-theme='light'] [class~='hover:bg-[#1D2028]']:hover,
+[data-theme='light'] [class~='hover:bg-[#16181D]']:hover,
 [data-theme='light'] [class~='hover:bg-[#262B36]']:hover {
   background-color: #e6e1d6;
 }
@@ -113,11 +121,14 @@ body {
 
 /* Borders */
 [data-theme='light'] [class~='border-[#262B36]'],
+[data-theme='light'] [class~='border-[#22252C]'],
+[data-theme='light'] [class~='border-[#262A33]'],
 [data-theme='light'] [class~='border-[#232732]'],
 [data-theme='light'] [class~='border-[#2E3442]'],
 [data-theme='light'] [class~='border-[#343A47]'],
 [data-theme='light'] [class~='border-[#313743]'],
-[data-theme='light'] [class~='divide-[#262B36]'] > :not([hidden]) ~ :not([hidden]) {
+[data-theme='light'] [class~='divide-[#262B36]'] > :not([hidden]) ~ :not([hidden]),
+[data-theme='light'] [class~='divide-[#22252C]'] > :not([hidden]) ~ :not([hidden]) {
   border-color: #e4dfd3;
 }
 

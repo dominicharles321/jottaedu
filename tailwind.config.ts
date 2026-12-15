@@ -9,10 +9,10 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        obsidian: '#090A0D',
-        charcoal: '#14161B',
-        elevated: '#1D2028',
-        borderDark: '#262B36',
+        obsidian: '#000000',
+        charcoal: '#0D0E12',
+        elevated: '#16181D',
+        borderDark: '#22252C',
         voltTeal: '#00D6C9',
         voltBlue: '#2563EB',
         acidLime: '#B6FF55',
