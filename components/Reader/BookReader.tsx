@@ -91,6 +91,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+  const [isAudioPaused, setIsAudioPaused] = useState(false);
   const [audioSpeed, setAudioSpeed] = useState(1.0);
   const [naturalPacing, setNaturalPacing] = useState(true);
   const speechRef = useRef<SpeechEngine | null>(null);
@@ -99,7 +100,12 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
     let active = true;
     setLoading(true);
     setError('');
+    setTopic(null);
     setCurrentPageIndex(0);
+    setIsBookmarked(false);
+    setIsAudioPaused(false);
+    setIsPlayingAudio(false);
+    speechRef.current?.stop();
 
     fetch(`/api/topics/${encodeURIComponent(topicId)}`, { cache: 'no-store' })
       .then(async (response) => {
@@ -116,9 +122,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           const saved = window.localStorage.getItem('jotta-bookmarks');
           if (saved) {
             const parsed = JSON.parse(saved) as Record<string, number>;
-            if (typeof parsed[topicId] === 'number') {
-              setIsBookmarked(true);
-            }
+            setIsBookmarked(typeof parsed?.[topicId] === 'number');
           }
         } catch {
           // Ignore malformed bookmark storage.
@@ -189,6 +193,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
   const stopAudio = () => {
     speechRef.current?.stop();
     setIsPlayingAudio(false);
+    setIsAudioPaused(false);
   };
 
   const goToPage = (index: number) => {
@@ -225,6 +230,14 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
     if (isPlayingAudio) {
       engine.pause();
       setIsPlayingAudio(false);
+      setIsAudioPaused(true);
+      return;
+    }
+
+    if (isAudioPaused) {
+      engine.resume();
+      setIsPlayingAudio(true);
+      setIsAudioPaused(false);
       return;
     }
 
@@ -238,12 +251,15 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
     engine.speak(speechText, {
       onEnd: () => {
         setIsPlayingAudio(false);
+        setIsAudioPaused(false);
       },
       onError: () => {
         setIsPlayingAudio(false);
+        setIsAudioPaused(false);
       },
     });
     setIsPlayingAudio(true);
+    setIsAudioPaused(false);
   };
 
   const renderBodyContent = (content: string, sectionHeading: string) => {
@@ -516,14 +532,27 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
   if (loading) {
     return (
       <div
+        data-theme={isDarkMode ? 'dark' : 'light'}
         className={`min-h-screen px-5 py-10 ${
           isDarkMode ? 'bg-[#090A0D] text-[#A1A8B3]' : 'bg-[#FAF7F0] text-[#4B5563]'
         }`}
       >
         <div className="mx-auto max-w-[40rem] space-y-4">
-          <div className="h-9 w-24 animate-pulse rounded-full bg-black/10 dark:bg-white/10" />
-          <div className="h-10 w-3/4 animate-pulse rounded-xl bg-black/10 dark:bg-white/10" />
-          <div className="h-40 w-full animate-pulse rounded-2xl bg-black/5 dark:bg-white/5" />
+          <div
+            className={`h-9 w-24 animate-pulse rounded-full ${
+              isDarkMode ? 'bg-[#181A20]' : 'bg-[#EFECE4]'
+            }`}
+          />
+          <div
+            className={`h-10 w-3/4 animate-pulse rounded-xl ${
+              isDarkMode ? 'bg-[#181A20]' : 'bg-[#EFECE4]'
+            }`}
+          />
+          <div
+            className={`h-40 w-full animate-pulse rounded-2xl ${
+              isDarkMode ? 'bg-[#14161B]' : 'bg-white'
+            }`}
+          />
         </div>
       </div>
     );
@@ -532,6 +561,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
   if (error || !topic) {
     return (
       <div
+        data-theme={isDarkMode ? 'dark' : 'light'}
         className={`min-h-screen px-5 py-10 ${
           isDarkMode ? 'bg-[#090A0D] text-[#F8FAFC]' : 'bg-[#FAF7F0] text-[#111318]'
         }`}
@@ -553,6 +583,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
   if (topic.locked) {
     return (
       <div
+        data-theme={isDarkMode ? 'dark' : 'light'}
         className={`min-h-screen px-5 py-10 ${
           isDarkMode ? 'bg-[#090A0D] text-[#F8FAFC]' : 'bg-[#FAF7F0] text-[#111318]'
         }`}
@@ -612,7 +643,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           isDarkMode ? 'bg-[#090A0D]/90' : 'bg-[#FAF7F0]/90'
         }`}
       >
-        <div className="mx-auto flex max-w-[40rem] items-center justify-between px-5 py-3.5">
+        <div className="mx-auto grid max-w-[40rem] grid-cols-[1fr_auto_1fr] items-center px-5 py-3.5">
           <button
             type="button"
             onClick={() => {
@@ -630,7 +661,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           </button>
 
           <span
-            className={`rounded-full px-4 py-1.5 font-heading text-xs font-bold tracking-wide ${
+            className={`justify-self-center rounded-full px-4 py-1.5 font-heading text-xs font-bold tracking-wide ${
               isDarkMode
                 ? 'border border-[#145356] bg-[#0D2426] text-[#00D6C9]'
                 : 'bg-[#E1E8F8] text-[#1E6BFF]'
@@ -639,7 +670,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             {topic.course.code}
           </span>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-self-end gap-2">
             <button
               type="button"
               onClick={toggleBookmark}
@@ -882,7 +913,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               <Play className="h-4 w-4" strokeWidth={2} />
             )}
             <span className="text-[10px] font-semibold">
-              {isPlayingAudio ? 'Pause' : 'Listen'}
+              {isPlayingAudio ? 'Pause' : isAudioPaused ? 'Resume' : 'Listen'}
             </span>
           </button>
 

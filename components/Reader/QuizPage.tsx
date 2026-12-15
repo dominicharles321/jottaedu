@@ -177,6 +177,24 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                 })}
               </div>
 
+              {hasPicked && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className={`mt-3 text-sm font-bold ${
+                    picked === item.answer
+                      ? isDarkMode
+                        ? 'text-[#B6FF55]'
+                        : 'text-[#15803D]'
+                      : isDarkMode
+                        ? 'text-[#FF7A88]'
+                        : 'text-[#B91C1C]'
+                  }`}
+                >
+                  {picked === item.answer ? 'Correct' : 'Incorrect'}
+                </p>
+              )}
+
               {hasPicked && item.why && (
                 <div
                   className={`mt-3 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${

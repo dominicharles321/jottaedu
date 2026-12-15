@@ -10,7 +10,10 @@ import {
   Plus,
   Target,
   Trash2,
+  Moon,
+  Sun,
 } from 'lucide-react';
+import { useAppTheme } from '@/components/ThemeProvider';
 
 type Scale = 4 | 5;
 
@@ -76,6 +79,7 @@ const gradePointsFromInput = (input: string, scale: Scale): number | null => {
 const formatGpa = (value: number | null) => (value === null ? '—' : value.toFixed(2));
 
 export default function CgpaPage() {
+  const { isDarkMode, setIsDarkMode } = useAppTheme();
   const [scale, setScale] = useState<Scale>(5);
   const [semesters, setSemesters] = useState<Semester[]>([
     { id: 'semester-1', title: 'Semester 1', courses: [makeCourse()] },
@@ -191,7 +195,7 @@ export default function CgpaPage() {
           : `You need a ${requiredGpa.toFixed(2)} GPA across your remaining units.`;
 
   return (
-    <main className="min-h-screen bg-[#090A0D] px-4 pb-12 pt-5 text-[#F5F5F7] sm:px-6">
+    <main data-theme={isDarkMode ? 'dark' : 'light'} className="min-h-screen bg-[#090A0D] px-4 pb-12 pt-5 text-[#F5F5F7] sm:px-6">
       <div className="mx-auto max-w-3xl">
         <header className="mb-6 flex items-center gap-3">
           <Link href="/" aria-label="Back to Jotta home" className="rounded-xl border border-[#262B36] bg-[#14161B] p-2.5 text-[#C4C8D1]">
@@ -201,6 +205,14 @@ export default function CgpaPage() {
             <p className="text-xs font-bold uppercase tracking-widest text-[#00D6C9]">Student tools</p>
             <h1 className="font-heading text-2xl font-bold">CGPA Calculator</h1>
           </div>
+          <button
+            type="button"
+            onClick={() => setIsDarkMode((prev) => !prev)}
+            aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="rounded-xl border border-[#262B36] bg-[#14161B] p-2.5 text-[#F5F5F7]"
+          >
+            {isDarkMode ? <Sun className="h-5 w-5" strokeWidth={2} /> : <Moon className="h-5 w-5" strokeWidth={2} />}
+          </button>
           <Calculator className="h-6 w-6 text-[#B6FF55]" strokeWidth={2} />
         </header>
 

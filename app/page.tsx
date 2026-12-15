@@ -1060,7 +1060,7 @@ export default function HomePage() {
               {/* Tile 1: Fact or Cap 30s Game */}
               <button
                 onClick={() => setActiveTab('blitz')}
-                className={`text-left p-4 bg-[#14161B] text-white border rounded-2xl shadow-md relative overflow-hidden active:scale-[0.98] transition-transform ${blitzCompleted ? 'border-[#B6FF55]/40' : 'border-[#262B36]'}`}
+                className={`text-left p-4 bg-[#14161B] text-[#F5F5F7] border rounded-2xl shadow-md relative overflow-hidden active:scale-[0.98] transition-transform ${blitzCompleted ? 'border-[#B6FF55]/40' : 'border-[#262B36]'}`}
               >
                 <div className="flex items-center justify-between mb-2">
                   <span className="p-1.5 bg-[#B6FF55]/10 text-[#B6FF55] rounded-lg">
@@ -1195,7 +1195,7 @@ export default function HomePage() {
             </div>
 
             {/* E. 1-Tap Daily Campus Poll */}
-            <div className="p-4 bg-[#14161B] border border-[#262B36] text-white rounded-2xl shadow-md space-y-3">
+            <div className="p-4 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-2xl shadow-md space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#00D6C9] flex items-center gap-1.5">
                   <BarChart2 className="w-4 h-4" strokeWidth={2} />
@@ -1352,7 +1352,7 @@ export default function HomePage() {
         {activeTab === 'blitz' && (
           <div className="space-y-4">
             {blitzCompleted ? (
-              <div className="p-6 bg-[#14161B] border border-[#262B36] text-white rounded-3xl shadow-xl space-y-4 text-center">
+              <div className="p-6 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-3xl shadow-xl space-y-4 text-center">
                 <CheckCircle2 className="w-10 h-10 mx-auto text-[#B6FF55]" strokeWidth={2} />
                 <h2 className="font-heading text-xl font-extrabold">Done for the day</h2>
                 <p className="font-heading text-sm font-bold tabular-nums">
@@ -1431,7 +1431,7 @@ export default function HomePage() {
                   </span>
                 </div>
 
-                <div className="p-6 bg-[#14161B] border border-[#262B36] text-white rounded-3xl shadow-xl space-y-5">
+                <div className="p-6 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-3xl shadow-xl space-y-5">
                   <span className="inline-block text-xs font-bold uppercase tracking-wider bg-[#1D2028] px-2.5 py-1 rounded-md text-[#969BA7]">
                     {blitzCards[blitzIdx]?.tag}
                   </span>
@@ -1592,7 +1592,7 @@ export default function HomePage() {
         {/* ================= PASS & PRICING TAB ================= */}
         {activeTab === 'pass' && (
           <div className="space-y-3.5">
-            <div className="p-5 bg-[#14161B] border border-[#262B36] text-white rounded-2xl shadow-lg">
+            <div className="p-5 bg-[#14161B] border border-[#262B36] text-[#F5F5F7] rounded-2xl shadow-lg">
             <span className="text-xs font-bold uppercase tracking-widest text-[#00D6C9] tabular-nums">
               Founding Offer • {foundingSeatsLeft} of 100 seats left
               </span>
