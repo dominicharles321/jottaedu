@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -12,9 +14,21 @@ export async function POST(req: Request) {
 
     const input = body as Record<string, unknown>;
     const content = String(input.content || '').trim();
-    const schoolShort = String(input.schoolShort || 'UNILAG').slice(0, 16);
-    const level = String(input.level || '100L').slice(0, 10);
-    const nickname = String(input.nickname || 'fresh_student').slice(0, 20);
+    const session = await getServerSession(authOptions);
+    const profile = session?.user?.id
+      ? await db.profile.findUnique({
+          where: { userId: session.user.id },
+          include: { school: { select: { shortName: true } } },
+        })
+      : null;
+    if (session?.user?.id && !profile) {
+      return NextResponse.json({ error: 'Complete your student profile before posting.' }, { status: 403 });
+    }
+    const schoolShort = profile
+      ? profile.school.shortName
+      : String(input.schoolShort || 'UNILAG').slice(0, 16);
+    const level = profile ? profile.level.replace(/^L/, '') + 'L' : String(input.level || '100L').slice(0, 10);
+    const nickname = profile ? profile.nickname : String(input.nickname || 'fresh_student').slice(0, 20);
     const parentId = input.parentId;
     if (parentId !== undefined && (typeof parentId !== 'string' || parentId.length > 64)) {
       return NextResponse.json({ error: 'Invalid reply target.' }, { status: 400 });
@@ -41,7 +55,15 @@ export async function POST(req: Request) {
     }
 
     const msg = await db.yardMessage.create({
-      data: { schoolShort, level, nickname, content, isFounding: false, parentId },
+      data: {
+        schoolShort,
+        level,
+        nickname,
+        content,
+        isFounding: profile?.isFoundingMember ?? false,
+        parentId,
+        ...(profile ? { userId: profile.userId } : {}),
+      },
     });
 
     return NextResponse.json({

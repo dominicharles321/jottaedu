@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
 
@@ -7,6 +9,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
+    const session = await getServerSession(authOptions);
     const dayKey = getJottaDayKey();
     const cookieStore = cookies();
     const voterKey = cookieStore.get('jotta_voter')?.value;
@@ -39,7 +42,7 @@ export async function GET() {
       }
     }
 
-    const [schools, courses, messages, blitzCards, confirmedSeats, poll] = await Promise.all([
+    const [schools, courses, messages, blitzCards, confirmedSeats, poll, signedInUser] = await Promise.all([
       db.school.findMany({ where: { isActive: true }, orderBy: { points: 'desc' } }),
       db.course.findMany({
         orderBy: { code: 'asc' },
@@ -76,6 +79,29 @@ export async function GET() {
         if (p) return p;
         return db.campusPoll.findFirst({ orderBy: { createdAt: 'desc' } });
       }),
+      session?.user?.id
+        ? db.user.findUnique({
+            where: { id: session.user.id },
+            select: {
+              id: true,
+              email: true,
+              role: true,
+              profile: {
+                select: {
+                  nickname: true,
+                  schoolId: true,
+                  school: { select: { shortName: true } },
+                  department: true,
+                  level: true,
+                  isFoundingMember: true,
+                  streakDays: true,
+                  carryoverShield: true,
+                  totalPoints: true,
+                },
+              },
+            },
+          })
+        : Promise.resolve(null),
     ]);
 
     const viewerKey = voterKey && voterKey.length <= 128 ? voterKey : null;
@@ -146,6 +172,27 @@ export async function GET() {
       foundingSeatsLeft: Math.max(0, 100 - confirmedSeats),
       blitzState,
       nextResetIso: getNextJottaResetIso(),
+      currentUser: signedInUser
+        ? {
+            id: signedInUser.id,
+            email: signedInUser.email,
+            role: signedInUser.role,
+            hasProfile: Boolean(signedInUser.profile),
+            profile: signedInUser.profile
+              ? {
+                  nickname: signedInUser.profile.nickname,
+                  schoolId: signedInUser.profile.schoolId,
+                  schoolShort: signedInUser.profile.school.shortName,
+                  department: signedInUser.profile.department,
+                  level: signedInUser.profile.level,
+                  isFoundingMember: signedInUser.profile.isFoundingMember,
+                  streakDays: signedInUser.profile.streakDays,
+                  carryoverShield: signedInUser.profile.carryoverShield,
+                  totalPoints: signedInUser.profile.totalPoints,
+                }
+              : null,
+          }
+        : null,
     });
   } catch (error) {
     console.error('Bootstrap error:', error);

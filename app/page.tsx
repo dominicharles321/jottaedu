@@ -1,7 +1,9 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { signIn, signOut, useSession } from 'next-auth/react';
 import { useAppTheme } from '@/components/ThemeProvider';
+import { OnboardingModal } from '@/components/OnboardingModal';
 import {
   BookOpen,
   Sparkles,
@@ -32,6 +34,8 @@ import {
   MessageCircle,
   Sun,
   Moon,
+  LogOut,
+  UserRound,
 } from 'lucide-react';
 
 type TabView = 'home' | 'yard' | 'blitz' | 'courses' | 'pass';
@@ -186,6 +190,23 @@ interface BootstrapData {
   blitzState: { playedIds: string[]; correctIds: string[] };
   nextResetIso: string;
   foundingSeatsLeft: number;
+  currentUser: {
+    id: string;
+    email: string;
+    role: 'STUDENT' | 'ADMIN';
+    hasProfile: boolean;
+    profile: {
+      nickname: string;
+      schoolId: string;
+      schoolShort: string;
+      department: string;
+      level: 'L100' | 'L200' | 'L300' | 'L400';
+      isFoundingMember: boolean;
+      streakDays: number;
+      carryoverShield: number;
+      totalPoints: number;
+    } | null;
+  } | null;
 }
 
 const DEFAULT_POLL: PollData = {
@@ -434,16 +455,20 @@ function YardPost({
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabView>('home');
   const { isDarkMode, setIsDarkMode } = useAppTheme();
+  const { data: session } = useSession();
   const [selectedSchool, setSelectedSchool] = useState<School>(SCHOOLS[0]);
   const [schools, setSchools] = useState<School[]>(SCHOOLS);
   const [showSchoolModal, setShowSchoolModal] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showCoachModal, setShowCoachModal] = useState(false);
   const [bootstrapWarning, setBootstrapWarning] = useState('');
   const [foundingSeatsLeft, setFoundingSeatsLeft] = useState(37);
+  const [currentUser, setCurrentUser] = useState<BootstrapData['currentUser']>(null);
+  const [bootstrapRevision, setBootstrapRevision] = useState(0);
 
   // Gamification state
   const [shieldPercent, setShieldPercent] = useState(34);
-  const [streakDays] = useState(4);
+  const [streakDays, setStreakDays] = useState(4);
   const [userPoints, setUserPoints] = useState(85);
 
   // Campus Poll state
@@ -479,7 +504,7 @@ export default function HomePage() {
 
   // Courses state
   const [courses, setCourses] = useState<Course[]>(COURSES);
-  const [level, setLevel] = useState<'100' | '200'>('100');
+  const [level, setLevel] = useState<'100' | '200' | '300' | '400'>('100');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Assignment Coach Demo
@@ -558,6 +583,7 @@ export default function HomePage() {
         if (!response.ok) throw new Error(`Bootstrap request failed (${response.status}).`);
         const data = (await response.json()) as BootstrapData;
         if (!active) return;
+        setCurrentUser(data.currentUser);
 
         const nextSchools = data.schools.map((school, index) => ({
           id: school.id,
@@ -568,9 +594,21 @@ export default function HomePage() {
         }));
         if (nextSchools.length > 0) {
           setSchools(nextSchools);
-          setSelectedSchool((current) =>
-            nextSchools.find((school) => school.short === current.short) ?? nextSchools[0]
-          );
+          setSelectedSchool((current) => {
+            const profileSchool = data.currentUser?.profile;
+            return (
+              nextSchools.find((school) => school.id === profileSchool?.schoolId) ??
+              nextSchools.find((school) => school.short === current.short) ??
+              nextSchools[0]
+            );
+          });
+        }
+        if (data.currentUser?.profile) {
+          const profile = data.currentUser.profile;
+          setLevel(profile.level.replace(/^L/, '') as '100' | '200' | '300' | '400');
+          setStreakDays(profile.streakDays);
+          setShieldPercent(profile.carryoverShield);
+          setUserPoints(profile.totalPoints);
         }
 
         setCourses(
@@ -657,7 +695,7 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [bootstrapRevision, session?.user?.id]);
 
   const handleVotePoll = async (idx: number) => {
     if (pollSubmitting) return;
@@ -1013,12 +1051,60 @@ export default function HomePage() {
           >
             {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
           </button>
-          <button
-            onClick={() => setActiveTab('pass')}
-            className="px-3 py-1.5 bg-[#F5F5F7] text-[#090A0D] text-xs font-semibold rounded-lg"
-          >
-            Sign In
-          </button>
+          {currentUser?.profile ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowAccountMenu((open) => !open)}
+                aria-expanded={showAccountMenu}
+                className="flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#090A0D]"
+              >
+                @{currentUser.profile.nickname}
+                <ChevronDown className="h-3 w-3" strokeWidth={2} />
+              </button>
+              {showAccountMenu && (
+                <div
+                  className={`absolute right-0 top-full z-50 mt-2 w-48 rounded-2xl border p-2 shadow-xl ${
+                    isDarkMode
+                      ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
+                      : 'border-[#E4DFD3] bg-[#FAF7F0] text-[#111318]'
+                  }`}
+                >
+                  <p className={`truncate px-3 py-2 text-xs ${isDarkMode ? 'text-[#969BA7]' : 'text-[#4B5563]'}`}>
+                    {currentUser.email}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAccountMenu(false);
+                      void signOut();
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
+                      isDarkMode
+                        ? 'text-[#F5F5F7] hover:bg-[#16181D]'
+                        : 'text-[#111318] hover:bg-[#EFECE4]'
+                    }`}
+                  >
+                    <LogOut className="h-4 w-4" strokeWidth={2} />
+                    Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : session ? (
+            <span className="max-w-28 truncate text-xs text-[#969BA7]">
+              {session.user?.email ?? 'Signed in'}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => signIn('google')}
+              className="flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#090A0D]"
+            >
+              <UserRound className="h-3.5 w-3.5" strokeWidth={2} />
+              Sign In
+            </button>
+          )}
         </div>
       </header>
 
@@ -1522,6 +1608,22 @@ export default function HomePage() {
               >
                 200 Level
               </button>
+              <button
+                onClick={() => setLevel('300')}
+                className={`flex-1 py-2.5 text-sm font-bold rounded-lg ${
+                  level === '300' ? 'bg-[var(--bg-control)] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
+                }`}
+              >
+                300 Level
+              </button>
+              <button
+                onClick={() => setLevel('400')}
+                className={`flex-1 py-2.5 text-sm font-bold rounded-lg ${
+                  level === '400' ? 'bg-[var(--bg-control)] text-[#F5F5F7] shadow-sm' : 'text-[#969BA7]'
+                }`}
+              >
+                400 Level
+              </button>
             </div>
 
             <p className="text-xs font-semibold text-[#969BA7]" aria-live="polite">
@@ -1833,6 +1935,14 @@ export default function HomePage() {
             )}
           </div>
         </div>
+      )}
+
+      {currentUser && !currentUser.hasProfile && (
+        <OnboardingModal
+          schools={schools}
+          isDarkMode={isDarkMode}
+          onComplete={() => setBootstrapRevision((revision) => revision + 1)}
+        />
       )}
     </div>
   );
