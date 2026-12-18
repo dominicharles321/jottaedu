@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAppTheme } from '@/components/ThemeProvider';
+import { DeviceLockCard } from '@/components/DeviceLockCard';
 import { initSpeechEngine, type SpeechEngine } from '@/lib/reader/listenEngine';
 import {
   extractTopicSubtitle,
@@ -44,6 +45,9 @@ interface TopicPayload {
   chapter: string;
   isFreePreview: boolean;
   verifiedBy: string | null;
+  lockReason?: 'DEVICE_LOCKED' | 'PASS_REQUIRED';
+  movesUsed?: number;
+  movesRemaining?: number;
   content?: string;
   gistSummary?: string | null;
   sources?: unknown;
@@ -599,6 +603,14 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             <ChevronLeft className="h-4 w-4" strokeWidth={2} />
             Back
           </button>
+          {topic.lockReason === 'DEVICE_LOCKED' ? (
+            <DeviceLockCard
+              isDarkMode={isDarkMode}
+              movesUsed={topic.movesUsed ?? 0}
+              movesRemaining={topic.movesRemaining ?? 0}
+              onMoved={() => window.location.reload()}
+            />
+          ) : (
           <div
             className={`rounded-3xl border p-6 ${
               isDarkMode ? 'border-[#22252C] bg-[#0D0E12]' : 'border-[#E4DFD3] bg-white'
@@ -623,6 +635,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               View Semester Pass
             </button>
           </div>
+          )}
         </div>
       </div>
     );

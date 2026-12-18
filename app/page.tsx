@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { signIn, signOut, useSession } from 'next-auth/react';
 import { useAppTheme } from '@/components/ThemeProvider';
 import { OnboardingModal } from '@/components/OnboardingModal';
+import { DeviceLockCard } from '@/components/DeviceLockCard';
 import {
   BookOpen,
   Sparkles,
@@ -195,6 +196,14 @@ interface BootstrapData {
     email: string;
     role: 'STUDENT' | 'ADMIN';
     hasProfile: boolean;
+    passStatus: {
+      hasActivePass: boolean;
+      plan: 'MONTHLY' | 'SEMESTER' | 'STUDY_GROUP' | null;
+      until: string | null;
+      deviceLocked: boolean;
+      movesUsed: number | null;
+      movesRemaining: number | null;
+    };
     profile: {
       nickname: string;
       schoolId: string;
@@ -1694,6 +1703,14 @@ export default function HomePage() {
         {/* ================= PASS & PRICING TAB ================= */}
         {activeTab === 'pass' && (
           <div className="space-y-3.5">
+            {currentUser?.passStatus.deviceLocked && (
+              <DeviceLockCard
+                isDarkMode={isDarkMode}
+                movesUsed={currentUser.passStatus.movesUsed ?? 0}
+                movesRemaining={currentUser.passStatus.movesRemaining ?? 0}
+                onMoved={() => setBootstrapRevision((revision) => revision + 1)}
+              />
+            )}
             <div className="p-5 bg-[#0D0E12] border border-[#22252C] text-[#F5F5F7] rounded-2xl shadow-lg">
             <span className="text-xs font-bold uppercase tracking-widest text-[#00D6C9] tabular-nums">
               Founding Offer • {foundingSeatsLeft} of 100 seats left

@@ -15,6 +15,7 @@ import {
   Sun,
 } from 'lucide-react';
 import BookReader from '@/components/Reader/BookReader';
+import { DeviceLockCard } from '@/components/DeviceLockCard';
 import { useAppTheme } from '@/components/ThemeProvider';
 
 interface CourseTopic {
@@ -32,6 +33,8 @@ interface CourseDetails {
   code: string;
   title: string;
   topics: CourseTopic[];
+  hasActivePass: boolean;
+  deviceLocked: { movesUsed: number; movesRemaining: number } | null;
 }
 
 export default function CoursePage() {
@@ -88,7 +91,7 @@ export default function CoursePage() {
   }, [course]);
 
   const openTopic = (topic: CourseTopic) => {
-    if (topic.isFreePreview) {
+    if (topic.isFreePreview || course?.hasActivePass) {
       setLockedTopic(null);
       setSelectedTopicId(topic.id);
     } else {
@@ -153,6 +156,23 @@ export default function CoursePage() {
             {error || 'Course not found.'}
           </div>
         ) : lockedTopic ? (
+          course.deviceLocked ? (
+            <div className="space-y-4">
+              <DeviceLockCard
+                isDarkMode={isDarkMode}
+                movesUsed={course.deviceLocked.movesUsed}
+                movesRemaining={course.deviceLocked.movesRemaining}
+                onMoved={() => window.location.reload()}
+              />
+              <button
+                type="button"
+                onClick={() => setLockedTopic(null)}
+                className="rounded-xl border border-[#22252C] px-4 py-3 text-sm font-semibold text-[#C4C8D1]"
+              >
+                Back to topics
+              </button>
+            </div>
+          ) : (
           <section className="rounded-3xl border border-[#22252C] bg-[#0D0E12] p-6 sm:p-8">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#B6FF55]/10 text-[#B6FF55]">
               <Lock className="h-6 w-6" strokeWidth={2} />
@@ -186,6 +206,7 @@ export default function CoursePage() {
               </button>
             </div>
           </section>
+          )
         ) : (
           <div className="space-y-5">
             {chapters.length === 0 ? (

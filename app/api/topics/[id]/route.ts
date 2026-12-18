@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,19 +32,40 @@ export async function GET(
       return NextResponse.json({ error: 'Topic not found.' }, { status: 404 });
     }
 
-    if (!topic.isFreePreview) {
+    if (topic.isFreePreview) {
+      return NextResponse.json({ locked: false, ...topic });
+    }
+
+    const metadata = {
+      id: topic.id,
+      title: topic.title,
+      chapter: topic.chapter,
+      isFreePreview: false,
+      verifiedBy: topic.verifiedBy,
+      course: topic.course,
+    };
+    const session = await getServerSession(authOptions);
+    const accessCheck = session?.user?.id
+      ? await checkUserAccessAndDevice(session.user.id)
+      : { hasActivePass: false as const, status: 'NO_PASS' as const };
+
+    if (accessCheck.status === 'OK') {
+      const response = NextResponse.json({ locked: false, ...topic });
+      if (accessCheck.setDeviceId) setDeviceCookie(response, accessCheck.setDeviceId);
+      return response;
+    }
+
+    if (accessCheck.status === 'DEVICE_LOCKED') {
       return NextResponse.json({
         locked: true,
-        id: topic.id,
-        title: topic.title,
-        chapter: topic.chapter,
-        isFreePreview: false,
-        verifiedBy: topic.verifiedBy,
-        course: topic.course,
+        lockReason: 'DEVICE_LOCKED',
+        movesUsed: accessCheck.movesUsed,
+        movesRemaining: accessCheck.movesRemaining,
+        ...metadata,
       });
     }
 
-    return NextResponse.json({ locked: false, ...topic });
+    return NextResponse.json({ locked: true, lockReason: 'PASS_REQUIRED', ...metadata });
   } catch (error) {
     console.error('Topic lookup error:', error);
     return NextResponse.json({ error: 'Could not load topic.' }, { status: 500 });

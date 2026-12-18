@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
 
 export const dynamic = 'force-dynamic';
@@ -42,7 +43,16 @@ export async function GET() {
       }
     }
 
-    const [schools, courses, messages, blitzCards, confirmedSeats, poll, signedInUser] = await Promise.all([
+    const [
+      schools,
+      courses,
+      messages,
+      blitzCards,
+      confirmedSeats,
+      poll,
+      signedInUser,
+      passCheck,
+    ] = await Promise.all([
       db.school.findMany({ where: { isActive: true }, orderBy: { points: 'desc' } }),
       db.course.findMany({
         orderBy: { code: 'asc' },
@@ -102,6 +112,9 @@ export async function GET() {
             },
           })
         : Promise.resolve(null),
+      session?.user?.id
+        ? checkUserAccessAndDevice(session.user.id)
+        : Promise.resolve({ hasActivePass: false as const, status: 'NO_PASS' as const }),
     ]);
 
     const viewerKey = voterKey && voterKey.length <= 128 ? voterKey : null;
@@ -133,7 +146,7 @@ export async function GET() {
       };
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       schools,
       courses: courses.map(({ _count, ...course }) => ({
         ...course,
@@ -178,6 +191,24 @@ export async function GET() {
             email: signedInUser.email,
             role: signedInUser.role,
             hasProfile: Boolean(signedInUser.profile),
+            passStatus: {
+              hasActivePass: passCheck.hasActivePass,
+              plan: passCheck.status === 'NO_PASS' ? null : passCheck.access.plan,
+              until: passCheck.status === 'NO_PASS' ? null : passCheck.access.until,
+              deviceLocked: passCheck.status === 'DEVICE_LOCKED',
+              movesUsed:
+                passCheck.status === 'NO_PASS'
+                  ? null
+                  : passCheck.status === 'DEVICE_LOCKED'
+                    ? passCheck.movesUsed
+                    : passCheck.access.movesUsed,
+              movesRemaining:
+                passCheck.status === 'NO_PASS'
+                  ? null
+                  : passCheck.status === 'DEVICE_LOCKED'
+                    ? passCheck.movesRemaining
+                    : Math.max(0, 2 - passCheck.access.movesUsed),
+            },
             profile: signedInUser.profile
               ? {
                   nickname: signedInUser.profile.nickname,
@@ -194,6 +225,10 @@ export async function GET() {
           }
         : null,
     });
+    if (passCheck.status === 'OK' && passCheck.setDeviceId) {
+      setDeviceCookie(response, passCheck.setDeviceId);
+    }
+    return response;
   } catch (error) {
     console.error('Bootstrap error:', error);
     return NextResponse.json({ error: 'Database unavailable' }, { status: 500 });
