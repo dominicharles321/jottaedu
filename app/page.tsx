@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { signIn, signOut, useSession } from 'next-auth/react';
 import { useAppTheme } from '@/components/ThemeProvider';
 import { OnboardingModal } from '@/components/OnboardingModal';
-import { DeviceLockCard } from '@/components/DeviceLockCard';
+import { PassPanel } from '@/components/PassPanel';
 import {
   BookOpen,
   Sparkles,
@@ -25,7 +25,6 @@ import {
   ChevronDown,
   X,
   AlertTriangle,
-  Users,
   BarChart2,
   Crown,
   Check,
@@ -1702,79 +1701,14 @@ export default function HomePage() {
 
         {/* ================= PASS & PRICING TAB ================= */}
         {activeTab === 'pass' && (
-          <div className="space-y-3.5">
-            {currentUser?.passStatus.deviceLocked && (
-              <DeviceLockCard
-                isDarkMode={isDarkMode}
-                movesUsed={currentUser.passStatus.movesUsed ?? 0}
-                movesRemaining={currentUser.passStatus.movesRemaining ?? 0}
-                onMoved={() => setBootstrapRevision((revision) => revision + 1)}
-              />
-            )}
-            <div className="p-5 bg-[#0D0E12] border border-[#22252C] text-[#F5F5F7] rounded-2xl shadow-lg">
-            <span className="text-xs font-bold uppercase tracking-widest text-[#00D6C9] tabular-nums">
-              Founding Offer • {foundingSeatsLeft} of 100 seats left
-              </span>
-            <h2 className="font-heading text-xl font-extrabold mt-1 mb-1">Get Full Campus Access</h2>
-            <p className="text-xs text-[#969BA7]">
-                Unlocks all {selectedSchool.short} &amp; National courses, unlimited Campus Yard chat, and Assignment Photo Rescue.
-              </p>
-            </div>
-
-            <section className="rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4">
-              <h3 className="font-heading text-sm font-bold text-[#F5F5F7]">
-                Why ₦2,500 saves you ₦10,000+ this semester
-              </h3>
-              <ul className="mt-3 space-y-2.5">
-                {[
-                  'Unlimited AI Assignment Photo Rescue',
-                  'All Department & National Course Notes + 60s Gists',
-                  'Audio Listen Mode for Commutes & Night Study',
-                  'Unlimited Campus Yard Replies & Founding Crown',
-                ].map((benefit) => (
-                  <li key={benefit} className="flex items-start gap-2 text-xs leading-relaxed text-[#C4C8D1]">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#00D6C9]" strokeWidth={2} />
-                    {benefit}
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-3 border-t border-[#22252C] pt-3 text-xs text-[#969BA7]">
-                Cheaper than a single departmental handout (₦3,500+)
-              </p>
-            </section>
-
-            <div className="p-4 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-heading font-extrabold text-sm text-[#F5F5F7]">Semester Pass (150 Days)</span>
-                <div className="text-right">
-                  <span className="text-xs line-through text-[#6B7280] mr-1.5 tabular-nums">₦3,000</span>
-                  <span className="text-base font-black text-[#00D6C9] tabular-nums">₦2,500</span>
-                </div>
-              </div>
-              <p className="text-xs text-[#969BA7]">Covers your full semester + exams. Founding badge included.</p>
-              <button className="w-full py-2.5 bg-gradient-to-r from-[#0D9488] to-[#2563EB] text-white font-bold text-xs rounded-xl">
-                Pay via Bank Transfer
-              </button>
-            </div>
-
-            <div className="p-4 bg-charcoal border border-[#22252C] rounded-2xl shadow-sm flex items-center justify-between">
-              <div>
-                <p className="font-heading font-bold text-sm text-[#F5F5F7]">Monthly Pass (30 Days)</p>
-                <p className="text-xs text-[#969BA7]">Quick test &amp; assignment rescue</p>
-              </div>
-              <span className="font-black text-sm text-[#F5F5F7] tabular-nums">₦1,200</span>
-            </div>
-
-            <div className="p-4 bg-charcoal border border-[#22252C] rounded-2xl shadow-sm flex items-center justify-between">
-              <div>
-                <p className="font-heading font-bold text-sm text-[#F5F5F7] flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-[#00D6C9]" /> Study Group (3–8 Friends)
-                </p>
-                <p className="text-xs text-[#969BA7]">Save <span className="tabular-nums">₦800</span> each • Instant group codes</p>
-              </div>
-              <span className="font-black text-sm text-[#F5F5F7] tabular-nums">₦2,200/ea</span>
-            </div>
-          </div>
+          <PassPanel
+            isDarkMode={isDarkMode}
+            isSignedIn={Boolean(session?.user)}
+            foundingSeatsLeft={foundingSeatsLeft}
+            passStatus={currentUser?.passStatus ?? null}
+            refreshKey={bootstrapRevision}
+            onRefresh={() => setBootstrapRevision((revision) => revision + 1)}
+          />
         )}
       </main>
 
