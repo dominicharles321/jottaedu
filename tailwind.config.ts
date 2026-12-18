@@ -9,13 +9,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        obsidian: '#000000',
-        charcoal: '#0D0E12',
-        elevated: '#16181D',
-        borderDark: '#22252C',
-        voltTeal: '#00D6C9',
+        obsidian: '#0B0D11',
+        charcoal: '#12151C',
+        elevated: '#1A1E28',
+        borderDark: '#252A36',
+        voltTeal: '#14B8A6',
         voltBlue: '#2563EB',
-        acidLime: '#B6FF55',
+        acidLime: '#F59E0B',
         readerPaper: '#FAF7F0',
         stonePill: '#EFECE4',
         brand: {

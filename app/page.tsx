@@ -7,7 +7,6 @@ import { OnboardingModal } from '@/components/OnboardingModal';
 import { PassPanel } from '@/components/PassPanel';
 import {
   BookOpen,
-  Sparkles,
   Search,
   Calculator,
   Flame,
@@ -823,7 +822,8 @@ export default function HomePage() {
   };
 
   const copyBlitzResult = async () => {
-    const shareText = `Jotta Fact or Cap\nScore: ${correctIds.length}/${blitzCards.length} correct\nPlay at jotta-omega.vercel.app`;
+    const shareOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+    const shareText = `Jotta Fact or Cap\nScore: ${correctIds.length}/${blitzCards.length} correct${shareOrigin ? `\nPlay at ${shareOrigin}` : ''}`;
     try {
       await navigator.clipboard.writeText(shareText);
       setCopiedResult(true);
@@ -868,7 +868,7 @@ export default function HomePage() {
           content: text,
           schoolShort: selectedSchool.short,
           level: `${level}L`,
-          nickname: 'you_fresh',
+          ...(currentUser?.profile?.nickname ? { nickname: currentUser.profile.nickname } : {}),
           ...(parentId ? { parentId } : {}),
         }),
       });
@@ -1020,6 +1020,7 @@ export default function HomePage() {
       (!normalizedQuery ||
         `${c.code} ${c.title} ${c.description}`.toLowerCase().includes(normalizedQuery))
   );
+  const homeQuickCourses = courses.filter((c) => c.level === level).slice(0, 3);
   const resetTimestamp = Date.parse(nextResetIso);
   const millisecondsToReset = Number.isFinite(resetTimestamp)
     ? Math.max(0, resetTimestamp - countdownNow)
@@ -1031,255 +1032,304 @@ export default function HomePage() {
   return (
     <div data-theme={isDarkMode ? 'dark' : 'light'} className="min-h-screen bg-obsidian pb-24 text-[#F5F5F7]">
       {/* 1. Sticky Top Header */}
-      <header className="sticky top-0 z-30 bg-obsidian/90 backdrop-blur-md border-b border-[#22252C] px-3.5 py-2.5 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#00D6C9] to-[#2563EB] flex items-center justify-center shadow-sm relative">
-            <BookOpen className="w-4 h-4 text-white" strokeWidth={2} />
-            <Sparkles className="w-2.5 h-2.5 text-white absolute top-1 right-1" strokeWidth={2} />
-          </div>
-          <span className="font-heading font-extrabold text-lg tracking-tight text-[#F5F5F7]">Jotta</span>
+      <header className="sticky top-0 z-30 border-b border-[#22252C] bg-obsidian/90 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0D9488] shadow-sm">
+              <BookOpen className="h-4 w-4 text-white" strokeWidth={2} />
+            </div>
+            <span className="font-heading text-lg font-extrabold tracking-tight text-[#F5F5F7]">Jotta</span>
 
-          {/* Clickable School Switcher */}
-          <button
-            onClick={() => setShowSchoolModal(true)}
-            aria-label={`Change campus, currently ${selectedSchool.short}`}
-            className="ml-1 flex items-center gap-1 px-3 py-1.5 bg-[var(--bg-control)] hover:bg-[#16181D] border border-[#22252C] rounded-full text-xs font-bold text-[#F5F5F7] transition-colors"
-          >
-            <span>{selectedSchool.short}</span>
-            <ChevronDown className="w-3 h-3 text-[#969BA7]" strokeWidth={2} />
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 px-2 py-1 bg-[#B6FF55]/10 border border-[#B6FF55]/30 rounded-full text-xs font-bold text-[#B6FF55] tabular-nums">
-            <Flame className="w-3.5 h-3.5" strokeWidth={2} />
-            <span>{streakDays}d</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsDarkMode((current) => !current)}
-            aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#22252C] bg-[var(--bg-control)] text-[#F5F5F7]"
-          >
-            {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
-          </button>
-          {currentUser?.role === 'ADMIN' && (
-            <Link
-              href="/admin"
-              className="rounded-full border border-[#22252C] px-2.5 py-1.5 text-xs font-bold text-[#F5F5F7] transition-colors hover:border-[#00D6C9] hover:text-[#00D6C9]"
+            {/* Clickable School Switcher */}
+            <button
+              onClick={() => setShowSchoolModal(true)}
+              aria-label={`Change campus, currently ${selectedSchool.short}`}
+              className="ml-1 flex shrink-0 items-center gap-1 rounded-full border border-[#22252C] bg-[var(--bg-control)] px-2.5 py-1 text-xs font-semibold text-[#F5F5F7] transition-colors hover:bg-[#16181D]"
             >
-              Admin
-            </Link>
-          )}
-          {currentUser?.profile ? (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowAccountMenu((open) => !open)}
-                aria-expanded={showAccountMenu}
-                className="flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#090A0D]"
-              >
-                @{currentUser.profile.nickname}
-                <ChevronDown className="h-3 w-3" strokeWidth={2} />
-              </button>
-              {showAccountMenu && (
-                <div
-                  className={`absolute right-0 top-full z-50 mt-2 w-48 rounded-2xl border p-2 shadow-xl ${
-                    isDarkMode
-                      ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-                      : 'border-[#E4DFD3] bg-[#FAF7F0] text-[#111318]'
-                  }`}
+              <span>{selectedSchool.short}</span>
+              <ChevronDown className="h-3 w-3 text-[#969BA7]" strokeWidth={2} />
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {currentUser?.profile ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowAccountMenu((open) => !open)}
+                  aria-expanded={showAccountMenu}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#22252C] bg-[var(--bg-control)] px-2.5 py-1.5 text-xs font-semibold text-[#F5F5F7]"
                 >
-                  <p className={`truncate px-3 py-2 text-xs ${isDarkMode ? 'text-[#969BA7]' : 'text-[#4B5563]'}`}>
-                    {currentUser.email}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAccountMenu(false);
-                      void signOut();
-                    }}
-                    className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
+                  <span className="max-w-24 truncate">@{currentUser.profile.nickname}</span>
+                  <ChevronDown className="h-3 w-3 text-[#969BA7]" strokeWidth={2} />
+                </button>
+                {showAccountMenu && (
+                  <div
+                    className={`absolute right-0 top-full z-50 mt-2 w-56 rounded-2xl border p-2 shadow-xl ${
                       isDarkMode
-                        ? 'text-[#F5F5F7] hover:bg-[#16181D]'
-                        : 'text-[#111318] hover:bg-[#EFECE4]'
+                        ? 'border-[#252A36] bg-[#12151C] text-[#F1F5F9]'
+                        : 'border-[#E4DFD3] bg-[#FFFFFF] text-[#111318]'
                     }`}
                   >
-                    <LogOut className="h-4 w-4" strokeWidth={2} />
-                    Sign Out
+                    <p className={`truncate px-3 py-1.5 text-xs ${isDarkMode ? 'text-[#9CA3AF]' : 'text-[#4B5563]'}`}>
+                      {currentUser.email}
+                    </p>
+                    <div className={`mx-2 my-1 flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold ${isDarkMode ? 'bg-[#1A1E28]' : 'bg-[#EFECE4]'}`}>
+                      <span className="flex items-center gap-1.5">
+                        <Flame className="h-3.5 w-3.5 text-[#B6FF55]" strokeWidth={2} />
+                        Study streak
+                      </span>
+                      <span className="tabular-nums font-bold">{streakDays}d</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsDarkMode((current) => !current)}
+                      className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
+                        isDarkMode
+                          ? 'text-[#F1F5F9] hover:bg-[#1A1E28]'
+                          : 'text-[#111318] hover:bg-[#EFECE4]'
+                      }`}
+                    >
+                      {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
+                      {isDarkMode ? 'Warm Paper mode' : 'Night Slate mode'}
+                    </button>
+                    {currentUser.role === 'ADMIN' && (
+                      <Link
+                        href="/admin"
+                        onClick={() => setShowAccountMenu(false)}
+                        className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
+                          isDarkMode
+                            ? 'text-[#F1F5F9] hover:bg-[#1A1E28]'
+                            : 'text-[#111318] hover:bg-[#EFECE4]'
+                        }`}
+                      >
+                        <Shield className="h-4 w-4" strokeWidth={2} />
+                        Admin Dashboard
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAccountMenu(false);
+                        void signOut();
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
+                        isDarkMode
+                          ? 'text-[#F1F5F9] hover:bg-[#1A1E28]'
+                          : 'text-[#111318] hover:bg-[#EFECE4]'
+                      }`}
+                    >
+                      <LogOut className="h-4 w-4" strokeWidth={2} />
+                      Sign Out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsDarkMode((current) => !current)}
+                  aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#22252C] bg-[var(--bg-control)] text-[#F5F5F7]"
+                >
+                  {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
+                </button>
+                {session ? (
+                  <span className="max-w-28 truncate text-xs text-[#969BA7]">
+                    {session.user?.email ?? 'Signed in'}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => signIn('google')}
+                    className="flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#090A0D]"
+                  >
+                    <UserRound className="h-3.5 w-3.5" strokeWidth={2} />
+                    Sign In
                   </button>
-                </div>
-              )}
-            </div>
-          ) : session ? (
-            <span className="max-w-28 truncate text-xs text-[#969BA7]">
-              {session.user?.email ?? 'Signed in'}
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => signIn('google')}
-              className="flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#090A0D]"
-            >
-              <UserRound className="h-3.5 w-3.5" strokeWidth={2} />
-              Sign In
-            </button>
-          )}
+                )}
+              </>
+            )}
+          </div>
         </div>
       </header>
 
       {/* MAIN CONTAINER */}
-      <main className="w-full sm:max-w-md mx-auto px-4 pt-3.5 space-y-4">
+      <main className={`mx-auto w-full px-4 pt-4 ${activeTab === 'home' ? 'max-w-xl lg:max-w-5xl' : 'max-w-2xl'}`}>
         {bootstrapWarning && (
-          <p role="status" className="rounded-xl border border-[#B6FF55]/30 bg-[#0D0E12] p-3 text-xs text-[#B6FF55]">
+          <p role="status" className="mb-4 rounded-xl border border-[#B6FF55]/30 bg-[#0D0E12] p-3 text-xs text-[#B6FF55]">
             {bootstrapWarning}
           </p>
         )}
         {/* ================= HOME TAB ================= */}
         {activeTab === 'home' && (
-          <>
-            {/* A. Carryover Shield + Founding Strip */}
-            <div className="p-3.5 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-[#00D6C9]" strokeWidth={2} />
-                  <span className="font-heading text-xs font-bold text-[#F5F5F7]">Carryover Shield</span>
-                </div>
-                <span className={`text-xs font-extrabold ${shieldInfo.text}`}>
-                  {shieldInfo.label} (<span className="tabular-nums">{shieldPercent}%</span>)
-                </span>
-              </div>
-              <div className="h-2 w-full bg-[#20232B] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#00D6C9] to-[#2563EB] transition-all duration-500"
-                  style={{ width: `${shieldPercent}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-xs text-[#969BA7] pt-0.5">
-                <span>Play 1 quick game or quiz to boost shield</span>
-                <span className="font-heading font-bold text-[#F5F5F7] tabular-nums">{userPoints} pts</span>
-              </div>
-            </div>
-
-            {/* B. Bento Action Grid: 2 Side-by-Side Vibrant Tiles */}
-            <div className="grid grid-cols-2 gap-3">
-              {/* Tile 1: Fact or Cap 30s Game */}
-              <button
-                onClick={() => setActiveTab('blitz')}
-                className={`text-left p-4 bg-[#0D0E12] text-[#F5F5F7] border rounded-2xl shadow-md relative overflow-hidden active:scale-[0.98] transition-transform ${blitzCompleted ? 'border-[#B6FF55]/40' : 'border-[#22252C]'}`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="p-1.5 bg-[#B6FF55]/10 text-[#B6FF55] rounded-lg">
-                    <Zap className="w-4 h-4" strokeWidth={2} />
-                  </span>
-                  <span
-                    className={`text-xs font-bold px-2 py-0.5 rounded ${
-                      blitzCompleted
-                        ? 'bg-[#B6FF55] text-[#090A0D] flex items-center gap-1'
-                        : 'bg-[#B6FF55] text-[#090A0D]'
-                    }`}
+          <div className="space-y-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0">
+            {/* PRIMARY STUDY & COMMUNITY COLUMN */}
+            <div className="space-y-4 lg:col-span-7">
+              {/* 1. Reading-First Quick Study & Course Search */}
+              <section className="space-y-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h1 className="font-heading text-base font-extrabold text-[#F5F5F7]">What are we breaking down today?</h1>
+                    <p className="text-xs text-[#969BA7]">Clear notes, 60-second gists, and practice quizzes</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('courses')}
+                    className="flex shrink-0 items-center gap-0.5 text-xs font-bold text-[#00D6C9]"
                   >
-                    {blitzCompleted && <Check className="w-3 h-3" strokeWidth={2} />}
-                    {blitzCompleted ? 'DONE TODAY' : '8 AM WAT'}
-                  </span>
+                    All courses <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} />
+                  </button>
                 </div>
-                <h3 className="font-heading font-extrabold text-sm leading-snug mb-1">Fact or Cap?</h3>
-                <p className="text-xs text-[#969BA7] leading-tight">
-                  30-sec speed game. Beat {selectedSchool.short} rivals.
-                </p>
-              </button>
 
-              {/* Tile 2: Snap Assignment Rescue */}
-              <button
-                onClick={() => setShowCoachModal(true)}
-                className="text-left p-4 bg-gradient-to-br from-[#0D7C7B] to-[#1D4ED8] text-white rounded-2xl shadow-md relative overflow-hidden active:scale-[0.98] transition-transform"
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="p-1.5 bg-black/25 text-white rounded-lg">
-                    <Camera className="w-4 h-4" strokeWidth={2} />
-                  </span>
-                  <span className="text-xs font-bold bg-black/25 px-2 py-0.5 rounded text-white">
-                    AI COACH
-                  </span>
-                </div>
-                <h3 className="font-heading font-extrabold text-sm leading-snug mb-1">Snap Assignment</h3>
-                <p className="text-xs text-white/85 leading-tight">
-                  Got urgent homework? Get the answer breakdown fast.
-                </p>
-              </button>
-            </div>
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setActiveTab('courses');
+                  }}
+                  className="relative"
+                >
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]" aria-hidden="true" strokeWidth={2} />
+                  <input
+                    type="search"
+                    aria-label="Search courses or topics"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search a course (e.g. GST 101, PUH 101)..."
+                    className="w-full rounded-xl border border-[#22252C] bg-[#16181D] py-2.5 pl-10 pr-4 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
+                  />
+                </form>
 
-            {/* C. Campus Wars Leaderboard Ticker */}
-            <div className="p-3.5 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm">
-              <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-1.5">
-                  <Trophy className="w-4 h-4 text-[#F59E0B]" strokeWidth={2} />
-                  <h3 className="font-heading text-xs font-extrabold uppercase tracking-wider text-[#F5F5F7]">
-                    Campus Wars • Weekly Cup
-                  </h3>
-                </div>
-                <span className="text-xs font-bold text-[#00D6C9]">All Naija Unis</span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                {sortedSchools.slice(0, 3).map((sch, idx) => {
-                  const isMine = sch.id === selectedSchool.id;
-                  return (
-                    <div
-                      key={sch.id}
-                      className={`p-2 rounded-xl border text-center ${
-                        isMine
-                          ? 'bg-[#00D6C9]/5 border-[#00D6C9]'
-                          : 'bg-[#16181D] border-[#22252C]'
+                  {(['100', '200', '300', '400'] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setLevel(lvl)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        level === lvl
+                          ? 'bg-[#00D6C9]/10 text-[#00D6C9]'
+                          : 'text-[#969BA7] hover:bg-[#16181D]'
                       }`}
                     >
-                      <span className="text-xs block font-black text-[#F5F5F7]">
-                        <span
-                          className={`inline-block rounded px-1.5 py-0.5 mr-1 text-[9px] ${
-                            idx === 0
-                              ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
-                              : idx === 1
-                                ? 'bg-slate-400/15 text-slate-300'
-                                : 'bg-amber-700/20 text-amber-400'
-                          }`}
-                        >
-                          {idx === 0 ? '1ST' : idx === 1 ? '2ND' : '3RD'}
-                        </span>
-                        {sch.short}
-                      </span>
-                      <span className="text-xs font-semibold text-[#969BA7] tabular-nums">
-                        {(sch.points / 1000).toFixed(1)}k pts
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* D. "The Yard" Live Campus Chat Preview */}
-            <div className="p-4 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#B6FF55] animate-pulse" />
-                  <h3 className="font-heading text-sm font-extrabold text-[#F5F5F7]">The Campus Yard</h3>
-                  <span className="text-xs font-bold text-[#969BA7] bg-elevated px-2 py-0.5 rounded-full">
-                    <span className="tabular-nums">142</span> online
-                  </span>
+                      {lvl}L
+                    </button>
+                  ))}
+                  <Link
+                    href="/cgpa"
+                    className="ml-auto flex items-center gap-1 text-xs font-semibold text-[#969BA7] hover:text-[#00D6C9]"
+                  >
+                    <Calculator className="h-3.5 w-3.5" strokeWidth={2} />
+                    CGPA
+                  </Link>
                 </div>
+
+                <div className="space-y-2">
+                  {homeQuickCourses.length > 0 ? (
+                    homeQuickCourses.map((course) => {
+                      const content = (
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#22252C] bg-[#16181D] p-3 transition-colors hover:border-[#00D6C9]/40">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-[#00D6C9]">{course.code}</span>
+                              {course.isFree && (
+                                <span className="text-[11px] font-medium text-[#B6FF55]">Free preview</span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate text-sm font-semibold text-[#F5F5F7]">{course.title}</p>
+                          </div>
+                          <ChevronRight className="h-4 w-4 shrink-0 text-[#6B7280]" strokeWidth={2} />
+                        </div>
+                      );
+                      return course.id ? (
+                        <Link key={course.code} href={`/courses/${course.id}`} className="block">
+                          {content}
+                        </Link>
+                      ) : (
+                        <button
+                          key={course.code}
+                          type="button"
+                          onClick={() => setActiveTab('courses')}
+                          className="block w-full text-left"
+                        >
+                          {content}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('courses')}
+                      className="w-full rounded-xl border border-dashed border-[#22252C] p-3 text-left text-xs text-[#969BA7] hover:border-[#00D6C9]/40"
+                    >
+                      No courses listed for {level} Level yet. Browse all levels.
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* 2. Quick Action Tiles: Fun Quiz + Assignment Helper */}
+              <div className="grid grid-cols-2 gap-3">
                 <button
-                  onClick={() => setActiveTab('yard')}
-                  className="text-xs font-bold text-[#00D6C9] flex items-center gap-0.5"
+                  type="button"
+                  onClick={() => setActiveTab('blitz')}
+                  className={`rounded-2xl border bg-[#0D0E12] p-4 text-left text-[#F5F5F7] shadow-sm transition-colors hover:border-[#B6FF55]/40 active:scale-[0.99] ${
+                    blitzCompleted ? 'border-[#B6FF55]/40' : 'border-[#22252C]'
+                  }`}
                 >
-                  Open Chat <ChevronRight className="w-3.5 h-3.5" />
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="rounded-lg bg-[#B6FF55]/10 p-1.5 text-[#B6FF55]">
+                      <Zap className="h-4 w-4" strokeWidth={2} />
+                    </span>
+                    {blitzCompleted && (
+                      <span className="flex items-center gap-1 text-[11px] font-semibold text-[#B6FF55]">
+                        <Check className="h-3 w-3" strokeWidth={2} /> Done
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="font-heading text-sm font-bold leading-snug">Fact or Cap?</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#969BA7]">
+                    30-sec daily quiz for {selectedSchool.short}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowCoachModal(true)}
+                  className="rounded-2xl bg-gradient-to-br from-[#0D7C7B] to-[#2563EB] p-4 text-left text-white shadow-sm transition-transform active:scale-[0.99]"
+                >
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="rounded-lg bg-black/20 p-1.5 text-white">
+                      <Camera className="h-4 w-4" strokeWidth={2} />
+                    </span>
+                  </div>
+                  <h2 className="font-heading text-sm font-bold leading-snug">Snap Assignment</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-white/85">
+                    Photo or text step-by-step help
+                  </p>
                 </button>
               </div>
 
-              <div className="space-y-2">
+              {/* 3. "The Yard" Campus Chat Preview */}
+              <section className="space-y-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-heading text-sm font-bold text-[#F5F5F7]">The Campus Yard</h2>
+                    <span className="text-xs text-[#969BA7] tabular-nums">
+                      {messages.length} {messages.length === 1 ? 'post' : 'posts'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('yard')}
+                    className="flex items-center gap-0.5 text-xs font-bold text-[#00D6C9]"
+                  >
+                    Open chat <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} />
+                  </button>
+                </div>
+
                 {trendingMessage ? (
-                          <div className="relative">
-                            <div className="mb-1 flex justify-end">
-                              <span className="rounded-full bg-[#B6FF55]/15 px-2.5 py-1 text-[10px] font-extrabold tracking-widest text-[#B6FF55]">TRENDING</span>
-                            </div>
                   <YardPost
                     message={trendingMessage}
                     poppedLikeId={poppedLikeId}
@@ -1293,75 +1343,141 @@ export default function HomePage() {
                     }
                     onReplySubmit={handleSendChat}
                   />
-                  </div>
                 ) : (
-                  <p className="text-xs text-[#969BA7]">No campus posts yet.</p>
+                  <p className="text-xs text-[#969BA7]">No campus posts yet. Start the conversation in The Yard.</p>
                 )}
-              </div>
+              </section>
             </div>
 
-            {/* E. 1-Tap Daily Campus Poll */}
-            <div className="p-4 bg-[#0D0E12] border border-[#22252C] text-[#F5F5F7] rounded-2xl shadow-md space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#00D6C9] flex items-center gap-1.5">
-                  <BarChart2 className="w-4 h-4" strokeWidth={2} />
-                  Daily Campus Pulse
-                </span>
-                <span className="text-xs text-[#6B7280]">1-tap anonymous vote</span>
-              </div>
-              <p className="font-heading text-sm font-bold leading-snug">
-                {poll.question}
-              </p>
+            {/* SIDE RAIL: POLL, PROGRESS & CAMPUS WARS, PASS */}
+            <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+              {/* 4. 1-Tap Daily Campus Poll */}
+              <section className="space-y-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 text-[#F5F5F7] shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#00D6C9]">
+                    <BarChart2 className="h-4 w-4" strokeWidth={2} />
+                    Daily Campus Pulse
+                  </span>
+                  <span className="text-xs text-[#6B7280]">Anonymous</span>
+                </div>
+                <p className="font-heading text-sm font-bold leading-snug">{poll.question}</p>
 
-              <div className="space-y-2">
-                {poll.options.map((opt, idx) => {
-                  const total = poll.options.reduce((sum, option) => sum + option.votes, 0) || 1;
-                  const pct = Math.round((opt.votes / total) * 100);
-                  const picked = pollChoice === idx;
+                <div className="space-y-2">
+                  {poll.options.map((opt, idx) => {
+                    const total = poll.options.reduce((sum, option) => sum + option.votes, 0) || 1;
+                    const pct = Math.round((opt.votes / total) * 100);
+                    const picked = pollChoice === idx;
 
-                  return (
-                    <button
-                      key={idx}
-                      onClick={() => handleVotePoll(idx)}
-                      disabled={pollSubmitting}
-                      aria-pressed={picked}
-                      className={`w-full text-left px-3 py-3 rounded-xl border text-sm relative overflow-hidden transition-all ${
-                        picked
-                          ? 'border-[#2563EB] bg-[#2563EB]/15 font-bold'
-                          : 'border-[#22252C] bg-[#16181D] hover:bg-[#16181D]'
-                      }`}
-                    >
-                      {pollChoice !== null && (
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleVotePoll(idx)}
+                        disabled={pollSubmitting}
+                        aria-pressed={picked}
+                        className={`relative w-full overflow-hidden rounded-xl border px-3 py-2.5 text-left text-sm transition-all ${
+                          picked
+                            ? 'border-[#00D6C9] bg-[#00D6C9]/10 font-semibold'
+                            : 'border-[#22252C] bg-[#16181D] hover:bg-[#16181D]'
+                        }`}
+                      >
+                        {pollChoice !== null && (
+                          <div
+                            className="absolute inset-y-0 left-0 bg-[#00D6C9]/10 transition-all duration-500"
+                            style={{ width: `${pct}%` }}
+                          />
+                        )}
+                        <div className="relative flex items-center justify-between gap-2">
+                          <span>{opt.label}</span>
+                          {pollChoice !== null && <span className="font-semibold text-[#00D6C9] tabular-nums">{pct}%</span>}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {pollWarning && <p role="status" className="text-xs text-[#FF5364]">{pollWarning}</p>}
+              </section>
+
+              {/* 5. Combined Progress Strip & Campus Wars */}
+              <section className="space-y-4 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 shadow-sm">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Shield className="h-4 w-4 text-[#00D6C9]" strokeWidth={2} />
+                      <h2 className="font-heading text-xs font-bold text-[#F5F5F7]">Carryover Shield</h2>
+                    </div>
+                    <span className={`text-xs font-semibold ${shieldInfo.text}`}>
+                      {shieldInfo.label} (<span className="tabular-nums">{shieldPercent}%</span>)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#20232B]">
+                    <div
+                      className="h-full bg-[#00D6C9] transition-all duration-500"
+                      style={{ width: `${shieldPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-[#969BA7]">
+                    <span className="flex items-center gap-1">
+                      <Flame className="h-3.5 w-3.5 text-[#B6FF55]" strokeWidth={2} />
+                      <span className="tabular-nums font-semibold text-[#F5F5F7]">{streakDays}d</span> streak
+                    </span>
+                    <span className="font-semibold text-[#F5F5F7] tabular-nums">{userPoints} pts</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-[#22252C] pt-3.5">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Trophy className="h-4 w-4 text-[#B6FF55]" strokeWidth={2} />
+                      <h2 className="font-heading text-xs font-bold text-[#F5F5F7]">Campus Wars</h2>
+                    </div>
+                    <span className="text-xs text-[#969BA7]">Top 3 schools</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {sortedSchools.slice(0, 3).map((sch, idx) => {
+                      const isMine = sch.id === selectedSchool.id;
+                      return (
                         <div
-                          className="absolute inset-y-0 left-0 bg-[#2563EB]/30 transition-all duration-500"
-                          style={{ width: `${pct}%` }}
-                        />
-                      )}
-                      <div className="relative flex items-center justify-between">
-                        <span>{opt.label}</span>
-                        {pollChoice !== null && <span className="font-bold text-[#00D6C9] tabular-nums">{pct}%</span>}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-              {pollWarning && <p role="status" className="text-xs text-[#FF5364]">{pollWarning}</p>}
-            </div>
+                          key={sch.id}
+                          className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${
+                            isMine
+                              ? 'border-[#00D6C9]/40 bg-[#00D6C9]/5'
+                              : 'border-[#22252C] bg-[#16181D]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 font-semibold text-[#F5F5F7]">
+                            <span className="w-4 font-bold text-[#969BA7] tabular-nums">{idx + 1}.</span>
+                            {sch.short}
+                          </span>
+                          <span className="font-medium text-[#969BA7] tabular-nums">
+                            {(sch.points / 1000).toFixed(1)}k pts
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
 
-            {/* F. Founding Offer + Quick Courses Preview */}
-            <div className="p-3 bg-[#0D0E12] border border-[#22252C] rounded-xl flex items-center justify-between">
-              <div>
-                <p className="font-heading text-xs font-extrabold text-[#F5F5F7]">Founding Semester Pass: <span className="tabular-nums">₦2,500</span></p>
-                <p className="text-xs text-[#969BA7]">Unlocks all courses, unlimited chat &amp; AI Coach</p>
+              {/* 6. Subtle Founding Pass Callout */}
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-3.5">
+                <div>
+                  <p className="font-heading text-xs font-bold text-[#F5F5F7]">
+                    Founding Pass · <span className="tabular-nums">₦2,500</span>
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#969BA7]">Full notes, audio &amp; unlimited chat</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pass')}
+                  className="shrink-0 rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white tabular-nums"
+                >
+                  {foundingSeatsLeft} left
+                </button>
               </div>
-              <button
-                onClick={() => setActiveTab('pass')}
-                className="px-3 py-1.5 bg-gradient-to-r from-[#0D9488] to-[#2563EB] text-white text-xs font-bold rounded-lg shrink-0 tabular-nums"
-              >
-                {foundingSeatsLeft} / 100 left
-              </button>
-            </div>
-          </>
+            </aside>
+          </div>
         )}
 
         {/* ================= THE YARD (LIVE CHAT) TAB ================= */}
@@ -1413,7 +1529,11 @@ export default function HomePage() {
                   aria-label="Chat message"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder={`Drop gist as @you_fresh (${selectedSchool.short})...`}
+                  placeholder={
+                    currentUser?.profile
+                      ? `Drop gist as @${currentUser.profile.nickname} (${selectedSchool.short})...`
+                      : `Drop gist in The Yard (${selectedSchool.short})...`
+                  }
                   className="flex-1 min-w-0 px-3 py-3 bg-[#16181D] border border-[#22252C] rounded-xl text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
                 />
                 <button
@@ -1667,27 +1787,25 @@ export default function HomePage() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <span
-                        className={`text-xs font-bold px-2 py-0.5 rounded-md ${
+                        className={`rounded-md px-2 py-0.5 text-xs font-bold ${
                           course.isFree
-                            ? 'text-[#00D6C9] bg-[#00D6C9]/10 border border-[#00D6C9]/25'
-                            : 'text-[#C4C8D1] bg-elevated'
+                            ? 'bg-[#00D6C9]/10 text-[#00D6C9]'
+                            : 'bg-elevated text-[#C4C8D1]'
                         }`}
                       >
                         {course.code}
                       </span>
-                      <span className="text-xs font-semibold text-[#00D6C9] bg-[#00D6C9]/10 px-2 py-0.5 rounded-md">
-                        {course.scope}
-                      </span>
+                      <span className="text-xs text-[#969BA7]">{course.scope}</span>
                     </div>
                     {course.topicCount > 0 ? (
-                      <span className="text-xs font-semibold text-[#B6FF55] bg-[#B6FF55]/10 border border-[#B6FF55]/30 px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
-                        <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} /> Free Preview Inside
+                      <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[#B6FF55]">
+                        <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} /> Free preview
                       </span>
                     ) : (
-                      <span className="text-xs font-medium text-[#969BA7] bg-[#16181D] px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
-                        <Lock className="w-3.5 h-3.5" /> Pass Required
+                      <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-[#969BA7]">
+                        <Lock className="h-3.5 w-3.5" /> Pass required
                       </span>
                     )}
                   </div>
@@ -1726,7 +1844,7 @@ export default function HomePage() {
 
       {/* 2. Sticky Native-Feel Mobile Bottom Navigation Bar */}
       <nav className="fixed bottom-0 inset-x-0 z-30 w-full bg-obsidian/95 backdrop-blur-md border-t border-[#22252C]">
-        <div className="w-full sm:max-w-md mx-auto px-2 py-1.5 flex items-center justify-around">
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-around px-2 py-1.5">
         <button
           onClick={() => setActiveTab('home')}
           className={`flex flex-col items-center gap-0.5 px-3 py-2 rounded-xl ${
@@ -1739,12 +1857,11 @@ export default function HomePage() {
 
         <button
           onClick={() => setActiveTab('yard')}
-          className={`flex flex-col items-center gap-0.5 px-3 py-2 rounded-xl relative ${
+          className={`flex flex-col items-center gap-0.5 px-3 py-2 rounded-xl ${
             activeTab === 'yard' ? 'text-[#00D6C9]' : 'text-[#6B7280]'
           }`}
         >
           <MessageSquare className="w-5 h-5" strokeWidth={2} />
-          <span className="w-2 h-2 bg-[#B6FF55] rounded-full absolute top-1 right-2.5" />
           <span className="text-xs font-bold">The Yard</span>
         </button>
 
