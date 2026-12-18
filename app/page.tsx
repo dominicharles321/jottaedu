@@ -1059,6 +1059,14 @@ export default function HomePage() {
           >
             {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
           </button>
+          {currentUser?.role === 'ADMIN' && (
+            <Link
+              href="/admin"
+              className="rounded-full border border-[#22252C] px-2.5 py-1.5 text-xs font-bold text-[#F5F5F7] transition-colors hover:border-[#00D6C9] hover:text-[#00D6C9]"
+            >
+              Admin
+            </Link>
+          )}
           {currentUser?.profile ? (
             <div className="relative">
               <button
