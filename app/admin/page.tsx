@@ -19,8 +19,9 @@ import {
 } from 'lucide-react';
 import { useAppTheme } from '@/components/ThemeProvider';
 import { ContentAiTab } from '@/components/admin/ContentAiTab';
+import { CommunityPromosTab } from '@/components/admin/CommunityPromosTab';
 
-type AdminTab = 'payments' | 'content' | 'insights';
+type AdminTab = 'payments' | 'content' | 'insights' | 'community';
 type Plan = 'MONTHLY' | 'SEMESTER' | 'STUDY_GROUP';
 
 interface AdminPayment {
@@ -195,10 +196,10 @@ export default function AdminPage() {
     }
     if (activeTab === 'insights') {
       void loadInsights();
-    } else {
+    } else if (activeTab === 'payments' || authorized === null) {
       void loadPayments();
     }
-  }, [activeTab, loadInsights, loadPayments, session, sessionStatus]);
+  }, [activeTab, authorized, loadInsights, loadPayments, session, sessionStatus]);
 
   const reviewPayment = async (payment: AdminPayment, action: 'APPROVE' | 'REJECT', reason?: string) => {
     setWorkingId(payment.id);
@@ -327,6 +328,7 @@ export default function AdminPage() {
     { id: 'payments', label: 'Payments' },
     { id: 'content', label: 'Content & AI' },
     { id: 'insights', label: 'Insights' },
+    { id: 'community', label: 'Community & Promos' },
   ];
 
   return (
@@ -349,14 +351,14 @@ export default function AdminPage() {
             </button>
           </div>
         </div>
-        <nav className="mx-auto mt-3 flex max-w-5xl gap-2" aria-label="Admin sections">
+        <nav className="mx-auto mt-3 flex max-w-5xl gap-2 overflow-x-auto pb-0.5" aria-label="Admin sections">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
               aria-current={activeTab === tab.id ? 'page' : undefined}
-              className={`rounded-full border px-3.5 py-2 text-xs font-bold ${
+              className={`shrink-0 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-bold ${
                 activeTab === tab.id ? palette.selected : `${palette.surface} ${palette.secondary}`
               }`}
             >
@@ -545,6 +547,10 @@ export default function AdminPage() {
 
         {activeTab === 'content' && (
           <ContentAiTab isDarkMode={isDarkMode} />
+        )}
+
+        {activeTab === 'community' && (
+          <CommunityPromosTab isDarkMode={isDarkMode} currentAdminEmail={session.user?.email} />
         )}
 
         {activeTab === 'insights' && insights && (
