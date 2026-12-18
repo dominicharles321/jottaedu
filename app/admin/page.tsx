@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppTheme } from '@/components/ThemeProvider';
+import { ContentAiTab } from '@/components/admin/ContentAiTab';
 
 type AdminTab = 'payments' | 'content' | 'insights';
 type Plan = 'MONTHLY' | 'SEMESTER' | 'STUDY_GROUP';
@@ -543,12 +544,7 @@ export default function AdminPage() {
         )}
 
         {activeTab === 'content' && (
-          <section className={`rounded-2xl border p-5 ${palette.surface}`}>
-            <h2 className="font-heading text-lg font-bold">Content & AI operations</h2>
-            <p className={`mt-2 text-sm ${palette.secondary}`}>
-              Content review and AI controls will be added in Task 4B.
-            </p>
-          </section>
+          <ContentAiTab isDarkMode={isDarkMode} />
         )}
 
         {activeTab === 'insights' && insights && (

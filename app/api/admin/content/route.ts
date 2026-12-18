@@ -1,0 +1,283 @@
+import { NextResponse } from 'next/server';
+import { AcademicLevel, ContentStatus, Prisma, SubjectType } from '@prisma/client';
+import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
+import { db } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
+
+const LEVELS = Object.values(AcademicLevel);
+const SUBJECT_TYPES = Object.values(SubjectType);
+const CONTENT_STATUSES = Object.values(ContentStatus);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function optionalString(value: unknown, maximum: number): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length <= maximum ? trimmed : null;
+}
+
+export async function GET() {
+  const admin = await requireAdmin();
+  if (!admin.ok) {
+    return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+
+  try {
+    const courses = await db.course.findMany({
+      orderBy: [{ code: 'asc' }],
+      include: { topics: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] } },
+    });
+    return NextResponse.json({ courses });
+  } catch (error) {
+    console.error('Admin content lookup failed:', error);
+    return NextResponse.json({ error: 'Could not load course content.' }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  const admin = await requireAdmin();
+  if (!admin.ok) {
+    return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+
+  let input: unknown;
+  try {
+    input = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+  }
+  if (!isRecord(input)) return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+
+  if (input.type === 'COURSE') {
+    const code = optionalString(input.code, 40);
+    const title = optionalString(input.title, 200);
+    const description = optionalString(input.description ?? '', 2000);
+    const specialInstructions = optionalString(input.specialInstructions ?? '', 5000);
+    const level = input.level ?? 'L100';
+    const subjectType = input.subjectType ?? 'THEORY';
+    const schoolId = typeof input.schoolId === 'string' && input.schoolId ? input.schoolId : null;
+    if (!code || !title || description === null || specialInstructions === null) {
+      return NextResponse.json({ error: 'Provide a course code and title within the allowed lengths.' }, { status: 400 });
+    }
+    if (!LEVELS.includes(level as AcademicLevel) || !SUBJECT_TYPES.includes(subjectType as SubjectType)) {
+      return NextResponse.json({ error: 'Choose a valid academic level and subject type.' }, { status: 400 });
+    }
+    if (typeof input.isNational !== 'undefined' && typeof input.isNational !== 'boolean') {
+      return NextResponse.json({ error: 'isNational must be true or false.' }, { status: 400 });
+    }
+
+    try {
+      const course = await db.course.create({
+        data: {
+          code,
+          title,
+          description,
+          specialInstructions,
+          level: level as AcademicLevel,
+          subjectType: subjectType as SubjectType,
+          isNational: typeof input.isNational === 'boolean' ? input.isNational : true,
+          schoolId,
+        },
+        include: { topics: true },
+      });
+      await logAdminAction(admin.email, 'COURSE_CREATED', course.id, { code: course.code, title: course.title });
+      return NextResponse.json({ course }, { status: 201 });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return NextResponse.json({ error: 'A course with that code already exists.' }, { status: 409 });
+      }
+      console.error('Admin course creation failed:', error);
+      return NextResponse.json({ error: 'Could not create the course.' }, { status: 500 });
+    }
+  }
+
+  if (input.type !== 'TOPIC') {
+    return NextResponse.json({ error: 'Choose COURSE or TOPIC as the content type.' }, { status: 400 });
+  }
+  const courseId = typeof input.courseId === 'string' ? input.courseId.trim() : '';
+  const title = optionalString(input.title, 200);
+  const chapter = optionalString(input.chapter, 200);
+  if (typeof input.content !== 'undefined' && typeof input.content !== 'string') {
+    return NextResponse.json({ error: 'Topic content must be text.' }, { status: 400 });
+  }
+  const content = typeof input.content === 'string' ? input.content : '';
+  if ('gistSummary' in input && input.gistSummary !== null && typeof input.gistSummary !== 'string') {
+    return NextResponse.json({ error: 'Gist summary must be text or null.' }, { status: 400 });
+  }
+  const gistSummary = typeof input.gistSummary === 'string' ? input.gistSummary : null;
+  if (
+    typeof input.order !== 'undefined' &&
+    (typeof input.order !== 'number' || !Number.isInteger(input.order) || input.order < 0)
+  ) {
+    return NextResponse.json({ error: 'Order must be a non-negative integer.' }, { status: 400 });
+  }
+  const order = typeof input.order === 'number' ? input.order : 0;
+  if (typeof input.verifiedBy !== 'undefined' && input.verifiedBy !== null && typeof input.verifiedBy !== 'string') {
+    return NextResponse.json({ error: 'verifiedBy must be text or null.' }, { status: 400 });
+  }
+  if (
+    !courseId ||
+    !title ||
+    !chapter ||
+    Buffer.byteLength(content, 'utf8') > 500_000 ||
+    (gistSummary?.length ?? 0) > 10_000
+  ) {
+    return NextResponse.json({ error: 'Provide a course, chapter, title, and valid note content.' }, { status: 400 });
+  }
+  if (typeof input.isFreePreview !== 'undefined' && typeof input.isFreePreview !== 'boolean') {
+    return NextResponse.json({ error: 'isFreePreview must be true or false.' }, { status: 400 });
+  }
+  const status = input.status ?? 'DRAFT';
+  if (!CONTENT_STATUSES.includes(status as ContentStatus)) {
+    return NextResponse.json({ error: 'Choose a valid topic status.' }, { status: 400 });
+  }
+  const verifiedBy = typeof input.verifiedBy === 'string' ? input.verifiedBy.trim().slice(0, 120) : null;
+
+  try {
+    const topic = await db.$transaction(async (transaction) => {
+      const created = await transaction.topic.create({
+        data: {
+          courseId,
+          chapter,
+          title,
+          order,
+          content,
+          gistSummary,
+          sizeBytes: Buffer.byteLength(content, 'utf8'),
+          status: status as ContentStatus,
+          isFreePreview: input.isFreePreview === true,
+          verifiedBy,
+          verifiedAt: verifiedBy ? new Date() : null,
+        },
+      });
+      await transaction.topicVersion.create({
+        data: { topicId: created.id, version: 1, content, changedBy: admin.email },
+      });
+      return created;
+    });
+    await logAdminAction(admin.email, 'TOPIC_CREATED', topic.id, {
+      courseId,
+      title: topic.title,
+      status: topic.status,
+    });
+    return NextResponse.json({ topic }, { status: 201 });
+  } catch (error) {
+    console.error('Admin topic creation failed:', error);
+    return NextResponse.json({ error: 'Could not create the topic.' }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  const admin = await requireAdmin();
+  if (!admin.ok) {
+    return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+
+  let input: unknown;
+  try {
+    input = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+  }
+  if (!isRecord(input)) return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+  const topicId = typeof input.topicId === 'string' ? input.topicId.trim() : '';
+  if (!topicId) return NextResponse.json({ error: 'Provide a topic ID.' }, { status: 400 });
+
+  const data: Prisma.TopicUpdateInput = {};
+  const changedFields: string[] = [];
+  if ('title' in input) {
+    const title = optionalString(input.title, 200);
+    if (!title) return NextResponse.json({ error: 'Topic title is required and must be 200 characters or fewer.' }, { status: 400 });
+    data.title = title;
+    changedFields.push('title');
+  }
+  if ('chapter' in input) {
+    const chapter = optionalString(input.chapter, 200);
+    if (!chapter) return NextResponse.json({ error: 'Chapter is required and must be 200 characters or fewer.' }, { status: 400 });
+    data.chapter = chapter;
+    changedFields.push('chapter');
+  }
+  if ('order' in input) {
+    if (typeof input.order !== 'number' || !Number.isInteger(input.order) || input.order < 0) {
+      return NextResponse.json({ error: 'Order must be a non-negative integer.' }, { status: 400 });
+    }
+    data.order = input.order;
+    changedFields.push('order');
+  }
+  if ('content' in input) {
+    if (typeof input.content !== 'string' || Buffer.byteLength(input.content, 'utf8') > 500_000) {
+      return NextResponse.json({ error: 'Content must be text no longer than 500 KB.' }, { status: 400 });
+    }
+    data.content = input.content;
+    data.sizeBytes = Buffer.byteLength(input.content, 'utf8');
+    changedFields.push('content');
+  }
+  if ('gistSummary' in input) {
+    if (input.gistSummary !== null && (typeof input.gistSummary !== 'string' || input.gistSummary.length > 10_000)) {
+      return NextResponse.json({ error: 'Gist summary must be text no longer than 10 KB.' }, { status: 400 });
+    }
+    data.gistSummary = input.gistSummary as string | null;
+    changedFields.push('gistSummary');
+  }
+  if ('isFreePreview' in input) {
+    if (typeof input.isFreePreview !== 'boolean') {
+      return NextResponse.json({ error: 'isFreePreview must be true or false.' }, { status: 400 });
+    }
+    data.isFreePreview = input.isFreePreview;
+    changedFields.push('isFreePreview');
+  }
+  if ('status' in input) {
+    if (!CONTENT_STATUSES.includes(input.status as ContentStatus)) {
+      return NextResponse.json({ error: 'Choose a valid topic status.' }, { status: 400 });
+    }
+    data.status = input.status as ContentStatus;
+    changedFields.push('status');
+  }
+  if ('verifiedBy' in input) {
+    if (input.verifiedBy !== null && typeof input.verifiedBy !== 'string') {
+      return NextResponse.json({ error: 'verifiedBy must be text or null.' }, { status: 400 });
+    }
+    const verifiedBy = typeof input.verifiedBy === 'string' ? input.verifiedBy.trim().slice(0, 120) : '';
+    data.verifiedBy = verifiedBy || null;
+    data.verifiedAt = verifiedBy ? new Date() : null;
+    changedFields.push('verifiedBy');
+  }
+  if (changedFields.length === 0) {
+    return NextResponse.json({ error: 'No topic fields were provided to update.' }, { status: 400 });
+  }
+
+  try {
+    const topic = await db.$transaction(async (transaction) => {
+      const existing = await transaction.topic.findUnique({ where: { id: topicId } });
+      if (!existing) return null;
+      const contentChanged = typeof input.content === 'string' && input.content !== existing.content;
+      if (contentChanged) data.version = { increment: 1 };
+      const updated = await transaction.topic.update({ where: { id: topicId }, data });
+      if (contentChanged) {
+        await transaction.topicVersion.create({
+          data: {
+            topicId,
+            version: updated.version,
+            content: updated.content,
+            changedBy: admin.email,
+          },
+        });
+      }
+      return updated;
+    });
+    if (!topic) return NextResponse.json({ error: 'Topic not found.' }, { status: 404 });
+
+    await logAdminAction(admin.email, 'TOPIC_UPDATED', topic.id, {
+      changedFields,
+      status: topic.status,
+      version: topic.version,
+    });
+    return NextResponse.json({ topic });
+  } catch (error) {
+    console.error('Admin topic update failed:', error);
+    return NextResponse.json({ error: 'Could not update the topic.' }, { status: 500 });
+  }
+}
