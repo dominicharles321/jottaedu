@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenAI } from '@google/genai';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 
@@ -28,9 +28,8 @@ export async function generateAiAnswer(prompt: string, image?: AiImage): Promise
   let lastQuotaError: unknown;
   for (const key of keys) {
     try {
-      const client = new GoogleGenerativeAI(key);
-      const model = client.getGenerativeModel({ model: GEMINI_MODEL });
-      const request = image
+      const ai = new GoogleGenAI({ apiKey: key });
+      const contents = image
         ? [
             prompt,
             {
@@ -41,8 +40,11 @@ export async function generateAiAnswer(prompt: string, image?: AiImage): Promise
             },
           ]
         : prompt;
-      const result = await model.generateContent(request);
-      return result.response.text();
+      const response = await ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents,
+      });
+      return response.text ?? '';
     } catch (error) {
       if (!isQuotaError(error)) throw error;
       lastQuotaError = error;

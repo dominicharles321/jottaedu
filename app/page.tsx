@@ -619,58 +619,62 @@ export default function HomePage() {
           setUserPoints(profile.totalPoints);
         }
 
-        setCourses(
-          data.courses.map((course) => ({
-            id: course.id,
-            code: course.code,
-            title: course.title,
-            description: course.description,
-            level: course.level.replace(/^L/, ''),
-            scope: course.isNational ? 'National Course' : 'All Schools',
-            meta: `${course.topicCount} ${course.topicCount === 1 ? 'Topic' : 'Topics'} • Quizzes`,
-            isFree: course.topics.some((topic) => topic.isFreePreview),
-            topicCount: course.topicCount,
-          }))
-        );
-        setMessages(
-          data.messages.map((message) => ({
-            id: message.id,
-            nickname: message.nickname,
-            school: message.schoolShort,
-            level: message.level,
-            isFounding: message.isFounding,
-            text: message.content,
-            time: 'Just now',
-            scope: message.schoolShort,
-            likes: message.likes,
-            hasLiked: message.hasLiked,
-            replies: message.replies.map((reply) => ({
-              id: reply.id,
-              nickname: reply.nickname,
-              school: reply.schoolShort,
-              level: reply.level,
-              isFounding: reply.isFounding,
-              text: reply.content,
+        if (data.courses.length > 0) {
+          setCourses(
+            data.courses.map((course) => ({
+              id: course.id,
+              code: course.code,
+              title: course.title,
+              description: course.description,
+              level: course.level.replace(/^L/, ''),
+              scope: course.isNational ? 'National Course' : 'All Schools',
+              meta: `${course.topicCount} ${course.topicCount === 1 ? 'Topic' : 'Topics'} • Quizzes`,
+              isFree: course.topics.some((topic) => topic.isFreePreview),
+              topicCount: course.topicCount,
+            }))
+          );
+        }
+        if (data.messages.length > 0) {
+          setMessages(
+            data.messages.map((message) => ({
+              id: message.id,
+              nickname: message.nickname,
+              school: message.schoolShort,
+              level: message.level,
+              isFounding: message.isFounding,
+              text: message.content,
               time: 'Just now',
-              scope: reply.schoolShort,
-              likes: reply.likes,
-              hasLiked: reply.hasLiked,
-              replies: reply.replies.map((nestedReply) => ({
-                id: nestedReply.id,
-                nickname: nestedReply.nickname,
-                school: nestedReply.schoolShort,
-                level: nestedReply.level,
-                isFounding: nestedReply.isFounding,
-                text: nestedReply.content,
+              scope: message.schoolShort,
+              likes: message.likes,
+              hasLiked: message.hasLiked,
+              replies: message.replies.map((reply) => ({
+                id: reply.id,
+                nickname: reply.nickname,
+                school: reply.schoolShort,
+                level: reply.level,
+                isFounding: reply.isFounding,
+                text: reply.content,
                 time: 'Just now',
-                scope: nestedReply.schoolShort,
-                likes: nestedReply.likes,
-                hasLiked: nestedReply.hasLiked,
-                replies: [],
+                scope: reply.schoolShort,
+                likes: reply.likes,
+                hasLiked: reply.hasLiked,
+                replies: reply.replies.map((nestedReply) => ({
+                  id: nestedReply.id,
+                  nickname: nestedReply.nickname,
+                  school: nestedReply.schoolShort,
+                  level: nestedReply.level,
+                  isFounding: nestedReply.isFounding,
+                  text: nestedReply.content,
+                  time: 'Just now',
+                  scope: nestedReply.schoolShort,
+                  likes: nestedReply.likes,
+                  hasLiked: nestedReply.hasLiked,
+                  replies: [],
+                })),
               })),
-            })),
-          }))
-        );
+            }))
+          );
+        }
         if (data.blitzCards.length > 0) {
           const validCardIds = new Set(data.blitzCards.map((card) => card.id));
           const restoredPlayedIds = Array.from(
