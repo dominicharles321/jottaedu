@@ -193,7 +193,7 @@ export default function CoursePage() {
             <div className="mt-5 flex flex-wrap gap-3">
               <Link
                 href="/?tab=pass"
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#0D9488] to-[#2563EB] px-4 py-3 text-sm font-bold text-white"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#047857] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#065F46]"
               >
                 View Semester Pass <ChevronRight className="h-4 w-4" strokeWidth={2} />
               </Link>

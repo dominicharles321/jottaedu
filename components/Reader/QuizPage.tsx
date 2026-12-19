@@ -30,7 +30,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
         <div className="flex items-center gap-2.5">
           <span
             className={`h-6 w-1 rounded-full ${
-              isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#2563EB]'
+              isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#047857]'
             }`}
           />
           <h2
@@ -45,7 +45,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
           className={`rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
             isDarkMode
               ? 'bg-[#16181D] text-[#00D6C9]'
-              : 'bg-[#E1E8F8] text-[#2563EB]'
+              : 'bg-[#ECFDF5] text-[#047857]'
           }`}
         >
           {answeredCount} / {questions.length}
@@ -56,14 +56,14 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
         <div
           className={`flex items-center justify-between gap-3 rounded-2xl border p-4 ${
             isDarkMode
-              ? 'border-[#1E3A46] bg-[#112028] text-[#F8FAFC]'
-              : 'border-[#BFDBFE] bg-[#DCE7FB] text-[#111318]'
+              ? 'border-[#1E3A2F] bg-[#122E24] text-[#F3F6F4]'
+              : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#111827]'
           }`}
         >
           <div>
             <p
               className={`text-xs font-bold uppercase tracking-wider ${
-                isDarkMode ? 'text-[#00D6C9]' : 'text-[#2563EB]'
+                isDarkMode ? 'text-[#00D6C9]' : 'text-[#047857]'
               }`}
             >
               Quiz Complete
@@ -77,8 +77,8 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
             onClick={() => setSelected({})}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
               isDarkMode
-                ? 'bg-[#00D6C9] text-[#090A0D]'
-                : 'bg-[#2563EB] text-white'
+                ? 'bg-[#10B981] text-[#052E16]'
+                : 'bg-[#047857] text-white'
             }`}
           >
             <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
@@ -108,7 +108,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
               >
                 <span
                   className={`mr-1.5 font-heading font-bold ${
-                    isDarkMode ? 'text-[#00D6C9]' : 'text-[#2563EB]'
+                    isDarkMode ? 'text-[#00D6C9]' : 'text-[#047857]'
                   }`}
                 >
                   Q{qIndex + 1}.
@@ -205,7 +205,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                 >
                   <span
                     className={`font-bold ${
-                      isDarkMode ? 'text-[#00D6C9]' : 'text-[#2563EB]'
+                      isDarkMode ? 'text-[#00D6C9]' : 'text-[#047857]'
                     }`}
                   >
                     Explanation:{' '}

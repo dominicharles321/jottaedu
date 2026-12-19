@@ -60,8 +60,8 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
 
   const fieldClass = `mt-1.5 w-full rounded-xl border px-3.5 py-3 text-sm outline-none transition focus:ring-2 ${
     isDarkMode
-      ? 'border-[#22252C] bg-[#16181D] text-[#F8FAFC] placeholder:text-[#6B7280] focus:border-[#00D6C9] focus:ring-[#00D6C9]/20'
-      : 'border-[#E4DFD3] bg-white text-[#111318] placeholder:text-[#6B7280] focus:border-[#2563EB] focus:ring-[#2563EB]/20'
+      ? 'border-[#24332E] bg-[#1B2723] text-[#F3F6F4] placeholder:text-[#9CB0A8] focus:border-[#10B981] focus:ring-[#10B981]/20'
+      : 'border-[#E7E5DF] bg-white text-[#111827] placeholder:text-[#64748B] focus:border-[#047857] focus:ring-[#047857]/20'
   }`;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -92,12 +92,12 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
         aria-modal="true"
         className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border p-6 shadow-2xl ${
           isDarkMode
-            ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-            : 'border-[#E4DFD3] bg-[#FAF7F0] text-[#111318]'
+            ? 'border-[#24332E] bg-[#131C19] text-[#F3F6F4]'
+            : 'border-[#E7E5DF] bg-[#F8F7F4] text-[#111827]'
         }`}
         role="dialog"
       >
-        <p className={`text-xs font-bold uppercase tracking-[0.16em] ${isDarkMode ? 'text-[#00D6C9]' : 'text-[#2563EB]'}`}>
+        <p className={`text-xs font-bold uppercase tracking-[0.16em] ${isDarkMode ? 'text-[#6EE7B7]' : 'text-[#047857]'}`}>
           Your student profile
         </p>
         <h1 id="onboarding-title" className="mt-2 font-heading text-2xl font-extrabold tracking-tight">
@@ -177,7 +177,7 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
 
           <button
             className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 ${
-              isDarkMode ? 'bg-[#00D6C9] text-[#000000]' : 'bg-[#2563EB] text-white'
+              isDarkMode ? 'bg-[#10B981] text-[#052E16]' : 'bg-[#047857] text-white'
             }`}
             disabled={submitting || !schoolId || nicknameState === 'taken'}
             type="submit"

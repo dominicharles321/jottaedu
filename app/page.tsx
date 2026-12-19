@@ -448,7 +448,7 @@ function YardPost({
               type="submit"
               aria-label="Send reply"
               disabled={replySubmittingIds.includes(message.id)}
-              className="rounded-lg bg-gradient-to-r from-[#0D9488] to-[#2563EB] px-3 text-white"
+              className="rounded-lg bg-[#047857] px-3 text-white transition-colors hover:bg-[#065F46]"
             >
               <Send className="h-4 w-4" aria-hidden="true" strokeWidth={2} />
             </button>
@@ -1035,7 +1035,7 @@ export default function HomePage() {
       <header className="sticky top-0 z-30 border-b border-[#22252C] bg-obsidian/90 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0D9488] shadow-sm">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#047857] shadow-sm">
               <BookOpen className="h-4 w-4 text-white" strokeWidth={2} />
             </div>
             <span className="font-heading text-lg font-extrabold tracking-tight text-[#F5F5F7]">Jotta</span>
@@ -1067,14 +1067,14 @@ export default function HomePage() {
                   <div
                     className={`absolute right-0 top-full z-50 mt-2 w-56 rounded-2xl border p-2 shadow-xl ${
                       isDarkMode
-                        ? 'border-[#252A36] bg-[#12151C] text-[#F1F5F9]'
-                        : 'border-[#E4DFD3] bg-[#FFFFFF] text-[#111318]'
+                        ? 'border-[#24332E] bg-[#131C19] text-[#F3F6F4]'
+                        : 'border-[#E7E5DF] bg-[#FFFFFF] text-[#111827]'
                     }`}
                   >
-                    <p className={`truncate px-3 py-1.5 text-xs ${isDarkMode ? 'text-[#9CA3AF]' : 'text-[#4B5563]'}`}>
+                    <p className={`truncate px-3 py-1.5 text-xs ${isDarkMode ? 'text-[#9CB0A8]' : 'text-[#64748B]'}`}>
                       {currentUser.email}
                     </p>
-                    <div className={`mx-2 my-1 flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold ${isDarkMode ? 'bg-[#1A1E28]' : 'bg-[#EFECE4]'}`}>
+                    <div className={`mx-2 my-1 flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold ${isDarkMode ? 'bg-[#1B2723]' : 'bg-[#F0EFEA]'}`}>
                       <span className="flex items-center gap-1.5">
                         <Flame className="h-3.5 w-3.5 text-[#B6FF55]" strokeWidth={2} />
                         Study streak
@@ -1086,12 +1086,12 @@ export default function HomePage() {
                       onClick={() => setIsDarkMode((current) => !current)}
                       className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
                         isDarkMode
-                          ? 'text-[#F1F5F9] hover:bg-[#1A1E28]'
-                          : 'text-[#111318] hover:bg-[#EFECE4]'
+                          ? 'text-[#F3F6F4] hover:bg-[#1B2723]'
+                          : 'text-[#111827] hover:bg-[#F0EFEA]'
                       }`}
                     >
                       {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
-                      {isDarkMode ? 'Warm Paper mode' : 'Night Slate mode'}
+                      {isDarkMode ? 'Paper Light mode' : 'Forest Dark mode'}
                     </button>
                     {currentUser.role === 'ADMIN' && (
                       <Link
@@ -1099,8 +1099,8 @@ export default function HomePage() {
                         onClick={() => setShowAccountMenu(false)}
                         className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
                           isDarkMode
-                            ? 'text-[#F1F5F9] hover:bg-[#1A1E28]'
-                            : 'text-[#111318] hover:bg-[#EFECE4]'
+                            ? 'text-[#F3F6F4] hover:bg-[#1B2723]'
+                            : 'text-[#111827] hover:bg-[#F0EFEA]'
                         }`}
                       >
                         <Shield className="h-4 w-4" strokeWidth={2} />
@@ -1115,8 +1115,8 @@ export default function HomePage() {
                       }}
                       className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
                         isDarkMode
-                          ? 'text-[#F1F5F9] hover:bg-[#1A1E28]'
-                          : 'text-[#111318] hover:bg-[#EFECE4]'
+                          ? 'text-[#F3F6F4] hover:bg-[#1B2723]'
+                          : 'text-[#111827] hover:bg-[#F0EFEA]'
                       }`}
                     >
                       <LogOut className="h-4 w-4" strokeWidth={2} />
@@ -1168,7 +1168,7 @@ export default function HomePage() {
             {/* PRIMARY STUDY & COMMUNITY COLUMN */}
             <div className="space-y-4 lg:col-span-7">
               {/* 1. Reading-First Quick Study & Course Search */}
-              <section className="space-y-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 shadow-sm">
+              <section className="jotta-card space-y-3 rounded-2xl p-4">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h1 className="font-heading text-base font-extrabold text-[#F5F5F7]">What are we breaking down today?</h1>
@@ -1274,22 +1274,22 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('blitz')}
-                  className={`rounded-2xl border bg-[#0D0E12] p-4 text-left text-[#F5F5F7] shadow-sm transition-colors hover:border-[#B6FF55]/40 active:scale-[0.99] ${
-                    blitzCompleted ? 'border-[#B6FF55]/40' : 'border-[#22252C]'
+                  className={`rounded-2xl bg-[#064E3B] p-4 text-left text-white shadow-sm transition-transform active:scale-[0.99] ${
+                    blitzCompleted ? 'ring-2 ring-[#B6FF55]/60' : ''
                   }`}
                 >
                   <div className="mb-2.5 flex items-center justify-between">
-                    <span className="rounded-lg bg-[#B6FF55]/10 p-1.5 text-[#B6FF55]">
+                    <span className="rounded-lg bg-white/15 p-1.5 text-white">
                       <Zap className="h-4 w-4" strokeWidth={2} />
                     </span>
                     {blitzCompleted && (
-                      <span className="flex items-center gap-1 text-[11px] font-semibold text-[#B6FF55]">
+                      <span className="flex items-center gap-1 text-[11px] font-semibold text-[#D1FAE5]">
                         <Check className="h-3 w-3" strokeWidth={2} /> Done
                       </span>
                     )}
                   </div>
-                  <h2 className="font-heading text-sm font-bold leading-snug">Fact or Cap?</h2>
-                  <p className="mt-1 text-xs leading-relaxed text-[#969BA7]">
+                  <h2 className="font-heading text-sm font-bold leading-snug text-white">Fact or Cap?</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#D1FAE5]">
                     30-sec daily quiz for {selectedSchool.short}
                   </p>
                 </button>
@@ -1297,22 +1297,22 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setShowCoachModal(true)}
-                  className="rounded-2xl bg-gradient-to-br from-[#0D7C7B] to-[#2563EB] p-4 text-left text-white shadow-sm transition-transform active:scale-[0.99]"
+                  className="jotta-card rounded-2xl p-4 text-left text-[#F5F5F7] transition-colors hover:bg-[#16181D] active:scale-[0.99]"
                 >
                   <div className="mb-2.5 flex items-center justify-between">
-                    <span className="rounded-lg bg-black/20 p-1.5 text-white">
+                    <span className="rounded-lg bg-[#00D6C9]/10 p-1.5 text-[#00D6C9]">
                       <Camera className="h-4 w-4" strokeWidth={2} />
                     </span>
                   </div>
                   <h2 className="font-heading text-sm font-bold leading-snug">Snap Assignment</h2>
-                  <p className="mt-1 text-xs leading-relaxed text-white/85">
+                  <p className="mt-1 text-xs leading-relaxed text-[#969BA7]">
                     Photo or text step-by-step help
                   </p>
                 </button>
               </div>
 
               {/* 3. "The Yard" Campus Chat Preview */}
-              <section className="space-y-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 shadow-sm">
+              <section className="jotta-card space-y-3 rounded-2xl p-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <h2 className="font-heading text-sm font-bold text-[#F5F5F7]">The Campus Yard</h2>
@@ -1352,7 +1352,7 @@ export default function HomePage() {
             {/* SIDE RAIL: POLL, PROGRESS & CAMPUS WARS, PASS */}
             <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
               {/* 4. 1-Tap Daily Campus Poll */}
-              <section className="space-y-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 text-[#F5F5F7] shadow-sm">
+              <section className="jotta-card space-y-3 rounded-2xl p-4 text-[#F5F5F7]">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-xs font-semibold text-[#00D6C9]">
                     <BarChart2 className="h-4 w-4" strokeWidth={2} />
@@ -1399,7 +1399,7 @@ export default function HomePage() {
               </section>
 
               {/* 5. Combined Progress Strip & Campus Wars */}
-              <section className="space-y-4 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-4 shadow-sm">
+              <section className="jotta-card space-y-4 rounded-2xl p-4">
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
@@ -1461,7 +1461,7 @@ export default function HomePage() {
               </section>
 
               {/* 6. Subtle Founding Pass Callout */}
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#22252C] bg-[#0D0E12] p-3.5">
+              <div className="jotta-card flex items-center justify-between gap-3 rounded-2xl p-3.5">
                 <div>
                   <p className="font-heading text-xs font-bold text-[#F5F5F7]">
                     Founding Pass · <span className="tabular-nums">₦2,500</span>
@@ -1471,7 +1471,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('pass')}
-                  className="shrink-0 rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white tabular-nums"
+                  className="shrink-0 rounded-lg bg-[#047857] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#065F46] tabular-nums"
                 >
                   {foundingSeatsLeft} left
                 </button>
@@ -1522,7 +1522,7 @@ export default function HomePage() {
             </div>
 
             {/* Compose Form */}
-            <form onSubmit={handleSendChat} className="bg-[#0D0E12] p-3 rounded-2xl border border-[#22252C] shadow-sm space-y-2">
+            <form onSubmit={handleSendChat} className="jotta-card space-y-2 rounded-2xl p-3">
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1540,7 +1540,7 @@ export default function HomePage() {
                   type="submit"
                   aria-label="Send message"
                   disabled={chatSubmitting}
-                  className="px-4 py-3 bg-gradient-to-r from-[#0D9488] to-[#2563EB] text-white rounded-xl flex items-center justify-center"
+                  className="flex items-center justify-center rounded-xl bg-[#047857] px-4 py-3 text-white transition-colors hover:bg-[#065F46]"
                 >
                   <Send className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -1594,7 +1594,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={copyBlitzResult}
-                  className="w-full py-3 bg-gradient-to-r from-[#0D9488] to-[#2563EB] text-white font-heading font-bold text-sm rounded-xl flex items-center justify-center gap-2"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#047857] py-3 font-heading text-sm font-bold text-white transition-colors hover:bg-[#065F46]"
                 >
                   {copiedResult ? <Check className="w-4 h-4" strokeWidth={2} /> : <Share2 className="w-4 h-4" strokeWidth={2} />}
                   {copiedResult ? 'Copied!' : 'Share Score on WhatsApp'}
@@ -1712,7 +1712,7 @@ export default function HomePage() {
         {/* ================= COURSES TAB ================= */}
         {activeTab === 'courses' && (
           <div className="space-y-3.5">
-            <Link href="/cgpa" className="flex items-center justify-between gap-3 rounded-xl border border-[#22252C] bg-[#0D0E12] p-4 hover:border-[#00D6C9]/40">
+            <Link href="/cgpa" className="jotta-card flex items-center justify-between gap-3 rounded-2xl p-4 transition-colors hover:bg-[#16181D]">
               <span>
                 <span className="block font-heading text-sm font-bold text-[#F5F5F7]">CGPA Calculator</span>
                 <span className="mt-1 block text-xs text-[#969BA7]">Plan your semester results and target GPA.</span>
@@ -1782,8 +1782,8 @@ export default function HomePage() {
                 <Link
                   href={course.id ? `/courses/${course.id}` : '/'}
                   key={course.code}
-                  className={`block p-4 bg-[#0D0E12] border border-[#22252C] rounded-2xl shadow-sm transition-colors ${
-                    course.isFree ? 'hover:border-[#00D6C9]' : ''
+                  className={`jotta-card block rounded-2xl p-4 transition-colors ${
+                    course.isFree ? 'hover:bg-[#16181D]' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -2003,7 +2003,7 @@ export default function HomePage() {
               type="button"
               onClick={handleCoachSubmit}
               disabled={coachSubmitting}
-              className="w-full py-2.5 bg-gradient-to-r from-[#0D9488] to-[#2563EB] text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#047857] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46]"
             >
               <Zap className="w-4 h-4" strokeWidth={2} /> {coachSubmitting ? 'Working…' : 'Break It Down Fast'}
             </button>

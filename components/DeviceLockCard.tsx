@@ -49,7 +49,7 @@ export function DeviceLockCard({
       <div className="flex items-start gap-3">
         <span
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-            isDarkMode ? 'bg-[#16181D] text-[#00D6C9]' : 'bg-[#E1E8F8] text-[#2563EB]'
+            isDarkMode ? 'bg-[#122E24] text-[#6EE7B7]' : 'bg-[#ECFDF5] text-[#047857]'
           }`}
         >
           <Smartphone className="h-5 w-5" strokeWidth={2} />
@@ -71,7 +71,7 @@ export function DeviceLockCard({
           onClick={movePass}
           disabled={moving}
           className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-opacity disabled:cursor-wait disabled:opacity-60 ${
-            isDarkMode ? 'bg-[#00D6C9] text-[#000000]' : 'bg-[#2563EB] text-white'
+            isDarkMode ? 'bg-[#10B981] text-[#052E16]' : 'bg-[#047857] text-white'
           }`}
         >
           {moving && <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />}

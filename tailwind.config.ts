@@ -9,15 +9,15 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        obsidian: '#0B0D11',
-        charcoal: '#12151C',
-        elevated: '#1A1E28',
-        borderDark: '#252A36',
-        voltTeal: '#14B8A6',
-        voltBlue: '#2563EB',
-        acidLime: '#F59E0B',
-        readerPaper: '#FAF7F0',
-        stonePill: '#EFECE4',
+        obsidian: '#0C1210',
+        charcoal: '#131C19',
+        elevated: '#1B2723',
+        borderDark: '#24332E',
+        voltTeal: '#10B981',
+        voltBlue: '#047857',
+        acidLime: '#EA580C',
+        readerPaper: '#F8F7F4',
+        stonePill: '#F0EFEA',
         brand: {
           50: '#F0FDFA',
           100: '#CCFBF1',
