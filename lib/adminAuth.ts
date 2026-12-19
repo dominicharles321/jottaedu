@@ -1,5 +1,5 @@
 import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 type AdminAccess =
@@ -13,8 +13,7 @@ export async function requireAdmin(): Promise<AdminAccess> {
     return { ok: false, status: 401, error: 'Sign in with an authorized admin account.' };
   }
 
-  const allowlisted = await db.adminAllowlist.findUnique({ where: { email } });
-  if (!allowlisted) {
+  if (!isAuthorizedAdminEmail(email)) {
     return { ok: false, status: 403, error: 'This account is not authorized to access admin tools.' };
   }
 

@@ -2,6 +2,13 @@ import type { NextAuthOptions } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import { db } from '@/lib/db';
 
+export const SOLE_ADMIN_EMAIL = 'charlesdom009@gmail.com';
+
+export function isAuthorizedAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === SOLE_ADMIN_EMAIL;
+}
+
 export const authOptions: NextAuthOptions = {
   providers: [
     GoogleProvider({
@@ -15,11 +22,18 @@ export const authOptions: NextAuthOptions = {
     async signIn({ user }) {
       if (!user.email) return false;
       const email = user.email.trim().toLowerCase();
-      const allowlisted = await db.adminAllowlist.findUnique({ where: { email } });
+      const isAdmin = isAuthorizedAdminEmail(email);
+      if (isAdmin) {
+        await db.adminAllowlist.upsert({
+          where: { email },
+          create: { email },
+          update: {},
+        });
+      }
       await db.user.upsert({
         where: { email },
-        create: { email, ...(allowlisted ? { role: 'ADMIN' } : {}) },
-        update: allowlisted ? { role: 'ADMIN' } : {},
+        create: { email, role: isAdmin ? 'ADMIN' : 'STUDENT' },
+        update: { role: isAdmin ? 'ADMIN' : 'STUDENT' },
       });
       user.email = email;
       return true;
@@ -33,7 +47,7 @@ export const authOptions: NextAuthOptions = {
       });
       if (user) {
         token.id = user.id;
-        token.role = user.role;
+        token.role = isAuthorizedAdminEmail(user.email) ? 'ADMIN' : 'STUDENT';
         token.email = user.email;
       }
       return token;
@@ -47,7 +61,7 @@ export const authOptions: NextAuthOptions = {
       });
       if (user) {
         session.user.id = user.id;
-        session.user.role = user.role;
+        session.user.role = isAuthorizedAdminEmail(user.email) ? 'ADMIN' : 'STUDENT';
         session.user.email = user.email;
       }
       return session;

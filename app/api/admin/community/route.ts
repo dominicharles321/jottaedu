@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { Prisma, type ReportStatus } from '@prisma/client';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
+import { SOLE_ADMIN_EMAIL, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
 
@@ -271,6 +272,12 @@ export async function POST(request: Request) {
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) {
       return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400 });
+    }
+    if (!isAuthorizedAdminEmail(email)) {
+      return NextResponse.json(
+        { error: `Admin access is restricted to ${SOLE_ADMIN_EMAIL}.` },
+        { status: 400 }
+      );
     }
 
     try {

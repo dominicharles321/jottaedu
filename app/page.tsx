@@ -35,7 +35,12 @@ import {
   Moon,
   LogOut,
   UserRound,
+  Bookmark,
+  RefreshCw,
+  Pin,
 } from 'lucide-react';
+import { getUpdatesForSchool, type CampusUpdate } from '@/components/feed/CampusUpdates';
+import { ReplySheet } from '@/components/feed/ReplySheet';
 
 type TabView = 'home' | 'yard' | 'blitz' | 'courses' | 'pass';
 
@@ -461,6 +466,7 @@ function YardPost({
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabView>('home');
+  const [feedTab, setFeedTab] = useState<'foryou' | 'updates' | 'yard'>('foryou');
   const { isDarkMode, setIsDarkMode } = useAppTheme();
   const { data: session } = useSession();
   const [selectedSchool, setSelectedSchool] = useState<School>(SCHOOLS[0]);
@@ -469,9 +475,17 @@ export default function HomePage() {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showCoachModal, setShowCoachModal] = useState(false);
   const [bootstrapWarning, setBootstrapWarning] = useState('');
+  const [bootstrapLoading, setBootstrapLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const pullStartYRef = useRef<number | null>(null);
   const [foundingSeatsLeft, setFoundingSeatsLeft] = useState(37);
   const [currentUser, setCurrentUser] = useState<BootstrapData['currentUser']>(null);
   const [bootstrapRevision, setBootstrapRevision] = useState(0);
+  const [activeReplyId, setActiveReplyId] = useState<string | null>(null);
+  const [savedUpdateIds, setSavedUpdateIds] = useState<string[]>([]);
+  const [likedUpdateIds, setLikedUpdateIds] = useState<string[]>([]);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
 
   // Gamification state
   const [shieldPercent, setShieldPercent] = useState(34);
@@ -522,6 +536,17 @@ export default function HomePage() {
   const [coachImageUrl, setCoachImageUrl] = useState('');
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('jotta_saved_updates');
+      const liked = window.localStorage.getItem('jotta_liked_updates');
+      if (saved) setSavedUpdateIds(JSON.parse(saved) as string[]);
+      if (liked) setLikedUpdateIds(JSON.parse(liked) as string[]);
+    } catch {
+      // ignore localStorage read errors
+    }
+  }, []);
 
   useEffect(() => {
     if (!coachImage) {
@@ -699,6 +724,11 @@ export default function HomePage() {
       } catch (error) {
         console.error('Could not load live app data:', error);
         if (active) setBootstrapWarning('Live data could not load; showing the saved demo content.');
+      } finally {
+        if (active) {
+          setBootstrapLoading(false);
+          setIsRefreshing(false);
+        }
       }
     };
 
@@ -708,14 +738,55 @@ export default function HomePage() {
     };
   }, [bootstrapRevision, session?.user?.id]);
 
+  const handleRefreshFeed = () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    setBootstrapRevision((revision) => revision + 1);
+  };
+
+  const handleFeedTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (window.scrollY > 12 || isRefreshing) return;
+    pullStartYRef.current = event.touches[0]?.clientY ?? null;
+  };
+
+  const handleFeedTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (pullStartYRef.current === null || isRefreshing) return;
+    const delta = (event.touches[0]?.clientY ?? 0) - pullStartYRef.current;
+    if (delta > 0 && window.scrollY <= 12) {
+      setPullDistance(Math.min(72, delta * 0.55));
+    }
+  };
+
+  const handleFeedTouchEnd = () => {
+    if (pullDistance >= 52 && !isRefreshing) {
+      handleRefreshFeed();
+    }
+    pullStartYRef.current = null;
+    setPullDistance(0);
+  };
+
   const handleVotePoll = async (idx: number) => {
     if (pollSubmitting) return;
-    if (!poll.id) {
-      setPollWarning('The daily poll is not available yet.');
-      return;
-    }
+
+    const previousPoll = poll;
+    const previousChoice = pollChoice;
+    const optimisticOptions = poll.options.map((opt, optionIdx) => {
+      let nextVotes = opt.votes;
+      if (previousChoice === optionIdx) nextVotes = Math.max(0, nextVotes - 1);
+      if (idx === optionIdx) nextVotes += 1;
+      return { ...opt, votes: nextVotes };
+    });
 
     setPollWarning('');
+    setPoll((current) => ({ ...current, options: optimisticOptions, userVote: idx }));
+    setPollChoice(idx);
+    if (previousChoice === null) {
+      setShieldPercent((p) => Math.min(100, p + 6));
+      setUserPoints((pts) => pts + 5);
+    }
+
+    if (!poll.id) return;
+
     setPollSubmitting(true);
     try {
       const response = await fetch('/api/poll', {
@@ -737,13 +808,11 @@ export default function HomePage() {
         options: result.options ?? current.options,
         userVote: result.userVote ?? null,
       }));
-      if (pollChoice === null) {
-        setShieldPercent((p) => Math.min(100, p + 6));
-        setUserPoints((pts) => pts + 5);
-      }
       setPollChoice(result.userVote);
     } catch (error) {
       console.error('Could not submit poll vote:', error);
+      setPoll(previousPoll);
+      setPollChoice(previousChoice);
       setPollWarning(error instanceof Error ? error.message : 'Vote failed.');
     } finally {
       setPollSubmitting(false);
@@ -992,6 +1061,60 @@ export default function HomePage() {
     );
   };
 
+  const toggleSaveUpdate = (updateId: string) => {
+    setSavedUpdateIds((current) => {
+      const next = current.includes(updateId)
+        ? current.filter((id) => id !== updateId)
+        : [...current, updateId];
+      try {
+        window.localStorage.setItem('jotta_saved_updates', JSON.stringify(next));
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
+
+  const toggleLikeUpdate = (updateId: string) => {
+    setLikedUpdateIds((current) => {
+      const next = current.includes(updateId)
+        ? current.filter((id) => id !== updateId)
+        : [...current, updateId];
+      try {
+        window.localStorage.setItem('jotta_liked_updates', JSON.stringify(next));
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+    setPoppedLikeId(updateId);
+    window.setTimeout(() => {
+      setPoppedLikeId((current) => (current === updateId ? null : current));
+    }, 250);
+  };
+
+  const copyPostText = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMessageId(id);
+      window.setTimeout(() => {
+        setCopiedMessageId((current) => (current === id ? null : current));
+      }, 1800);
+    } catch {
+      // ignore clipboard error
+    }
+  };
+
+  const findMessageById = (items: ChatMessage[], id: string | null): ChatMessage | null => {
+    if (!id) return null;
+    for (const item of items) {
+      if (item.id === id) return item;
+      const found = findMessageById(item.replies, id);
+      if (found) return found;
+    }
+    return null;
+  };
+
   const getShieldStatus = () => {
     if (shieldPercent < 40) return { label: 'High Risk', text: 'text-[#FF5364]' };
     if (shieldPercent < 75) return { label: 'Safe Zone', text: 'text-[#00D6C9]' };
@@ -1020,7 +1143,16 @@ export default function HomePage() {
       (!normalizedQuery ||
         `${c.code} ${c.title} ${c.description}`.toLowerCase().includes(normalizedQuery))
   );
-  const homeQuickCourses = courses.filter((c) => c.level === level).slice(0, 3);
+  const homeQuickCourses = courses.filter((c) => c.level === level).slice(0, 5);
+  const schoolUpdates: CampusUpdate[] = getUpdatesForSchool(selectedSchool.short);
+  const activeReplyMessage = findMessageById(messages, activeReplyId);
+  const composerInitials = (currentUser?.profile?.nickname ?? selectedSchool.short).slice(0, 2).toUpperCase();
+  const homeYardFeed =
+    yardFilter === 'hot'
+      ? trendingMessages
+      : yardFilter === 'myschool'
+        ? messages.filter((message) => message.school === selectedSchool.short)
+        : messages;
   const resetTimestamp = Date.parse(nextResetIso);
   const millisecondsToReset = Number.isFinite(resetTimestamp)
     ? Math.max(0, resetTimestamp - countdownNow)
@@ -1162,243 +1294,538 @@ export default function HomePage() {
             {bootstrapWarning}
           </p>
         )}
-        {/* ================= HOME TAB ================= */}
+        {/* ================= HOME TAB (X/THREADS-STYLE FEED) ================= */}
         {activeTab === 'home' && (
           <div className="space-y-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0">
-            {/* PRIMARY STUDY & COMMUNITY COLUMN */}
-            <div className="space-y-4 lg:col-span-7">
-              {/* 1. Reading-First Quick Study & Course Search */}
-              <section className="jotta-card space-y-3 rounded-2xl p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h1 className="font-heading text-base font-extrabold text-[#F5F5F7]">What are we breaking down today?</h1>
-                    <p className="text-xs text-[#969BA7]">Clear notes, 60-second gists, and practice quizzes</p>
-                  </div>
+            {/* PRIMARY CONTINUOUS FEED COLUMN */}
+            <div
+              className="space-y-3 lg:col-span-7"
+              onTouchStart={handleFeedTouchStart}
+              onTouchMove={handleFeedTouchMove}
+              onTouchEnd={handleFeedTouchEnd}
+            >
+              {/* 1. Effortless Horizontal Study Strip */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {(['100', '200', '300', '400'] as const).map((lvl) => (
                   <button
+                    key={lvl}
                     type="button"
-                    onClick={() => setActiveTab('courses')}
-                    className="flex shrink-0 items-center gap-0.5 text-xs font-bold text-[#00D6C9]"
+                    onClick={() => setLevel(lvl)}
+                    className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
+                      level === lvl
+                        ? 'bg-[#047857] text-white'
+                        : 'jotta-card text-[#969BA7] hover:text-[#F5F5F7]'
+                    }`}
                   >
-                    All courses <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} />
+                    {lvl}L
                   </button>
-                </div>
-
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    setActiveTab('courses');
-                  }}
-                  className="relative"
+                ))}
+                <Link
+                  href="/cgpa"
+                  className="jotta-card inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-[#F5F5F7] transition-colors hover:text-[#00D6C9]"
                 >
-                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]" aria-hidden="true" strokeWidth={2} />
-                  <input
-                    type="search"
-                    aria-label="Search courses or topics"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Search a course (e.g. GST 101, PUH 101)..."
-                    className="w-full rounded-xl border border-[#22252C] bg-[#16181D] py-2.5 pl-10 pr-4 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
-                  />
-                </form>
-
-                <div className="flex items-center gap-1.5">
-                  {(['100', '200', '300', '400'] as const).map((lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => setLevel(lvl)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        level === lvl
-                          ? 'bg-[#00D6C9]/10 text-[#00D6C9]'
-                          : 'text-[#969BA7] hover:bg-[#16181D]'
-                      }`}
+                  <Calculator className="h-3.5 w-3.5 text-[#00D6C9]" strokeWidth={2} />
+                  CGPA
+                </Link>
+                {homeQuickCourses.map((course) =>
+                  course.id ? (
+                    <Link
+                      key={course.code}
+                      href={`/courses/${course.id}`}
+                      className="jotta-card inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-[#00D6C9] transition-colors hover:bg-[#16181D]"
                     >
-                      {lvl}L
-                    </button>
-                  ))}
-                  <Link
-                    href="/cgpa"
-                    className="ml-auto flex items-center gap-1 text-xs font-semibold text-[#969BA7] hover:text-[#00D6C9]"
-                  >
-                    <Calculator className="h-3.5 w-3.5" strokeWidth={2} />
-                    CGPA
-                  </Link>
-                </div>
-
-                <div className="space-y-2">
-                  {homeQuickCourses.length > 0 ? (
-                    homeQuickCourses.map((course) => {
-                      const content = (
-                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#22252C] bg-[#16181D] p-3 transition-colors hover:border-[#00D6C9]/40">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-[#00D6C9]">{course.code}</span>
-                              {course.isFree && (
-                                <span className="text-[11px] font-medium text-[#B6FF55]">Free preview</span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 truncate text-sm font-semibold text-[#F5F5F7]">{course.title}</p>
-                          </div>
-                          <ChevronRight className="h-4 w-4 shrink-0 text-[#6B7280]" strokeWidth={2} />
-                        </div>
-                      );
-                      return course.id ? (
-                        <Link key={course.code} href={`/courses/${course.id}`} className="block">
-                          {content}
-                        </Link>
-                      ) : (
-                        <button
-                          key={course.code}
-                          type="button"
-                          onClick={() => setActiveTab('courses')}
-                          className="block w-full text-left"
-                        >
-                          {content}
-                        </button>
-                      );
-                    })
+                      <span>{course.code}</span>
+                    </Link>
                   ) : (
                     <button
+                      key={course.code}
                       type="button"
                       onClick={() => setActiveTab('courses')}
-                      className="w-full rounded-xl border border-dashed border-[#22252C] p-3 text-left text-xs text-[#969BA7] hover:border-[#00D6C9]/40"
+                      className="jotta-card inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-[#00D6C9] transition-colors hover:bg-[#16181D]"
                     >
-                      No courses listed for {level} Level yet. Browse all levels.
+                      <span>{course.code}</span>
                     </button>
-                  )}
-                </div>
-              </section>
-
-              {/* 2. Quick Action Tiles: Fun Quiz + Assignment Helper */}
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('blitz')}
-                  className={`rounded-2xl bg-[#064E3B] p-4 text-left text-white shadow-sm transition-transform active:scale-[0.99] ${
-                    blitzCompleted ? 'ring-2 ring-[#B6FF55]/60' : ''
-                  }`}
-                >
-                  <div className="mb-2.5 flex items-center justify-between">
-                    <span className="rounded-lg bg-white/15 p-1.5 text-white">
-                      <Zap className="h-4 w-4" strokeWidth={2} />
-                    </span>
-                    {blitzCompleted && (
-                      <span className="flex items-center gap-1 text-[11px] font-semibold text-[#D1FAE5]">
-                        <Check className="h-3 w-3" strokeWidth={2} /> Done
-                      </span>
-                    )}
-                  </div>
-                  <h2 className="font-heading text-sm font-bold leading-snug text-white">Fact or Cap?</h2>
-                  <p className="mt-1 text-xs leading-relaxed text-[#D1FAE5]">
-                    30-sec daily quiz for {selectedSchool.short}
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowCoachModal(true)}
-                  className="jotta-card rounded-2xl p-4 text-left text-[#F5F5F7] transition-colors hover:bg-[#16181D] active:scale-[0.99]"
-                >
-                  <div className="mb-2.5 flex items-center justify-between">
-                    <span className="rounded-lg bg-[#00D6C9]/10 p-1.5 text-[#00D6C9]">
-                      <Camera className="h-4 w-4" strokeWidth={2} />
-                    </span>
-                  </div>
-                  <h2 className="font-heading text-sm font-bold leading-snug">Snap Assignment</h2>
-                  <p className="mt-1 text-xs leading-relaxed text-[#969BA7]">
-                    Photo or text step-by-step help
-                  </p>
-                </button>
+                  )
+                )}
               </div>
 
-              {/* 3. "The Yard" Campus Chat Preview */}
-              <section className="jotta-card space-y-3 rounded-2xl p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="font-heading text-sm font-bold text-[#F5F5F7]">The Campus Yard</h2>
-                    <span className="text-xs text-[#969BA7] tabular-nums">
-                      {messages.length} {messages.length === 1 ? 'post' : 'posts'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('yard')}
-                    className="flex items-center gap-0.5 text-xs font-bold text-[#00D6C9]"
-                  >
-                    Open chat <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} />
-                  </button>
-                </div>
-
-                {trendingMessage ? (
-                  <YardPost
-                    message={trendingMessage}
-                    poppedLikeId={poppedLikeId}
-                    expandedReplyIds={expandedReplyIds}
-                    replyDrafts={replyDrafts}
-                    replySubmittingIds={replySubmittingIds}
-                    onLike={toggleMessageLike}
-                    onToggleReply={toggleReplyThread}
-                    onReplyDraftChange={(messageId, value) =>
-                      setReplyDrafts((current) => ({ ...current, [messageId]: value }))
-                    }
-                    onReplySubmit={handleSendChat}
-                  />
-                ) : (
-                  <p className="text-xs text-[#969BA7]">No campus posts yet. Start the conversation in The Yard.</p>
-                )}
-              </section>
-            </div>
-
-            {/* SIDE RAIL: POLL, PROGRESS & CAMPUS WARS, PASS */}
-            <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
-              {/* 4. 1-Tap Daily Campus Poll */}
-              <section className="jotta-card space-y-3 rounded-2xl p-4 text-[#F5F5F7]">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#00D6C9]">
-                    <BarChart2 className="h-4 w-4" strokeWidth={2} />
-                    Daily Campus Pulse
-                  </span>
-                  <span className="text-xs text-[#6B7280]">Anonymous</span>
-                </div>
-                <p className="font-heading text-sm font-bold leading-snug">{poll.question}</p>
-
-                <div className="space-y-2">
-                  {poll.options.map((opt, idx) => {
-                    const total = poll.options.reduce((sum, option) => sum + option.votes, 0) || 1;
-                    const pct = Math.round((opt.votes / total) * 100);
-                    const picked = pollChoice === idx;
-
+              {/* 2. Continuous X-Style Feed Container */}
+              <div className="jotta-card overflow-hidden rounded-2xl">
+                {/* Sticky Top Feed Tabs */}
+                <div className="sticky top-[53px] z-20 flex items-center border-b border-[#22252C] bg-[#0D0E12]/90 backdrop-blur-md">
+                  {(
+                    [
+                      { id: 'foryou', label: 'For You' },
+                      { id: 'updates', label: `${selectedSchool.short} Updates` },
+                      { id: 'yard', label: 'Yard' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = feedTab === tab.id;
                     return (
                       <button
-                        key={idx}
+                        key={tab.id}
                         type="button"
-                        onClick={() => handleVotePoll(idx)}
-                        disabled={pollSubmitting}
-                        aria-pressed={picked}
-                        className={`relative w-full overflow-hidden rounded-xl border px-3 py-2.5 text-left text-sm transition-all ${
-                          picked
-                            ? 'border-[#00D6C9] bg-[#00D6C9]/10 font-semibold'
-                            : 'border-[#22252C] bg-[#16181D] hover:bg-[#16181D]'
+                        onClick={() => setFeedTab(tab.id)}
+                        className={`relative flex-1 px-2 py-3 text-center text-xs font-bold transition-colors sm:text-sm ${
+                          active ? 'text-[#F5F5F7]' : 'text-[#969BA7] hover:text-[#F5F5F7]'
                         }`}
                       >
-                        {pollChoice !== null && (
-                          <div
-                            className="absolute inset-y-0 left-0 bg-[#00D6C9]/10 transition-all duration-500"
-                            style={{ width: `${pct}%` }}
-                          />
+                        <span className="truncate">{tab.label}</span>
+                        {active && (
+                          <span className="absolute bottom-0 left-1/2 h-[3px] w-12 -translate-x-1/2 rounded-full bg-[#047857]" />
                         )}
-                        <div className="relative flex items-center justify-between gap-2">
-                          <span>{opt.label}</span>
-                          {pollChoice !== null && <span className="font-semibold text-[#00D6C9] tabular-nums">{pct}%</span>}
-                        </div>
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    onClick={handleRefreshFeed}
+                    disabled={isRefreshing}
+                    aria-label="Refresh feed"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center text-[#969BA7] transition-colors hover:text-[#00D6C9]"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 ${isRefreshing ? 'animate-spin text-[#00D6C9]' : ''}`}
+                      strokeWidth={2}
+                    />
+                  </button>
                 </div>
-                {pollWarning && <p role="status" className="text-xs text-[#FF5364]">{pollWarning}</p>}
-              </section>
 
-              {/* 5. Combined Progress Strip & Campus Wars */}
+                {/* Pull-to-refresh feedback */}
+                {(pullDistance > 8 || isRefreshing) && (
+                  <div
+                    className="flex items-center justify-center gap-2 border-b border-[#22252C] bg-[#16181D]/60 text-xs font-semibold text-[#00D6C9] transition-all"
+                    style={{ height: isRefreshing ? 36 : Math.max(24, pullDistance * 0.6) }}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} strokeWidth={2} />
+                    {isRefreshing ? 'Refreshing feed...' : pullDistance >= 52 ? 'Release to refresh' : 'Pull to refresh'}
+                  </div>
+                )}
+
+                {/* Inline "Post to your school" Composer */}
+                <form
+                  onSubmit={handleSendChat}
+                  className="border-b border-[#22252C] px-4 py-3.5"
+                >
+                  <div className="flex gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#047857] font-heading text-xs font-bold text-white">
+                      {composerInitials}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <input
+                        type="text"
+                        aria-label={`Post to ${selectedSchool.short}`}
+                        value={chatInput}
+                        onChange={(event) => setChatInput(event.target.value)}
+                        placeholder={`What's happening at ${selectedSchool.short}? Drop gist or ask a question...`}
+                        className="w-full bg-transparent pt-1.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#969BA7]">
+                          <span className="font-semibold text-[#00D6C9]">
+                            {selectedSchool.short} · {level}L
+                          </span>
+                          <span className="tabular-nums">· {freeMsgsLeft} left today</span>
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={chatSubmitting || !chatInput.trim()}
+                          className="rounded-full bg-[#047857] px-4 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-40"
+                        >
+                          {chatSubmitting ? 'Posting...' : 'Post'}
+                        </button>
+                      </div>
+                      {chatWarning && (
+                        <p role="status" className="flex items-center gap-1 text-xs font-semibold text-[#FF5364]">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                          {chatWarning}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </form>
+
+                {/* Yard Sub-Filter Strip when Yard tab is active */}
+                {feedTab === 'yard' && (
+                  <div className="flex items-center gap-1.5 border-b border-[#22252C] px-4 py-2">
+                    {(
+                      [
+                        { id: 'all', label: 'All Campuses' },
+                        { id: 'myschool', label: selectedSchool.short },
+                        { id: 'hot', label: 'Trending' },
+                      ] as const
+                    ).map((filter) => (
+                      <button
+                        key={filter.id}
+                        type="button"
+                        onClick={() => setYardFilter(filter.id)}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                          yardFilter === filter.id
+                            ? 'bg-[#00D6C9]/10 text-[#00D6C9]'
+                            : 'text-[#969BA7] hover:bg-[#16181D]'
+                        }`}
+                      >
+                        {filter.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Skeleton Loaders during initial hydration */}
+                {bootstrapLoading ? (
+                  <div className="divide-y divide-[#22252C]" aria-busy="true" aria-label="Loading feed">
+                    {[1, 2, 3].map((row) => (
+                      <div key={row} className="flex animate-pulse gap-3 px-4 py-4">
+                        <div className="h-9 w-9 shrink-0 rounded-full bg-[#16181D]" />
+                        <div className="min-w-0 flex-1 space-y-2.5">
+                          <div className="h-3 w-40 rounded bg-[#16181D]" />
+                          <div className="h-3.5 w-full rounded bg-[#16181D]" />
+                          <div className="h-3.5 w-3/4 rounded bg-[#16181D]" />
+                          <div className="flex gap-5 pt-1">
+                            <div className="h-3 w-10 rounded bg-[#16181D]" />
+                            <div className="h-3 w-10 rounded bg-[#16181D]" />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#22252C]">
+                    {/* UPDATES TAB */}
+                    {feedTab === 'updates' &&
+                      schoolUpdates.map((update) => {
+                        const isSaved = savedUpdateIds.includes(update.id);
+                        const isLiked = likedUpdateIds.includes(update.id);
+                        const likeCount = update.likes + (isLiked ? 1 : 0);
+                        return (
+                          <article key={update.id} className="flex gap-3 px-4 py-4 transition-colors hover:bg-[#16181D]/40">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#064E3B] font-heading text-xs font-bold text-white">
+                              {selectedSchool.short.slice(0, 2)}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                                <span className="font-bold text-[#F5F5F7]">{update.source}</span>
+                                <span className="font-semibold text-[#00D6C9]">{update.schoolShort}</span>
+                                <span className="text-[#6B7280]">· {update.time}</span>
+                                {update.pinned && (
+                                  <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#B6FF55]">
+                                    <Pin className="h-3 w-3" strokeWidth={2} /> Pinned
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="mt-1 font-heading text-sm font-bold leading-snug text-[#F5F5F7]">
+                                {update.title}
+                              </h3>
+                              <p className="mt-1 text-sm leading-relaxed text-[#969BA7]">
+                                {update.summary}
+                              </p>
+                              <div className="mt-2.5 flex items-center gap-5">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                    update.category === 'Deadline'
+                                      ? 'bg-[#B6FF55]/10 text-[#B6FF55]'
+                                      : 'bg-[#00D6C9]/10 text-[#00D6C9]'
+                                  }`}
+                                >
+                                  {update.category}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleLikeUpdate(update.id)}
+                                  aria-pressed={isLiked}
+                                  className={`inline-flex items-center gap-1 text-xs tabular-nums ${
+                                    isLiked ? 'text-[#FF5364]' : 'text-[#969BA7] hover:text-[#FF5364]'
+                                  }`}
+                                >
+                                  <Heart
+                                    className={`h-4 w-4 transition-transform duration-200 ${
+                                      poppedLikeId === update.id ? 'scale-125' : ''
+                                    } ${isLiked ? 'fill-rose-500 text-rose-500' : 'fill-none'}`}
+                                    strokeWidth={2}
+                                  />
+                                  {likeCount}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSaveUpdate(update.id)}
+                                  aria-pressed={isSaved}
+                                  aria-label={isSaved ? 'Remove bookmark' : 'Save update'}
+                                  className={`inline-flex items-center gap-1 text-xs ${
+                                    isSaved ? 'text-[#00D6C9]' : 'text-[#969BA7] hover:text-[#00D6C9]'
+                                  }`}
+                                >
+                                  <Bookmark
+                                    className={`h-4 w-4 ${isSaved ? 'fill-current' : 'fill-none'}`}
+                                    strokeWidth={2}
+                                  />
+                                  {isSaved ? 'Saved' : 'Save'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copyPostText(update.id, `${update.schoolShort}: ${update.title} — ${update.summary}`)}
+                                  className="inline-flex items-center gap-1 text-xs text-[#969BA7] hover:text-[#00D6C9]"
+                                >
+                                  {copiedMessageId === update.id ? (
+                                    <Check className="h-3.5 w-3.5 text-[#00D6C9]" strokeWidth={2} />
+                                  ) : (
+                                    <Share2 className="h-3.5 w-3.5" strokeWidth={2} />
+                                  )}
+                                  {copiedMessageId === update.id ? 'Copied' : 'Share'}
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+
+                    {/* FOR YOU & YARD STREAMS */}
+                    {(feedTab === 'foryou' || feedTab === 'yard') && (
+                      <>
+                        {feedTab === 'foryou' && schoolUpdates[0] && (
+                          <article className="flex gap-3 px-4 py-4 transition-colors hover:bg-[#16181D]/40">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#064E3B] font-heading text-xs font-bold text-white">
+                              {selectedSchool.short.slice(0, 2)}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-1.5 text-xs">
+                                <span className="font-bold text-[#F5F5F7]">{schoolUpdates[0].source}</span>
+                                <span className="font-semibold text-[#00D6C9]">{schoolUpdates[0].schoolShort}</span>
+                                <span className="text-[#6B7280]">· {schoolUpdates[0].time}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setFeedTab('updates')}
+                                  className="ml-auto text-xs font-semibold text-[#00D6C9]"
+                                >
+                                  All updates
+                                </button>
+                              </div>
+                              <h3 className="mt-1 font-heading text-sm font-bold leading-snug text-[#F5F5F7]">
+                                {schoolUpdates[0].title}
+                              </h3>
+                              <p className="mt-1 text-sm leading-relaxed text-[#969BA7]">
+                                {schoolUpdates[0].summary}
+                              </p>
+                              <div className="mt-2.5 flex items-center gap-5">
+                                <span className="rounded-full bg-[#B6FF55]/10 px-2 py-0.5 text-[11px] font-semibold text-[#B6FF55]">
+                                  {schoolUpdates[0].category}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleLikeUpdate(schoolUpdates[0].id)}
+                                  className={`inline-flex items-center gap-1 text-xs tabular-nums ${
+                                    likedUpdateIds.includes(schoolUpdates[0].id) ? 'text-[#FF5364]' : 'text-[#969BA7] hover:text-[#FF5364]'
+                                  }`}
+                                >
+                                  <Heart
+                                    className={`h-4 w-4 transition-transform duration-200 ${
+                                      poppedLikeId === schoolUpdates[0].id ? 'scale-125' : ''
+                                    } ${likedUpdateIds.includes(schoolUpdates[0].id) ? 'fill-rose-500 text-rose-500' : 'fill-none'}`}
+                                    strokeWidth={2}
+                                  />
+                                  {schoolUpdates[0].likes + (likedUpdateIds.includes(schoolUpdates[0].id) ? 1 : 0)}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSaveUpdate(schoolUpdates[0].id)}
+                                  className={`inline-flex items-center gap-1 text-xs ${
+                                    savedUpdateIds.includes(schoolUpdates[0].id) ? 'text-[#00D6C9]' : 'text-[#969BA7] hover:text-[#00D6C9]'
+                                  }`}
+                                >
+                                  <Bookmark
+                                    className={`h-4 w-4 ${savedUpdateIds.includes(schoolUpdates[0].id) ? 'fill-current' : 'fill-none'}`}
+                                    strokeWidth={2}
+                                  />
+                                  {savedUpdateIds.includes(schoolUpdates[0].id) ? 'Saved' : 'Save'}
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        )}
+
+                        {homeYardFeed.map((message, index) => (
+                          <React.Fragment key={message.id}>
+                            <article className="flex gap-3 px-4 py-4 transition-colors hover:bg-[#16181D]/40">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#00D6C9]/10 font-heading text-xs font-bold text-[#00D6C9]">
+                                {message.nickname.replace(/^@/, '').slice(0, 2).toUpperCase()}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-1.5 text-xs">
+                                    <span className="truncate font-bold text-[#F5F5F7]">@{message.nickname}</span>
+                                    <span className="shrink-0 font-medium text-[#00D6C9]">
+                                      {message.school} · {message.level}
+                                    </span>
+                                    {message.isFounding && (
+                                      <Crown className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" strokeWidth={2} aria-label="Founding Member" />
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 text-xs text-[#6B7280]">{message.time}</span>
+                                </div>
+                                <p className="mt-1.5 break-words text-[15px] leading-relaxed text-[#F5F5F7]">
+                                  {message.text}
+                                </p>
+                                <div className="mt-2.5 flex items-center gap-6">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleMessageLike(message.id)}
+                                    aria-label={message.hasLiked ? 'Unlike post' : 'Like post'}
+                                    aria-pressed={message.hasLiked}
+                                    className={`inline-flex items-center gap-1.5 text-xs font-medium tabular-nums ${
+                                      message.hasLiked ? 'text-[#FF5364]' : 'text-[#969BA7] hover:text-[#FF5364]'
+                                    }`}
+                                  >
+                                    <Heart
+                                      className={`h-4 w-4 transition-transform duration-200 ${
+                                        poppedLikeId === message.id ? 'scale-125' : ''
+                                      } ${message.hasLiked ? 'fill-rose-500 text-rose-500' : 'fill-none'}`}
+                                      strokeWidth={2}
+                                    />
+                                    {message.likes}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveReplyId(message.id)}
+                                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#969BA7] hover:text-[#00D6C9]"
+                                  >
+                                    <MessageCircle className="h-4 w-4" strokeWidth={2} />
+                                    <span className="tabular-nums">{message.replies.length}</span>
+                                    Reply
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyPostText(message.id, `@${message.nickname} (${message.school}): ${message.text}`)}
+                                    aria-label="Share post"
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#969BA7] hover:text-[#00D6C9]"
+                                  >
+                                    {copiedMessageId === message.id ? (
+                                      <Check className="h-3.5 w-3.5 text-[#00D6C9]" strokeWidth={2} />
+                                    ) : (
+                                      <Share2 className="h-3.5 w-3.5" strokeWidth={2} />
+                                    )}
+                                    {copiedMessageId === message.id ? 'Copied' : 'Share'}
+                                  </button>
+                                </div>
+                              </div>
+                            </article>
+
+                            {/* Embed Daily Campus Pulse Poll directly inside For You stream */}
+                            {feedTab === 'foryou' && index === 0 && (
+                              <section className="space-y-3 px-4 py-4">
+                                <div className="flex items-center justify-between">
+                                  <span className="flex items-center gap-1.5 text-xs font-bold text-[#00D6C9]">
+                                    <BarChart2 className="h-4 w-4" strokeWidth={2} />
+                                    Daily Campus Pulse
+                                  </span>
+                                  <span className="text-xs text-[#6B7280]">Anonymous poll</span>
+                                </div>
+                                <p className="font-heading text-sm font-bold leading-snug text-[#F5F5F7]">
+                                  {poll.question}
+                                </p>
+                                <div className="space-y-2">
+                                  {poll.options.map((opt, idx) => {
+                                    const total = poll.options.reduce((sum, option) => sum + option.votes, 0) || 1;
+                                    const pct = Math.round((opt.votes / total) * 100);
+                                    const picked = pollChoice === idx;
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => handleVotePoll(idx)}
+                                        disabled={pollSubmitting}
+                                        aria-pressed={picked}
+                                        className={`relative w-full overflow-hidden rounded-xl border px-3.5 py-2.5 text-left text-sm transition-all ${
+                                          picked
+                                            ? 'border-[#00D6C9] bg-[#00D6C9]/10 font-semibold text-[#F5F5F7]'
+                                            : 'border-[#22252C] bg-[#16181D] text-[#F5F5F7] hover:border-[#00D6C9]/40'
+                                        }`}
+                                      >
+                                        {pollChoice !== null && (
+                                          <div
+                                            className="absolute inset-y-0 left-0 bg-[#00D6C9]/15 transition-all duration-500"
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        )}
+                                        <div className="relative flex items-center justify-between gap-2">
+                                          <span>{opt.label}</span>
+                                          {pollChoice !== null && (
+                                            <span className="font-bold text-[#00D6C9] tabular-nums">{pct}%</span>
+                                          )}
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {pollWarning && (
+                                  <p role="status" className="text-xs text-[#FF5364]">{pollWarning}</p>
+                                )}
+                              </section>
+                            )}
+
+                            {/* Embed Fact or Cap? hero quiz card inside For You stream */}
+                            {feedTab === 'foryou' && index === 1 && (
+                              <div className="px-4 py-4">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab('blitz')}
+                                  className="flex w-full items-center justify-between gap-4 rounded-2xl bg-[#064E3B] p-4 text-left text-white shadow-sm transition-transform active:scale-[0.99]"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="rounded-lg bg-white/15 p-1 text-white">
+                                        <Zap className="h-3.5 w-3.5" strokeWidth={2} />
+                                      </span>
+                                      <span className="text-xs font-semibold text-[#D1FAE5]">
+                                        {blitzCompleted ? 'Completed today' : '30-sec daily quiz'}
+                                      </span>
+                                    </div>
+                                    <h3 className="mt-2 font-heading text-base font-bold text-white">
+                                      Fact or Cap?
+                                    </h3>
+                                    <p className="mt-0.5 text-xs text-[#D1FAE5]">
+                                      Score points for {selectedSchool.short} before 8:00 AM WAT reset
+                                    </p>
+                                  </div>
+                                  <ChevronRight className="h-5 w-5 shrink-0 text-[#D1FAE5]" strokeWidth={2} />
+                                </button>
+                              </div>
+                            )}
+                          </React.Fragment>
+                        ))}
+
+                        {homeYardFeed.length === 0 && (
+                          <p className="px-4 py-10 text-center text-xs text-[#969BA7]">
+                            No posts here yet. Start the conversation for {selectedSchool.short} above.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* DESKTOP RIGHT RAIL */}
+            <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+              {/* Quick Course Search */}
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setActiveTab('courses');
+                }}
+                className="jotta-card relative rounded-2xl p-3"
+              >
+                <Search className="pointer-events-none absolute left-6 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]" aria-hidden="true" strokeWidth={2} />
+                <input
+                  type="search"
+                  aria-label="Search courses or topics"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Search courses (GST 101, PUH 101)..."
+                  className="w-full rounded-xl border border-[#22252C] bg-[#16181D] py-2.5 pl-10 pr-4 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#00D6C9]"
+                />
+              </form>
+
+              {/* Progress Strip & Campus Wars */}
               <section className="jotta-card space-y-4 rounded-2xl p-4">
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1460,7 +1887,7 @@ export default function HomePage() {
                 </div>
               </section>
 
-              {/* 6. Subtle Founding Pass Callout */}
+              {/* Founding Pass Callout */}
               <div className="jotta-card flex items-center justify-between gap-3 rounded-2xl p-3.5">
                 <div>
                   <p className="font-heading text-xs font-bold text-[#F5F5F7]">
@@ -1841,6 +2268,38 @@ export default function HomePage() {
           />
         )}
       </main>
+
+      {/* Floating Snap Assignment Action Button (FAB) */}
+      {(activeTab === 'home' || activeTab === 'yard' || activeTab === 'courses') && (
+        <button
+          type="button"
+          onClick={() => setShowCoachModal(true)}
+          aria-label="Snap assignment for step-by-step help"
+          title="Snap Assignment"
+          className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[#047857] text-white shadow-lg transition-all hover:bg-[#065F46] active:scale-95 lg:right-8"
+        >
+          <Camera className="h-5 w-5" strokeWidth={2.2} />
+        </button>
+      )}
+
+      {/* Smooth Bottom Sheet for Post Replies */}
+      <ReplySheet
+        message={activeReplyMessage}
+        draft={activeReplyId ? replyDrafts[activeReplyId] ?? '' : ''}
+        submitting={activeReplyId ? replySubmittingIds.includes(activeReplyId) : false}
+        poppedLikeId={poppedLikeId}
+        warning={chatWarning}
+        onClose={() => {
+          setActiveReplyId(null);
+          setChatWarning('');
+        }}
+        onDraftChange={(value) => {
+          if (!activeReplyId) return;
+          setReplyDrafts((current) => ({ ...current, [activeReplyId]: value }));
+        }}
+        onSubmit={handleSendChat}
+        onLike={toggleMessageLike}
+      />
 
       {/* 2. Sticky Native-Feel Mobile Bottom Navigation Bar */}
       <nav className="fixed bottom-0 inset-x-0 z-30 w-full bg-obsidian/95 backdrop-blur-md border-t border-[#22252C]">

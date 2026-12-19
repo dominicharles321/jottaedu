@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
@@ -189,7 +189,7 @@ export async function GET() {
         ? {
             id: signedInUser.id,
             email: signedInUser.email,
-            role: signedInUser.role,
+            role: isAuthorizedAdminEmail(signedInUser.email) ? 'ADMIN' : 'STUDENT',
             hasProfile: Boolean(signedInUser.profile),
             passStatus: {
               hasActivePass: passCheck.hasActivePass,
