@@ -477,8 +477,6 @@ export default function HomePage() {
   const [bootstrapWarning, setBootstrapWarning] = useState('');
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [pullDistance, setPullDistance] = useState(0);
-  const pullStartYRef = useRef<number | null>(null);
   const [foundingSeatsLeft, setFoundingSeatsLeft] = useState(37);
   const [currentUser, setCurrentUser] = useState<BootstrapData['currentUser']>(null);
   const [bootstrapRevision, setBootstrapRevision] = useState(0);
@@ -742,27 +740,6 @@ export default function HomePage() {
     if (isRefreshing) return;
     setIsRefreshing(true);
     setBootstrapRevision((revision) => revision + 1);
-  };
-
-  const handleFeedTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
-    if (window.scrollY > 12 || isRefreshing) return;
-    pullStartYRef.current = event.touches[0]?.clientY ?? null;
-  };
-
-  const handleFeedTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
-    if (pullStartYRef.current === null || isRefreshing) return;
-    const delta = (event.touches[0]?.clientY ?? 0) - pullStartYRef.current;
-    if (delta > 0 && window.scrollY <= 12) {
-      setPullDistance(Math.min(72, delta * 0.55));
-    }
-  };
-
-  const handleFeedTouchEnd = () => {
-    if (pullDistance >= 52 && !isRefreshing) {
-      handleRefreshFeed();
-    }
-    pullStartYRef.current = null;
-    setPullDistance(0);
   };
 
   const handleVotePoll = async (idx: number) => {
@@ -1162,10 +1139,10 @@ export default function HomePage() {
   )}m`;
 
   return (
-    <div data-theme={isDarkMode ? 'dark' : 'light'} className="min-h-screen bg-obsidian pb-24 text-[#F5F5F7]">
-      {/* 1. Sticky Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[#22252C] bg-obsidian/90 backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-2.5">
+    <div data-theme={isDarkMode ? 'dark' : 'light'} className="min-h-screen overflow-x-clip bg-obsidian pb-24 text-[#F5F5F7]">
+      {/* 1. Sticky Top Header (fixed h-14, solid surface to prevent mobile sticky glitches) */}
+      <header className="sticky top-0 z-30 h-14 border-b border-[#22252C] bg-obsidian">
+        <div className="mx-auto flex h-full w-full max-w-5xl items-center justify-between gap-2 px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#047857] shadow-sm">
               <BookOpen className="h-4 w-4 text-white" strokeWidth={2} />
@@ -1176,7 +1153,7 @@ export default function HomePage() {
             <button
               onClick={() => setShowSchoolModal(true)}
               aria-label={`Change campus, currently ${selectedSchool.short}`}
-              className="ml-1 flex shrink-0 items-center gap-1 rounded-full border border-[#22252C] bg-[var(--bg-control)] px-2.5 py-1 text-xs font-semibold text-[#F5F5F7] transition-colors hover:bg-[#16181D]"
+              className="ml-0.5 flex shrink-0 items-center gap-1 rounded-full border border-[#22252C] bg-[var(--bg-control)] px-2.5 py-1 text-xs font-semibold text-[#F5F5F7] transition-colors hover:bg-[#16181D]"
             >
               <span>{selectedSchool.short}</span>
               <ChevronDown className="h-3 w-3 text-[#969BA7]" strokeWidth={2} />
@@ -1288,7 +1265,7 @@ export default function HomePage() {
       </header>
 
       {/* MAIN CONTAINER */}
-      <main className={`mx-auto w-full px-4 pt-4 ${activeTab === 'home' ? 'max-w-xl lg:max-w-5xl' : 'max-w-2xl'}`}>
+      <main className={`mx-auto w-full px-3 pt-3 sm:px-4 sm:pt-4 ${activeTab === 'home' ? 'max-w-xl lg:max-w-5xl' : 'max-w-2xl'}`}>
         {bootstrapWarning && (
           <p role="status" className="mb-4 rounded-xl border border-[#B6FF55]/30 bg-[#0D0E12] p-3 text-xs text-[#B6FF55]">
             {bootstrapWarning}
@@ -1298,14 +1275,9 @@ export default function HomePage() {
         {activeTab === 'home' && (
           <div className="space-y-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0">
             {/* PRIMARY CONTINUOUS FEED COLUMN */}
-            <div
-              className="space-y-3 lg:col-span-7"
-              onTouchStart={handleFeedTouchStart}
-              onTouchMove={handleFeedTouchMove}
-              onTouchEnd={handleFeedTouchEnd}
-            >
-              {/* 1. Effortless Horizontal Study Strip */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="space-y-3 lg:col-span-7">
+              {/* 1. Effortless Horizontal Study Strip (edge-to-edge scroll on mobile) */}
+              <div className="-mx-3 flex items-center gap-1.5 overflow-x-auto px-3 pb-0.5 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {(['100', '200', '300', '400'] as const).map((lvl) => (
                   <button
                     key={lvl}
@@ -1349,10 +1321,10 @@ export default function HomePage() {
                 )}
               </div>
 
-              {/* 2. Continuous X-Style Feed Container */}
-              <div className="jotta-card overflow-hidden rounded-2xl">
-                {/* Sticky Top Feed Tabs */}
-                <div className="sticky top-[53px] z-20 flex items-center border-b border-[#22252C] bg-[#0D0E12]/90 backdrop-blur-md">
+              {/* 2. Continuous X-Style Feed (edge-to-edge on mobile, NO overflow-hidden wrapping sticky tabs) */}
+              <div className="jotta-card -mx-3 rounded-none border-y border-[#22252C] sm:mx-0 sm:rounded-2xl sm:border-0">
+                {/* Sticky Top Feed Tabs (solid surface for glitch-free mobile scrolling) */}
+                <div className="sticky top-14 z-20 flex items-center border-b border-[#22252C] bg-[#0D0E12] sm:rounded-t-2xl">
                   {(
                     [
                       { id: 'foryou', label: 'For You' },
@@ -1366,11 +1338,11 @@ export default function HomePage() {
                         key={tab.id}
                         type="button"
                         onClick={() => setFeedTab(tab.id)}
-                        className={`relative flex-1 px-2 py-3 text-center text-xs font-bold transition-colors sm:text-sm ${
+                        className={`relative flex-1 whitespace-nowrap px-1.5 py-3 text-center text-[13px] font-bold transition-colors sm:px-2 sm:text-sm ${
                           active ? 'text-[#F5F5F7]' : 'text-[#969BA7] hover:text-[#F5F5F7]'
                         }`}
                       >
-                        <span className="truncate">{tab.label}</span>
+                        {tab.label}
                         {active && (
                           <span className="absolute bottom-0 left-1/2 h-[3px] w-12 -translate-x-1/2 rounded-full bg-[#047857]" />
                         )}
@@ -1391,17 +1363,6 @@ export default function HomePage() {
                   </button>
                 </div>
 
-                {/* Pull-to-refresh feedback */}
-                {(pullDistance > 8 || isRefreshing) && (
-                  <div
-                    className="flex items-center justify-center gap-2 border-b border-[#22252C] bg-[#16181D]/60 text-xs font-semibold text-[#00D6C9] transition-all"
-                    style={{ height: isRefreshing ? 36 : Math.max(24, pullDistance * 0.6) }}
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} strokeWidth={2} />
-                    {isRefreshing ? 'Refreshing feed...' : pullDistance >= 52 ? 'Release to refresh' : 'Pull to refresh'}
-                  </div>
-                )}
-
                 {/* Inline "Post to your school" Composer */}
                 <form
                   onSubmit={handleSendChat}
@@ -1417,20 +1378,27 @@ export default function HomePage() {
                         aria-label={`Post to ${selectedSchool.short}`}
                         value={chatInput}
                         onChange={(event) => setChatInput(event.target.value)}
-                        placeholder={`What's happening at ${selectedSchool.short}? Drop gist or ask a question...`}
+                        placeholder={`What's happening at ${selectedSchool.short}?`}
                         className="w-full bg-transparent pt-1.5 text-sm text-[#F5F5F7] placeholder:text-[#6B7280] focus:outline-none"
                       />
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#969BA7]">
-                          <span className="font-semibold text-[#00D6C9]">
-                            {selectedSchool.short} · {level}L
+                        <div className="flex min-w-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowCoachModal(true)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#00D6C9]/10 px-2.5 py-1 text-xs font-semibold text-[#00D6C9] transition-colors hover:bg-[#00D6C9]/15"
+                          >
+                            <Camera className="h-3.5 w-3.5" strokeWidth={2} />
+                            Snap
+                          </button>
+                          <span className="truncate text-xs font-medium text-[#969BA7]">
+                            {selectedSchool.short} · {level}L · <span className="tabular-nums">{freeMsgsLeft} left</span>
                           </span>
-                          <span className="tabular-nums">· {freeMsgsLeft} left today</span>
-                        </span>
+                        </div>
                         <button
                           type="submit"
                           disabled={chatSubmitting || !chatInput.trim()}
-                          className="rounded-full bg-[#047857] px-4 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-40"
+                          className="shrink-0 rounded-full bg-[#047857] px-4 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-40"
                         >
                           {chatSubmitting ? 'Posting...' : 'Post'}
                         </button>
@@ -2269,14 +2237,14 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Floating Snap Assignment Action Button (FAB) */}
+      {/* Floating Snap Assignment Action Button (desktop/tablet only so it never covers mobile text) */}
       {(activeTab === 'home' || activeTab === 'yard' || activeTab === 'courses') && (
         <button
           type="button"
           onClick={() => setShowCoachModal(true)}
           aria-label="Snap assignment for step-by-step help"
           title="Snap Assignment"
-          className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[#047857] text-white shadow-lg transition-all hover:bg-[#065F46] active:scale-95 lg:right-8"
+          className="fixed bottom-20 right-6 z-30 hidden h-14 w-14 items-center justify-center rounded-full bg-[#047857] text-white shadow-lg transition-all hover:bg-[#065F46] active:scale-95 sm:flex lg:right-8"
         >
           <Camera className="h-5 w-5" strokeWidth={2.2} />
         </button>
@@ -2301,8 +2269,8 @@ export default function HomePage() {
         onLike={toggleMessageLike}
       />
 
-      {/* 2. Sticky Native-Feel Mobile Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 w-full bg-obsidian/95 backdrop-blur-md border-t border-[#22252C]">
+      {/* 2. Sticky Native-Feel Mobile Bottom Navigation Bar (solid surface for smooth scrolling) */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 w-full border-t border-[#22252C] bg-obsidian">
         <div className="mx-auto flex w-full max-w-2xl items-center justify-around px-2 py-1.5">
         <button
           onClick={() => setActiveTab('home')}
