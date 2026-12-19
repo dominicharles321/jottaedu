@@ -43,13 +43,13 @@ export function DeviceLockCard({
       className={`rounded-2xl border p-5 ${
         isDarkMode
           ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-          : 'border-[#E4DFD3] bg-white text-[#111318]'
+          : 'border-[#E2E5EC] bg-white text-[#0F172A]'
       }`}
     >
       <div className="flex items-start gap-3">
         <span
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-            isDarkMode ? 'bg-[#122E24] text-[#6EE7B7]' : 'bg-[#ECFDF5] text-[#047857]'
+            isDarkMode ? 'bg-[#142A1C] text-[#4ADE80]' : 'bg-[#ECFDF5] text-[#059669]'
           }`}
         >
           <Smartphone className="h-5 w-5" strokeWidth={2} />
@@ -71,7 +71,7 @@ export function DeviceLockCard({
           onClick={movePass}
           disabled={moving}
           className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-opacity disabled:cursor-wait disabled:opacity-60 ${
-            isDarkMode ? 'bg-[#10B981] text-[#052E16]' : 'bg-[#047857] text-white'
+            isDarkMode ? 'bg-[#4ADE80] text-[#052E16]' : 'bg-[#059669] text-white'
           }`}
         >
           {moving && <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />}
@@ -79,7 +79,7 @@ export function DeviceLockCard({
         </button>
       ) : (
         <p className={`mt-4 rounded-xl px-3.5 py-3 text-sm ${
-          isDarkMode ? 'bg-[#16181D] text-[#A1A8B3]' : 'bg-[#EFECE4] text-[#4B5563]'
+          isDarkMode ? 'bg-[#16181D] text-[#A1A8B3]' : 'bg-[#EBEDF2] text-[#4B5563]'
         }`}>
           Maximum device moves reached. Contact an admin for a reset.
         </p>

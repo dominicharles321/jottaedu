@@ -80,24 +80,24 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     () =>
       isDarkMode
         ? {
-            surface: 'border-[#24332E] bg-[#131C19]',
-            control: 'border-[#24332E] bg-[#1B2723]',
-            primary: 'text-[#F3F6F4]',
-            secondary: 'text-[#9CB0A8]',
-            accent: 'text-[#6EE7B7]',
-            button: 'bg-[#10B981] text-[#052E16]',
-            selected: 'border-[#10B981] bg-[#122E24]',
-            input: 'border-[#24332E] bg-[#1B2723] text-[#F3F6F4] placeholder:text-[#64748B]',
+            surface: 'border-[#232733] bg-[#11131A]',
+            control: 'border-[#232733] bg-[#1A1D26]',
+            primary: 'text-[#F8FAFC]',
+            secondary: 'text-[#94A3B8]',
+            accent: 'text-[#4ADE80]',
+            button: 'bg-[#4ADE80] text-[#052E16]',
+            selected: 'border-[#4ADE80] bg-[#142A1C]',
+            input: 'border-[#232733] bg-[#1A1D26] text-[#F8FAFC] placeholder:text-[#64748B]',
           }
         : {
-            surface: 'border-[#E7E5DF] bg-white',
-            control: 'border-[#E7E5DF] bg-[#F0EFEA]',
-            primary: 'text-[#111827]',
+            surface: 'border-[#E2E5EC] bg-white',
+            control: 'border-[#E2E5EC] bg-[#EBEDF2]',
+            primary: 'text-[#0F172A]',
             secondary: 'text-[#64748B]',
-            accent: 'text-[#047857]',
-            button: 'bg-[#047857] text-white',
-            selected: 'border-[#047857] bg-[#ECFDF5]',
-            input: 'border-[#E7E5DF] bg-white text-[#111827] placeholder:text-[#94A3B8]',
+            accent: 'text-[#059669]',
+            button: 'bg-[#059669] text-white',
+            selected: 'border-[#059669] bg-[#ECFDF5]',
+            input: 'border-[#E2E5EC] bg-white text-[#0F172A] placeholder:text-[#94A3B8]',
           },
     [isDarkMode]
   );
@@ -464,7 +464,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
         </div>
 
         <label className={`mt-3 flex items-center gap-2 text-sm ${palette.secondary}`}>
-          <input type="checkbox" checked={isFreePreview} onChange={(event) => setIsFreePreview(event.target.checked)} className="h-4 w-4 accent-[#047857]" />
+          <input type="checkbox" checked={isFreePreview} onChange={(event) => setIsFreePreview(event.target.checked)} className="h-4 w-4 accent-[#059669]" />
           Free Preview
         </label>
 

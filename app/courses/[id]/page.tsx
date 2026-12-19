@@ -193,7 +193,7 @@ export default function CoursePage() {
             <div className="mt-5 flex flex-wrap gap-3">
               <Link
                 href="/?tab=pass"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#047857] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#065F46]"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#059669] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#065F46]"
               >
                 View Semester Pass <ChevronRight className="h-4 w-4" strokeWidth={2} />
               </Link>
@@ -235,7 +235,7 @@ export default function CoursePage() {
                           <span className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#969BA7]">
                             <span className="tabular-nums">{Math.max(1, Math.ceil(topic.sizeBytes / 1024))} KB</span>
                             {topic.verifiedBy && (
-                              <span className="inline-flex items-center gap-1 text-[#00D6C9]">
+                              <span className="inline-flex items-center gap-1 text-violet">
                                 <ShieldCheck className="h-3.5 w-3.5" strokeWidth={2} /> Verified
                               </span>
                             )}

@@ -453,7 +453,7 @@ function YardPost({
               type="submit"
               aria-label="Send reply"
               disabled={replySubmittingIds.includes(message.id)}
-              className="rounded-lg bg-[#047857] px-3 text-white transition-colors hover:bg-[#065F46]"
+              className="rounded-lg bg-[#059669] px-3 text-white transition-colors hover:bg-[#065F46]"
             >
               <Send className="h-4 w-4" aria-hidden="true" strokeWidth={2} />
             </button>
@@ -1144,7 +1144,7 @@ export default function HomePage() {
       <header className="sticky top-0 z-30 h-14 border-b border-[#22252C] bg-obsidian">
         <div className="mx-auto flex h-full w-full max-w-5xl items-center justify-between gap-2 px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#047857] shadow-sm">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#059669] shadow-sm">
               <BookOpen className="h-4 w-4 text-white" strokeWidth={2} />
             </div>
             <span className="font-heading text-lg font-extrabold tracking-tight text-[#F5F5F7]">Jotta</span>
@@ -1176,14 +1176,14 @@ export default function HomePage() {
                   <div
                     className={`absolute right-0 top-full z-50 mt-2 w-56 rounded-2xl border p-2 shadow-xl ${
                       isDarkMode
-                        ? 'border-[#24332E] bg-[#131C19] text-[#F3F6F4]'
-                        : 'border-[#E7E5DF] bg-[#FFFFFF] text-[#111827]'
+                        ? 'border-[#232733] bg-[#11131A] text-[#F8FAFC]'
+                        : 'border-[#E2E5EC] bg-[#FFFFFF] text-[#0F172A]'
                     }`}
                   >
-                    <p className={`truncate px-3 py-1.5 text-xs ${isDarkMode ? 'text-[#9CB0A8]' : 'text-[#64748B]'}`}>
+                    <p className={`truncate px-3 py-1.5 text-xs ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
                       {currentUser.email}
                     </p>
-                    <div className={`mx-2 my-1 flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold ${isDarkMode ? 'bg-[#1B2723]' : 'bg-[#F0EFEA]'}`}>
+                    <div className={`mx-2 my-1 flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold ${isDarkMode ? 'bg-[#1A1D26]' : 'bg-[#EBEDF2]'}`}>
                       <span className="flex items-center gap-1.5">
                         <Flame className="h-3.5 w-3.5 text-[#B6FF55]" strokeWidth={2} />
                         Study streak
@@ -1195,8 +1195,8 @@ export default function HomePage() {
                       onClick={() => setIsDarkMode((current) => !current)}
                       className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
                         isDarkMode
-                          ? 'text-[#F3F6F4] hover:bg-[#1B2723]'
-                          : 'text-[#111827] hover:bg-[#F0EFEA]'
+                          ? 'text-[#F8FAFC] hover:bg-[#1A1D26]'
+                          : 'text-[#0F172A] hover:bg-[#EBEDF2]'
                       }`}
                     >
                       {isDarkMode ? <Sun className="h-4 w-4" strokeWidth={2} /> : <Moon className="h-4 w-4" strokeWidth={2} />}
@@ -1208,8 +1208,8 @@ export default function HomePage() {
                         onClick={() => setShowAccountMenu(false)}
                         className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
                           isDarkMode
-                            ? 'text-[#F3F6F4] hover:bg-[#1B2723]'
-                            : 'text-[#111827] hover:bg-[#F0EFEA]'
+                            ? 'text-[#F8FAFC] hover:bg-[#1A1D26]'
+                            : 'text-[#0F172A] hover:bg-[#EBEDF2]'
                         }`}
                       >
                         <Shield className="h-4 w-4" strokeWidth={2} />
@@ -1224,8 +1224,8 @@ export default function HomePage() {
                       }}
                       className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors ${
                         isDarkMode
-                          ? 'text-[#F3F6F4] hover:bg-[#1B2723]'
-                          : 'text-[#111827] hover:bg-[#F0EFEA]'
+                          ? 'text-[#F8FAFC] hover:bg-[#1A1D26]'
+                          : 'text-[#0F172A] hover:bg-[#EBEDF2]'
                       }`}
                     >
                       <LogOut className="h-4 w-4" strokeWidth={2} />
@@ -1285,7 +1285,7 @@ export default function HomePage() {
                     onClick={() => setLevel(lvl)}
                     className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
                       level === lvl
-                        ? 'bg-[#047857] text-white'
+                        ? 'bg-[#059669] text-white'
                         : 'jotta-card text-[#969BA7] hover:text-[#F5F5F7]'
                     }`}
                   >
@@ -1344,7 +1344,7 @@ export default function HomePage() {
                       >
                         {tab.label}
                         {active && (
-                          <span className="absolute bottom-0 left-1/2 h-[3px] w-12 -translate-x-1/2 rounded-full bg-[#047857]" />
+                          <span className="absolute bottom-0 left-1/2 h-[3px] w-12 -translate-x-1/2 rounded-full bg-[#059669]" />
                         )}
                       </button>
                     );
@@ -1369,7 +1369,7 @@ export default function HomePage() {
                   className="border-b border-[#22252C] px-4 py-3.5"
                 >
                   <div className="flex gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#047857] font-heading text-xs font-bold text-white">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#059669] font-heading text-xs font-bold text-white">
                       {composerInitials}
                     </div>
                     <div className="min-w-0 flex-1 space-y-2.5">
@@ -1392,13 +1392,13 @@ export default function HomePage() {
                             Snap
                           </button>
                           <span className="truncate text-xs font-medium text-[#969BA7]">
-                            {selectedSchool.short} · {level}L · <span className="tabular-nums">{freeMsgsLeft} left</span>
+                            {selectedSchool.short} · <span className="font-semibold text-violet">{level}L</span> · <span className="tabular-nums">{freeMsgsLeft} left</span>
                           </span>
                         </div>
                         <button
                           type="submit"
                           disabled={chatSubmitting || !chatInput.trim()}
-                          className="shrink-0 rounded-full bg-[#047857] px-4 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-40"
+                          className="shrink-0 rounded-full bg-[#059669] px-4 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-40"
                         >
                           {chatSubmitting ? 'Posting...' : 'Post'}
                         </button>
@@ -1823,7 +1823,7 @@ export default function HomePage() {
                 <div className="border-t border-[#22252C] pt-3.5">
                   <div className="mb-2.5 flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <Trophy className="h-4 w-4 text-[#B6FF55]" strokeWidth={2} />
+                      <Trophy className="h-4 w-4 text-violet" strokeWidth={2} />
                       <h2 className="font-heading text-xs font-bold text-[#F5F5F7]">Campus Wars</h2>
                     </div>
                     <span className="text-xs text-[#969BA7]">Top 3 schools</span>
@@ -1866,7 +1866,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('pass')}
-                  className="shrink-0 rounded-lg bg-[#047857] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#065F46] tabular-nums"
+                  className="shrink-0 rounded-lg bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#065F46] tabular-nums"
                 >
                   {foundingSeatsLeft} left
                 </button>
@@ -1935,7 +1935,7 @@ export default function HomePage() {
                   type="submit"
                   aria-label="Send message"
                   disabled={chatSubmitting}
-                  className="flex items-center justify-center rounded-xl bg-[#047857] px-4 py-3 text-white transition-colors hover:bg-[#065F46]"
+                  className="flex items-center justify-center rounded-xl bg-[#059669] px-4 py-3 text-white transition-colors hover:bg-[#065F46]"
                 >
                   <Send className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -1989,7 +1989,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={copyBlitzResult}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#047857] py-3 font-heading text-sm font-bold text-white transition-colors hover:bg-[#065F46]"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#059669] py-3 font-heading text-sm font-bold text-white transition-colors hover:bg-[#065F46]"
                 >
                   {copiedResult ? <Check className="w-4 h-4" strokeWidth={2} /> : <Share2 className="w-4 h-4" strokeWidth={2} />}
                   {copiedResult ? 'Copied!' : 'Share Score on WhatsApp'}
@@ -2244,7 +2244,7 @@ export default function HomePage() {
           onClick={() => setShowCoachModal(true)}
           aria-label="Snap assignment for step-by-step help"
           title="Snap Assignment"
-          className="fixed bottom-20 right-6 z-30 hidden h-14 w-14 items-center justify-center rounded-full bg-[#047857] text-white shadow-lg transition-all hover:bg-[#065F46] active:scale-95 sm:flex lg:right-8"
+          className="fixed bottom-20 right-6 z-30 hidden h-14 w-14 items-center justify-center rounded-full bg-[#059669] text-white shadow-lg transition-all hover:bg-[#065F46] active:scale-95 sm:flex lg:right-8"
         >
           <Camera className="h-5 w-5" strokeWidth={2.2} />
         </button>
@@ -2430,7 +2430,7 @@ export default function HomePage() {
               type="button"
               onClick={handleCoachSubmit}
               disabled={coachSubmitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#047857] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46]"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#059669] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46]"
             >
               <Zap className="w-4 h-4" strokeWidth={2} /> {coachSubmitting ? 'Working…' : 'Break It Down Fast'}
             </button>

@@ -207,7 +207,7 @@ export function ReplySheet({
               type="submit"
               aria-label="Send reply"
               disabled={submitting || !draft.trim()}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#047857] text-white transition-colors hover:bg-[#065F46] disabled:opacity-40"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#059669] text-white transition-colors hover:bg-[#065F46] disabled:opacity-40"
             >
               <Send className="h-4 w-4" aria-hidden="true" strokeWidth={2} />
             </button>
