@@ -42,14 +42,14 @@ export function DeviceLockCard({
       aria-labelledby="device-lock-title"
       className={`rounded-2xl border p-5 ${
         isDarkMode
-          ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-          : 'border-[#E2E5EC] bg-white text-[#0F172A]'
+          ? 'border-line bg-surface text-fg'
+          : 'border-line bg-white text-fg'
       }`}
     >
       <div className="flex items-start gap-3">
         <span
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-            isDarkMode ? 'bg-[#142A1C] text-[#4ADE80]' : 'bg-[#ECFDF5] text-[#059669]'
+            isDarkMode ? 'bg-neon-tint text-neon' : 'bg-neon-tint text-neon'
           }`}
         >
           <Smartphone className="h-5 w-5" strokeWidth={2} />
@@ -58,7 +58,7 @@ export function DeviceLockCard({
           <h2 id="device-lock-title" className="font-heading text-base font-bold">
             Your pass is active on another phone
           </h2>
-          <p className={`mt-1 text-sm ${isDarkMode ? 'text-[#A1A8B3]' : 'text-[#4B5563]'}`}>
+          <p className={`mt-1 text-sm ${isDarkMode ? 'text-fg-2' : 'text-fg-3'}`}>
             Device moves remaining: <span className="font-bold tabular-nums">{movesRemaining} of 2</span>
             <span className="sr-only">. {movesUsed} moves used.</span>
           </p>
@@ -71,7 +71,7 @@ export function DeviceLockCard({
           onClick={movePass}
           disabled={moving}
           className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-opacity disabled:cursor-wait disabled:opacity-60 ${
-            isDarkMode ? 'bg-[#4ADE80] text-[#052E16]' : 'bg-[#059669] text-white'
+            isDarkMode ? 'bg-neon text-neon-fg' : 'bg-neon text-white'
           }`}
         >
           {moving && <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />}
@@ -79,7 +79,7 @@ export function DeviceLockCard({
         </button>
       ) : (
         <p className={`mt-4 rounded-xl px-3.5 py-3 text-sm ${
-          isDarkMode ? 'bg-[#16181D] text-[#A1A8B3]' : 'bg-[#EBEDF2] text-[#4B5563]'
+          isDarkMode ? 'bg-sub text-fg-2' : 'bg-sub text-fg-3'
         }`}>
           Maximum device moves reached. Contact an admin for a reset.
         </p>

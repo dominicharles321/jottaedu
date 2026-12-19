@@ -126,26 +126,26 @@ export default function AdminPage() {
     () =>
       isDarkMode
         ? {
-            canvas: 'bg-[#08090D] text-[#F8FAFC]',
-            surface: 'border-[#232733] bg-[#11131A]',
-            control: 'border-[#232733] bg-[#1A1D26]',
-            primary: 'text-[#F8FAFC]',
-            secondary: 'text-[#94A3B8]',
-            accent: 'text-[#4ADE80]',
-            button: 'bg-[#4ADE80] text-[#052E16]',
-            selected: 'border-[#4ADE80] bg-[#142A1C] text-[#4ADE80]',
-            input: 'border-[#232733] bg-[#1A1D26] text-[#F8FAFC] placeholder:text-[#64748B]',
+            canvas: 'bg-canvas text-fg',
+            surface: 'border-line bg-surface',
+            control: 'border-line bg-sub',
+            primary: 'text-fg',
+            secondary: 'text-fg-2',
+            accent: 'text-neon',
+            button: 'bg-neon text-neon-fg',
+            selected: 'border-neon bg-neon-tint text-neon',
+            input: 'border-line bg-sub text-fg placeholder:text-fg-3',
           }
         : {
-            canvas: 'bg-[#F4F5F8] text-[#0F172A]',
-            surface: 'border-[#E2E5EC] bg-white',
-            control: 'border-[#E2E5EC] bg-[#EBEDF2]',
-            primary: 'text-[#0F172A]',
-            secondary: 'text-[#64748B]',
-            accent: 'text-[#059669]',
-            button: 'bg-[#059669] text-white',
-            selected: 'border-[#059669] bg-[#ECFDF5] text-[#059669]',
-            input: 'border-[#E2E5EC] bg-white text-[#0F172A] placeholder:text-[#94A3B8]',
+            canvas: 'bg-canvas text-fg',
+            surface: 'border-line bg-white',
+            control: 'border-line bg-sub',
+            primary: 'text-fg',
+            secondary: 'text-fg-3',
+            accent: 'text-neon',
+            button: 'bg-neon text-white',
+            selected: 'border-neon bg-neon-tint text-neon',
+            input: 'border-line bg-white text-fg placeholder:text-fg-2',
           },
     [isDarkMode]
   );
@@ -333,7 +333,7 @@ export default function AdminPage() {
 
   return (
     <main data-theme={isDarkMode ? 'dark' : 'light'} className={`min-h-screen ${palette.canvas}`}>
-      <header className={`sticky top-0 z-30 border-b px-4 py-3 backdrop-blur-md ${isDarkMode ? 'border-[#232733] bg-[#08090D]/90' : 'border-[#E2E5EC] bg-[#F4F5F8]/90'}`}>
+      <header className={`sticky top-0 z-30 border-b px-4 py-3 backdrop-blur-md ${isDarkMode ? 'border-line bg-canvas' : 'border-line bg-canvas'}`}>
         <div className="mx-auto flex max-w-5xl items-center justify-between">
           <div>
             <p className={`text-[10px] font-bold uppercase tracking-[0.16em] ${palette.accent}`}>Jotta operations</p>

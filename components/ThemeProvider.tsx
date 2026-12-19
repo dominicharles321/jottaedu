@@ -19,19 +19,18 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [isDarkMode, setIsDarkMode] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(true);
 
   useEffect(() => {
     const storedTheme = window.localStorage.getItem('jotta-theme');
-    if (storedTheme === 'light' || storedTheme === 'dark') {
-      setIsDarkMode(storedTheme === 'dark');
-    }
+    if (storedTheme === 'daylight' || storedTheme === 'light') setIsDarkMode(false);
+    if (storedTheme === 'midnight' || storedTheme === 'dark') setIsDarkMode(true);
   }, []);
 
   useEffect(() => {
-    const theme = isDarkMode ? 'dark' : 'light';
+    const theme = isDarkMode ? 'midnight' : 'daylight';
     document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
+    document.documentElement.style.colorScheme = isDarkMode ? 'dark' : 'light';
     window.localStorage.setItem('jotta-theme', theme);
   }, [isDarkMode]);
 

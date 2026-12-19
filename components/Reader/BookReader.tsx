@@ -278,12 +278,12 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <div className="flex items-center gap-3 pt-1">
             <span
               className={`h-6 w-1 shrink-0 rounded-full ${
-                isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#059669]'
+                isDarkMode ? 'bg-neon' : 'bg-neon'
               }`}
             />
             <h2
               className={`font-heading text-[21px] font-bold tracking-tight leading-snug ${
-                isDarkMode ? 'text-[#F8FAFC]' : 'text-[#0F172A]'
+                isDarkMode ? 'text-fg' : 'text-fg'
               }`}
             >
               {sectionHeading}
@@ -300,14 +300,14 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                 key={idx}
                 className={`rounded-2xl border p-4 ${
                   isDarkMode
-                    ? 'border-[#22252C] bg-[#0D0E12]'
-                    : 'border-[#E2E5EC] bg-white'
+                    ? 'border-line bg-surface'
+                    : 'border-line bg-white'
                 }`}
               >
                 <div className="mb-2 flex items-center justify-between">
                   <span
                     className={`text-[11px] font-bold uppercase tracking-wider ${
-                      isDarkMode ? 'text-[#A1A8B3]' : 'text-[#4B5563]'
+                      isDarkMode ? 'text-fg-2' : 'text-fg-3'
                     }`}
                   >
                     Illustrated Diagram
@@ -316,7 +316,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                     type="button"
                     onClick={() => setZoomSvg(svgContent)}
                     className={`inline-flex items-center gap-1 text-xs font-bold ${
-                      isDarkMode ? 'text-[#00D6C9]' : 'text-[#059669]'
+                      isDarkMode ? 'text-neon' : 'text-neon'
                     }`}
                   >
                     <Maximize2 className="h-3.5 w-3.5" strokeWidth={2} />
@@ -346,34 +346,34 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                 key={idx}
                 className={`flex items-stretch gap-3.5 rounded-2xl border p-4 ${
                   isDarkMode
-                    ? 'border-[#1E3A2F] bg-[#142A1C]'
-                    : 'border-[#A7F3D0] bg-[#ECFDF5]'
+                    ? 'border-line bg-neon-tint'
+                    : 'border-line bg-neon-tint'
                 }`}
               >
                 <div className="flex shrink-0 items-center pt-0.5">
                   <Lightbulb
                     className={`h-5 w-5 ${
-                      isDarkMode ? 'text-[#4ADE80]' : 'text-[#059669]'
+                      isDarkMode ? 'text-neon' : 'text-neon'
                     }`}
                     strokeWidth={2}
                   />
                 </div>
                 <div
                   className={`w-[1.5px] shrink-0 rounded-full ${
-                    isDarkMode ? 'bg-[#4ADE80]/60' : 'bg-[#059669]/70'
+                    isDarkMode ? 'bg-neon-tint' : 'bg-neon-tint'
                   }`}
                 />
                 <div className="min-w-0 flex-1">
                   <p
                     className={`font-heading text-sm font-bold ${
-                      isDarkMode ? 'text-[#4ADE80]' : 'text-[#059669]'
+                      isDarkMode ? 'text-neon' : 'text-neon'
                     }`}
                   >
                     {titleLabel}
                   </p>
                   <p
                     className={`mt-1 text-[14.5px] leading-relaxed ${
-                      isDarkMode ? 'text-[#E2E6ED]' : 'text-[#1F242D]'
+                      isDarkMode ? 'text-fg' : 'text-fg'
                     }`}
                   >
                     {renderInlineText(bodyText)}
@@ -402,27 +402,27 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                 key={idx}
                 className={`flex items-start gap-3.5 rounded-2xl border p-4 ${
                   isDarkMode
-                    ? 'border-[#38421B] bg-[#212613]'
-                    : 'border-[#ECD7A4] bg-[#F6E9C9]'
+                    ? 'border-line bg-neon-tint'
+                    : 'border-line bg-violet-tint'
                 }`}
               >
                 <BarChart2
                   className={`mt-1 h-5 w-5 shrink-0 ${
-                    isDarkMode ? 'text-[#B6FF55]' : 'text-[#D97706]'
+                    isDarkMode ? 'text-neon' : 'text-neon'
                   }`}
                   strokeWidth={2.2}
                 />
                 <div className="min-w-0 flex-1">
                   <p
                     className={`font-heading text-sm font-bold ${
-                      isDarkMode ? 'text-[#B6FF55]' : 'text-[#D97706]'
+                      isDarkMode ? 'text-neon' : 'text-neon'
                     }`}
                   >
                     {titleLabel}
                   </p>
                   <p
                     className={`mt-1 text-[14.5px] leading-relaxed ${
-                      isDarkMode ? 'text-[#E2E6ED]' : 'text-[#1F242D]'
+                      isDarkMode ? 'text-fg' : 'text-fg'
                     }`}
                   >
                     {renderInlineText(bodyText)}
@@ -440,13 +440,13 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                 key={idx}
                 className={`rounded-2xl border p-4 ${
                   isDarkMode
-                    ? 'border-[#22252C] bg-[#0D0E12]'
-                    : 'border-[#E2E5EC] bg-white'
+                    ? 'border-line bg-surface'
+                    : 'border-line bg-white'
                 }`}
               >
                 <p
                   className={`font-heading text-xs font-bold uppercase tracking-wider ${
-                    isDarkMode ? 'text-[#00D6C9]' : 'text-[#059669]'
+                    isDarkMode ? 'text-neon' : 'text-neon'
                   }`}
                 >
                   Examples
@@ -456,12 +456,12 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                     <li
                       key={lineIdx}
                       className={`flex items-start gap-2.5 text-[15px] leading-relaxed ${
-                        isDarkMode ? 'text-[#E2E6ED]' : 'text-[#1F242D]'
+                        isDarkMode ? 'text-fg' : 'text-fg'
                       }`}
                     >
                       <span
                         className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${
-                          isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#059669]'
+                          isDarkMode ? 'bg-neon' : 'bg-neon'
                         }`}
                       />
                       <span>{renderInlineText(line.replace(/^\s*(?:[-*]|\d+\.)\s*/, ''))}</span>
@@ -479,12 +479,12 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               <div key={idx} className="flex items-center gap-3 pt-2">
                 <span
                   className={`h-5 w-1 shrink-0 rounded-full ${
-                    isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#059669]'
+                    isDarkMode ? 'bg-neon' : 'bg-neon'
                   }`}
                 />
                 <h3
                   className={`font-heading text-lg font-bold tracking-tight ${
-                    isDarkMode ? 'text-[#F8FAFC]' : 'text-[#0F172A]'
+                    isDarkMode ? 'text-fg' : 'text-fg'
                   }`}
                 >
                   {text}
@@ -502,12 +502,12 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   <li
                     key={itemIdx}
                     className={`flex items-start gap-2.5 text-[16px] leading-[1.7] ${
-                      isDarkMode ? 'text-[#E2E6ED]' : 'text-[#1F242D]'
+                      isDarkMode ? 'text-fg' : 'text-fg'
                     }`}
                   >
                     <span
                       className={`mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full ${
-                        isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#059669]'
+                        isDarkMode ? 'bg-neon' : 'bg-neon'
                       }`}
                     />
                     <span>{renderInlineText(item.replace(/^\s*(?:[-*]|\d+\.)\s*/, ''))}</span>
@@ -522,7 +522,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             <p
               key={idx}
               className={`text-[16px] font-normal leading-[1.72] ${
-                isDarkMode ? 'text-[#E2E6ED]' : 'text-[#1F242D]'
+                isDarkMode ? 'text-fg' : 'text-fg'
               }`}
             >
               {renderInlineText(block)}
@@ -538,23 +538,23 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
       <div
         data-theme={isDarkMode ? 'dark' : 'light'}
         className={`min-h-screen px-5 py-10 ${
-          isDarkMode ? 'bg-[#000000] text-[#A1A8B3]' : 'bg-[#F4F5F8] text-[#4B5563]'
+          isDarkMode ? 'bg-canvas text-fg-2' : 'bg-canvas text-fg-3'
         }`}
       >
         <div className="mx-auto max-w-[40rem] space-y-4">
           <div
             className={`h-9 w-24 animate-pulse rounded-full ${
-              isDarkMode ? 'bg-[#16181D]' : 'bg-[#EBEDF2]'
+              isDarkMode ? 'bg-sub' : 'bg-sub'
             }`}
           />
           <div
             className={`h-10 w-3/4 animate-pulse rounded-xl ${
-              isDarkMode ? 'bg-[#16181D]' : 'bg-[#EBEDF2]'
+              isDarkMode ? 'bg-sub' : 'bg-sub'
             }`}
           />
           <div
             className={`h-40 w-full animate-pulse rounded-2xl ${
-              isDarkMode ? 'bg-[#0D0E12]' : 'bg-white'
+              isDarkMode ? 'bg-surface' : 'bg-white'
             }`}
           />
         </div>
@@ -567,7 +567,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
       <div
         data-theme={isDarkMode ? 'dark' : 'light'}
         className={`min-h-screen px-5 py-10 ${
-          isDarkMode ? 'bg-[#000000] text-[#F8FAFC]' : 'bg-[#F4F5F8] text-[#0F172A]'
+          isDarkMode ? 'bg-canvas text-fg' : 'bg-canvas text-fg'
         }`}
       >
         <div className="mx-auto max-w-[40rem] rounded-2xl border border-rose-500/30 p-6">
@@ -575,7 +575,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <button
             type="button"
             onClick={onBack}
-            className="mt-4 rounded-xl bg-[#059669] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#065F46]"
+            className="mt-4 rounded-xl bg-neon px-4 py-2 text-xs font-bold text-neon-fg transition-colors hover:bg-neon"
           >
             Back to Topics
           </button>
@@ -589,7 +589,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
       <div
         data-theme={isDarkMode ? 'dark' : 'light'}
         className={`min-h-screen px-5 py-10 ${
-          isDarkMode ? 'bg-[#000000] text-[#F8FAFC]' : 'bg-[#F4F5F8] text-[#0F172A]'
+          isDarkMode ? 'bg-canvas text-fg' : 'bg-canvas text-fg'
         }`}
       >
         <div className="mx-auto max-w-[40rem] space-y-4">
@@ -597,7 +597,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             type="button"
             onClick={onBack}
             className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold ${
-              isDarkMode ? 'bg-[#16181D] text-[#F8FAFC]' : 'bg-[#EBEDF2] text-[#0F172A]'
+              isDarkMode ? 'bg-sub text-fg' : 'bg-sub text-fg'
             }`}
           >
             <ChevronLeft className="h-4 w-4" strokeWidth={2} />
@@ -613,16 +613,16 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           ) : (
           <div
             className={`rounded-3xl border p-6 ${
-              isDarkMode ? 'border-[#22252C] bg-[#0D0E12]' : 'border-[#E2E5EC] bg-white'
+              isDarkMode ? 'border-line bg-surface' : 'border-line bg-white'
             }`}
           >
-            <p className="text-xs font-bold uppercase tracking-wider text-[#00D6C9]">
+            <p className="text-xs font-bold uppercase tracking-wider text-neon">
               {topic.course.code}
             </p>
             <h1 className="mt-2 font-heading text-2xl font-bold">{topic.title}</h1>
             <p
               className={`mt-2 text-sm ${
-                isDarkMode ? 'text-[#A1A8B3]' : 'text-[#4B5563]'
+                isDarkMode ? 'text-fg-2' : 'text-fg-3'
               }`}
             >
               This topic requires an active Semester Pass.
@@ -630,7 +630,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             <button
               type="button"
               onClick={() => router.push('/?tab=pass')}
-              className="mt-5 rounded-xl bg-[#059669] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#065F46]"
+              className="mt-5 rounded-xl bg-neon px-5 py-3 text-sm font-bold text-neon-fg transition-colors hover:bg-neon"
             >
               View Semester Pass
             </button>
@@ -647,13 +647,13 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
     <div
       data-theme={isDarkMode ? 'dark' : 'light'}
       className={`min-h-screen w-full pb-36 transition-colors ${
-        isDarkMode ? 'bg-[#000000] text-[#F8FAFC]' : 'bg-[#F4F5F8] text-[#0F172A]'
+        isDarkMode ? 'bg-canvas text-fg' : 'bg-canvas text-fg'
       }`}
     >
       {/* Top Bar */}
       <header
         className={`sticky top-0 z-30 backdrop-blur-md ${
-          isDarkMode ? 'bg-[#000000]/90' : 'bg-[#F4F5F8]/90'
+          isDarkMode ? 'bg-canvas' : 'bg-canvas'
         }`}
       >
         <div className="mx-auto grid max-w-[40rem] grid-cols-[1fr_auto_1fr] items-center px-5 py-3.5">
@@ -666,8 +666,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             aria-label="Back to course topics"
             className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
               isDarkMode
-                ? 'bg-[#16181D] text-[#F8FAFC] hover:bg-[#22262E]'
-                : 'bg-[#EBEDF2] text-[#0F172A] hover:bg-[#E2E5EC]'
+                ? 'bg-sub text-fg hover:bg-sub'
+                : 'bg-sub text-fg hover:bg-line'
             }`}
           >
             <ChevronLeft className="h-5 w-5" strokeWidth={2} />
@@ -676,8 +676,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <span
             className={`justify-self-center rounded-full px-4 py-1.5 font-heading text-xs font-bold tracking-wide ${
               isDarkMode
-                ? 'border border-[#1E3A2F] bg-[#142A1C] text-[#4ADE80]'
-                : 'bg-[#ECFDF5] text-[#059669]'
+                ? 'border border-line bg-neon-tint text-neon'
+                : 'bg-neon-tint text-neon'
             }`}
           >
             {topic.course.code}
@@ -690,16 +690,16 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark lesson'}
               className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
                 isDarkMode
-                  ? 'bg-[#16181D] text-[#F8FAFC] hover:bg-[#22262E]'
-                  : 'bg-[#EBEDF2] text-[#0F172A] hover:bg-[#E2E5EC]'
+                  ? 'bg-sub text-fg hover:bg-sub'
+                  : 'bg-sub text-fg hover:bg-line'
               }`}
             >
               <Bookmark
                 className={`h-4 w-4 ${
                   isBookmarked
                     ? isDarkMode
-                      ? 'fill-[#4ADE80] text-[#4ADE80]'
-                      : 'fill-[#059669] text-[#059669]'
+                      ? 'fill-neon text-neon'
+                      : 'fill-neon text-neon'
                     : ''
                 }`}
                 strokeWidth={2}
@@ -711,8 +711,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               aria-label="Reader options"
               className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
                 isDarkMode
-                  ? 'bg-[#16181D] text-[#F8FAFC] hover:bg-[#22262E]'
-                  : 'bg-[#EBEDF2] text-[#0F172A] hover:bg-[#E2E5EC]'
+                  ? 'bg-sub text-fg hover:bg-sub'
+                  : 'bg-sub text-fg hover:bg-line'
               }`}
             >
               <MoreHorizontal className="h-4 w-4" strokeWidth={2} />
@@ -727,7 +727,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
         <div className="mb-6">
           <h1
             className={`font-heading text-[28px] font-extrabold leading-[1.16] tracking-tight sm:text-[32px] ${
-              isDarkMode ? 'text-[#F8FAFC]' : 'text-[#0F172A]'
+              isDarkMode ? 'text-fg' : 'text-fg'
             }`}
           >
             {topic.title}
@@ -735,7 +735,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           {subtitle && (
             <p
               className={`mt-2.5 text-[15px] leading-relaxed ${
-                isDarkMode ? 'text-[#A1A8B3]' : 'text-[#4B5563]'
+                isDarkMode ? 'text-fg-2' : 'text-fg-3'
               }`}
             >
               {subtitle}
@@ -744,7 +744,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
           <div
             className={`mt-4 flex items-center gap-2 text-xs font-semibold ${
-              isDarkMode ? 'text-[#A1A8B3]' : 'text-[#4B5563]'
+              isDarkMode ? 'text-fg-2' : 'text-fg-3'
             }`}
           >
             <BookOpen className="h-4 w-4 shrink-0" strokeWidth={2} />
@@ -757,12 +757,12 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
           <div
             className={`mt-2.5 h-1.5 w-full overflow-hidden rounded-full ${
-              isDarkMode ? 'bg-[#232730]' : 'bg-[#E2E4E8]'
+              'bg-sub'
             }`}
           >
             <div
               className={`h-full rounded-full transition-all duration-300 ${
-                isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#059669]'
+                isDarkMode ? 'bg-neon' : 'bg-neon'
               }`}
               style={{ width: `${progressPercent}%` }}
             />
@@ -775,15 +775,15 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             <div
               className={`rounded-2xl border p-5 ${
                 isDarkMode
-                  ? 'border-[#22252C] bg-[#0D0E12]'
-                  : 'border-[#E2E5EC] bg-white'
+                  ? 'border-line bg-surface'
+                  : 'border-line bg-white'
               }`}
             >
               <span
                 className={`inline-block rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wider ${
                   isDarkMode
-                    ? 'border border-[#1E3A2F] bg-[#142A1C] text-[#4ADE80]'
-                    : 'bg-[#ECFDF5] text-[#059669]'
+                    ? 'border border-line bg-neon-tint text-neon'
+                    : 'bg-neon-tint text-neon'
                 }`}
               >
                 {topic.chapter}
@@ -792,12 +792,26 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               {topic.verifiedBy && (
                 <p
                   className={`mt-3 inline-flex items-center gap-1.5 text-xs font-semibold ${
-                    isDarkMode ? 'text-[#B6FF55]' : 'text-[#15803D]'
+                    isDarkMode ? 'text-neon' : 'text-neon'
                   }`}
                 >
                   <ShieldCheck className="h-4 w-4" strokeWidth={2} />
                   Verified Note ({topic.verifiedBy})
                 </p>
+              )}
+
+              {gistPoints.length > 0 && (
+                <div className="mt-5 rounded-xl border-l-[3px] border-violet bg-violet-tint p-4">
+                  <p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-violet">
+                    <Zap className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    60-Second Gist
+                  </p>
+                  <ul className="space-y-1.5 text-sm leading-relaxed text-fg">
+                    {gistPoints.slice(0, 4).map((point, idx) => (
+                      <li key={idx}>{point}</li>
+                    ))}
+                  </ul>
+                </div>
               )}
 
               <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -806,8 +820,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   onClick={() => setShowGist(true)}
                   className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-xs font-bold transition-colors ${
                     isDarkMode
-                      ? 'border-[#38421B] bg-[#212613] text-[#B6FF55]'
-                      : 'border-[#ECD7A4] bg-[#F6E9C9] text-[#B45309]'
+                      ? 'border-line bg-neon-tint text-neon'
+                      : 'border-line bg-violet-tint text-violet'
                   }`}
                 >
                   <Zap className="h-4 w-4" strokeWidth={2} />
@@ -819,8 +833,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   disabled={totalPages <= 1}
                   className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-bold transition-opacity disabled:opacity-40 ${
                     isDarkMode
-                      ? 'bg-[#4ADE80] text-[#052E16]'
-                      : 'bg-[#059669] text-white'
+                      ? 'bg-neon text-neon-fg'
+                      : 'bg-neon text-neon-fg'
                   }`}
                 >
                   Start Lesson
@@ -847,7 +861,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             <div className="flex items-center gap-3">
               <span
                 className={`h-6 w-1 rounded-full ${
-                  isDarkMode ? 'bg-[#00D6C9]' : 'bg-[#059669]'
+                  isDarkMode ? 'bg-neon' : 'bg-neon'
                 }`}
               />
               <h2 className="font-heading text-xl font-bold">Academic Sources</h2>
@@ -858,8 +872,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   key={idx}
                   className={`rounded-2xl border p-3.5 text-xs font-mono break-all ${
                     isDarkMode
-                      ? 'border-[#22252C] bg-[#0D0E12] text-[#00D6C9]'
-                      : 'border-[#E2E5EC] bg-white text-[#059669]'
+                      ? 'border-line bg-surface text-neon'
+                      : 'border-line bg-white text-neon'
                   }`}
                 >
                   <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
@@ -872,35 +886,59 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
         )}
       </main>
 
-      {/* Active Audio Mini-Bar (only visible while listening) */}
+      {/* Sticky audio read-aloud bar (visible while listening) */}
       {isPlayingAudio && (
         <div className="fixed bottom-24 inset-x-0 z-30 mx-auto max-w-[26rem] px-4">
-          <div className="keep-dark flex items-center justify-between rounded-full border border-[#22252C] bg-[#0D0E12] px-4 py-2 text-xs text-white shadow-xl">
-            <span className="flex items-center gap-2 font-semibold">
-              <Volume2 className="h-4 w-4 text-[#00D6C9]" strokeWidth={2} />
-              Reading aloud ({audioSpeed.toFixed(1)}x)
-            </span>
-            <button
-              type="button"
-              onClick={stopAudio}
-              className="font-bold text-[#00D6C9]"
-            >
-              Stop
-            </button>
+          <div className="rounded-2xl border border-line bg-surface p-3 text-xs text-fg">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={toggleSpeech}
+                aria-label="Pause reading"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neon text-neon-fg"
+              >
+                <Pause className="h-4 w-4 fill-current" strokeWidth={2} />
+              </button>
+              <div className="min-w-0 flex-1">
+                <p className="mb-1.5 flex items-center gap-1.5 font-semibold">
+                  <Volume2 className="h-3.5 w-3.5 text-neon" strokeWidth={2} />
+                  Reading aloud
+                </p>
+                <div className="h-1 overflow-hidden rounded-full bg-sub" role="progressbar" aria-valuenow={Math.round(progressPercent)} aria-valuemin={0} aria-valuemax={100} aria-label="Reading progress">
+                  <div className="h-full rounded-full bg-neon" style={{ width: `${progressPercent}%` }} />
+                </div>
+              </div>
+              <div className="flex shrink-0 gap-1" role="group" aria-label="Playback speed">
+                {[1, 1.25, 1.5].map((speed) => (
+                  <button
+                    key={speed}
+                    type="button"
+                    onClick={() => setAudioSpeed(speed)}
+                    aria-pressed={audioSpeed === speed}
+                    className={`h-7 rounded-full px-2 text-[11px] font-bold tabular-nums ${audioSpeed === speed ? 'bg-neon text-neon-fg' : 'bg-sub text-fg-2'}`}
+                  >
+                    {speed.toFixed(speed === 1 ? 1 : 2).replace(/0$/, '')}x
+                  </button>
+                ))}
+              </div>
+              <button type="button" onClick={stopAudio} className="shrink-0 font-bold text-neon">
+                Stop
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Floating Bottom Pill Dock */}
       <div className="fixed bottom-4 inset-x-0 z-30 mx-auto max-w-[26rem] px-4">
-        <div className="keep-dark flex items-center justify-between rounded-full border border-[#262A33] bg-[#121418] px-4 py-2 text-white shadow-2xl">
+        <div className="flex items-center justify-between rounded-full border border-line bg-surface px-4 py-2 text-fg">
           <button
             type="button"
             onClick={() => {
               stopAudio();
               router.push('/');
             }}
-            className="flex flex-col items-center gap-0.5 px-2 py-1 text-slate-400 transition-colors hover:text-white"
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-fg-2 transition-colors hover:text-fg"
           >
             <Home className="h-4 w-4" strokeWidth={2} />
             <span className="text-[10px] font-semibold">Home</span>
@@ -909,7 +947,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <button
             type="button"
             onClick={() => setShowContents(true)}
-            className="flex flex-col items-center gap-0.5 px-2 py-1 text-slate-400 transition-colors hover:text-white"
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-fg-2 transition-colors hover:text-fg"
           >
             <List className="h-4 w-4" strokeWidth={2} />
             <span className="text-[10px] font-semibold">Contents</span>
@@ -918,10 +956,10 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <button
             type="button"
             onClick={toggleSpeech}
-            className="flex flex-col items-center gap-0.5 px-2 py-1 text-slate-400 transition-colors hover:text-white"
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-fg-2 transition-colors hover:text-fg"
           >
             {isPlayingAudio ? (
-              <Pause className="h-4 w-4 text-[#00D6C9]" strokeWidth={2} />
+              <Pause className="h-4 w-4 text-neon" strokeWidth={2} />
             ) : (
               <Play className="h-4 w-4" strokeWidth={2} />
             )}
@@ -936,7 +974,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               onClick={handlePrev}
               disabled={currentPageIndex === 0}
               aria-label="Previous page"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 transition-colors hover:text-white disabled:opacity-30"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-fg-2 transition-colors hover:text-fg disabled:opacity-30"
             >
               <ChevronLeft className="h-5 w-5" strokeWidth={2.2} />
             </button>
@@ -947,8 +985,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               aria-label="Next page"
               className={`flex h-10 w-10 items-center justify-center rounded-full transition-opacity disabled:opacity-35 ${
                 isDarkMode
-                  ? 'bg-[#4ADE80] text-[#052E16]'
-                  : 'bg-[#059669] text-white'
+                  ? 'bg-neon text-neon-fg'
+                  : 'bg-neon text-neon-fg'
               }`}
             >
               <ChevronRight className="h-5 w-5" strokeWidth={2.5} />
@@ -963,13 +1001,13 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <div
             className={`max-h-[75vh] w-full max-w-md overflow-y-auto rounded-t-3xl border-t p-5 space-y-3 ${
               isDarkMode
-                ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-                : 'border-[#E2E5EC] bg-[#F4F5F8] text-[#0F172A]'
+                ? 'border-line bg-surface text-fg'
+                : 'border-line bg-canvas text-fg'
             }`}
           >
             <div
               className={`flex items-center justify-between border-b pb-3 ${
-                isDarkMode ? 'border-[#22252C]' : 'border-[#E2E5EC]'
+                isDarkMode ? 'border-line' : 'border-line'
               }`}
             >
               <h3 className="font-heading text-base font-bold">Lesson Contents</h3>
@@ -996,11 +1034,11 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                     className={`flex w-full items-center justify-between rounded-xl px-3.5 py-3 text-left text-xs font-bold transition-colors ${
                       active
                         ? isDarkMode
-                          ? 'bg-[#142A1C] text-[#4ADE80]'
-                          : 'bg-[#ECFDF5] text-[#059669]'
+                          ? 'bg-neon-tint text-neon'
+                          : 'bg-neon-tint text-neon'
                         : isDarkMode
-                          ? 'hover:bg-[#16181D]'
-                          : 'hover:bg-[#EBEDF2]'
+                          ? 'hover:bg-sub'
+                          : 'hover:bg-sub'
                     }`}
                   >
                     <span className="truncate pr-2">
@@ -1021,13 +1059,13 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <div
             className={`w-full max-w-md rounded-t-3xl border-t p-5 space-y-4 ${
               isDarkMode
-                ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-                : 'border-[#E2E5EC] bg-[#F4F5F8] text-[#0F172A]'
+                ? 'border-line bg-surface text-fg'
+                : 'border-line bg-canvas text-fg'
             }`}
           >
             <div
               className={`flex items-center justify-between border-b pb-3 ${
-                isDarkMode ? 'border-[#22252C]' : 'border-[#E2E5EC]'
+                isDarkMode ? 'border-line' : 'border-line'
               }`}
             >
               <h3 className="font-heading text-base font-bold">Reader Settings</h3>
@@ -1049,8 +1087,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                 onClick={() => setIsDarkMode((prev) => !prev)}
                 className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold ${
                   isDarkMode
-                    ? 'bg-[#16181D] text-[#F8FAFC]'
-                    : 'bg-[#EBEDF2] text-[#0F172A]'
+                    ? 'bg-sub text-fg'
+                    : 'bg-sub text-fg'
                 }`}
               >
                 {isDarkMode ? (
@@ -1060,7 +1098,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   </>
                 ) : (
                   <>
-                    <Moon className="h-4 w-4 text-[#059669]" strokeWidth={2} />
+                    <Moon className="h-4 w-4 text-neon" strokeWidth={2} />
                     Switch to Dark
                   </>
                 )}
@@ -1077,11 +1115,11 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
                     naturalPacing
                       ? isDarkMode
-                        ? 'bg-[#142A1C] text-[#4ADE80]'
-                        : 'bg-[#ECFDF5] text-[#059669]'
+                        ? 'bg-neon-tint text-neon'
+                        : 'bg-neon-tint text-neon'
                       : isDarkMode
-                        ? 'bg-[#16181D] text-[#A1A8B3]'
-                        : 'bg-[#EBEDF2] text-[#4B5563]'
+                        ? 'bg-sub text-fg-2'
+                        : 'bg-sub text-fg-3'
                   }`}
                 >
                   Natural Pacing: {naturalPacing ? 'On' : 'Off'}
@@ -1096,11 +1134,11 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                     className={`rounded-xl py-2 text-xs font-bold tabular-nums ${
                       audioSpeed === speed
                         ? isDarkMode
-                          ? 'bg-[#4ADE80] text-[#052E16]'
-                          : 'bg-[#059669] text-white'
+                          ? 'bg-neon text-neon-fg'
+                          : 'bg-neon text-neon-fg'
                         : isDarkMode
-                          ? 'bg-[#16181D] text-[#A1A8B3]'
-                          : 'bg-[#EBEDF2] text-[#4B5563]'
+                          ? 'bg-sub text-fg-2'
+                          : 'bg-sub text-fg-3'
                     }`}
                   >
                     {speed.toFixed(1)}x
@@ -1118,8 +1156,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               }}
               className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-xs font-bold ${
                 isDarkMode
-                  ? 'bg-[#212613] text-[#B6FF55]'
-                  : 'bg-[#F6E9C9] text-[#B45309]'
+                  ? 'bg-neon-tint text-neon'
+                  : 'bg-violet-tint text-violet'
               }`}
             >
               <Zap className="h-4 w-4" strokeWidth={2} />
@@ -1135,18 +1173,18 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <div
             className={`w-full max-w-md space-y-4 rounded-3xl border p-6 shadow-2xl ${
               isDarkMode
-                ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-                : 'border-[#E2E5EC] bg-[#F4F5F8] text-[#0F172A]'
+                ? 'border-line bg-surface text-fg'
+                : 'border-line bg-canvas text-fg'
             }`}
           >
             <div
               className={`flex items-center justify-between border-b pb-3 ${
-                isDarkMode ? 'border-[#22252C]' : 'border-[#E2E5EC]'
+                isDarkMode ? 'border-line' : 'border-line'
               }`}
             >
               <span
                 className={`flex items-center gap-2 font-heading text-sm font-bold ${
-                  isDarkMode ? 'text-[#B6FF55]' : 'text-[#B45309]'
+                  isDarkMode ? 'text-neon' : 'text-violet'
                 }`}
               >
                 <Zap className="h-4 w-4" strokeWidth={2} />
@@ -1163,7 +1201,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             </div>
             <ul
               className={`space-y-2.5 text-sm leading-relaxed ${
-                isDarkMode ? 'text-[#E2E6ED]' : 'text-[#1F242D]'
+                isDarkMode ? 'text-fg' : 'text-fg'
               }`}
             >
               {gistPoints.length > 0 ? (
@@ -1171,7 +1209,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   <li key={idx} className="flex items-start gap-2">
                     <CheckCircle2
                       className={`mt-1 h-4 w-4 shrink-0 ${
-                        isDarkMode ? 'text-[#00D6C9]' : 'text-[#059669]'
+                        isDarkMode ? 'text-neon' : 'text-neon'
                       }`}
                       strokeWidth={2}
                     />
@@ -1187,8 +1225,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               onClick={() => setShowGist(false)}
               className={`w-full rounded-xl py-3 text-xs font-extrabold ${
                 isDarkMode
-                  ? 'bg-[#4ADE80] text-[#052E16]'
-                  : 'bg-[#059669] text-white'
+                  ? 'bg-neon text-neon-fg'
+                  : 'bg-neon text-neon-fg'
               }`}
             >
               Back to Lesson
@@ -1202,14 +1240,14 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-md">
           <div
             className={`relative max-h-[85vh] w-full max-w-2xl overflow-auto rounded-3xl p-6 shadow-2xl ${
-              isDarkMode ? 'bg-[#0D0E12]' : 'bg-white'
+              isDarkMode ? 'bg-surface' : 'bg-white'
             }`}
           >
             <button
               type="button"
               onClick={() => setZoomSvg(null)}
               aria-label="Close zoomed diagram"
-              className="absolute right-4 top-4 rounded-full bg-[#16181D] p-2 text-white"
+              className="absolute right-4 top-4 rounded-full bg-sub p-2 text-white"
             >
               <X className="h-5 w-5" strokeWidth={2} />
             </button>

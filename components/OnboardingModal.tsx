@@ -60,8 +60,8 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
 
   const fieldClass = `mt-1.5 w-full rounded-xl border px-3.5 py-3 text-sm outline-none transition focus:ring-2 ${
     isDarkMode
-      ? 'border-[#232733] bg-[#1A1D26] text-[#F8FAFC] placeholder:text-[#94A3B8] focus:border-[#4ADE80] focus:ring-[#4ADE80]/20'
-      : 'border-[#E2E5EC] bg-white text-[#0F172A] placeholder:text-[#64748B] focus:border-[#059669] focus:ring-[#059669]/20'
+      ? 'border-line bg-sub text-fg placeholder:text-fg-2 focus:border-neon focus:ring-neon'
+      : 'border-line bg-white text-fg placeholder:text-fg-3 focus:border-neon focus:ring-neon'
   }`;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -92,18 +92,18 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
         aria-modal="true"
         className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border p-6 shadow-2xl ${
           isDarkMode
-            ? 'border-[#232733] bg-[#11131A] text-[#F8FAFC]'
-            : 'border-[#E2E5EC] bg-[#F4F5F8] text-[#0F172A]'
+            ? 'border-line bg-surface text-fg'
+            : 'border-line bg-canvas text-fg'
         }`}
         role="dialog"
       >
-        <p className={`text-xs font-bold uppercase tracking-[0.16em] ${isDarkMode ? 'text-[#4ADE80]' : 'text-[#059669]'}`}>
+        <p className={`text-xs font-bold uppercase tracking-[0.16em] ${isDarkMode ? 'text-neon' : 'text-neon'}`}>
           Your student profile
         </p>
         <h1 id="onboarding-title" className="mt-2 font-heading text-2xl font-extrabold tracking-tight">
           Get started with Jotta
         </h1>
-        <p className={`mt-2 text-sm leading-6 ${isDarkMode ? 'text-[#A1A8B3]' : 'text-[#4B5563]'}`}>
+        <p className={`mt-2 text-sm leading-6 ${isDarkMode ? 'text-fg-2' : 'text-fg-3'}`}>
           Add your campus and course details to join your student community.
         </p>
 
@@ -159,8 +159,8 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
                   : nicknameState === 'taken'
                     ? 'text-rose-500'
                     : isDarkMode
-                      ? 'text-[#A1A8B3]'
-                      : 'text-[#4B5563]'
+                      ? 'text-fg-2'
+                      : 'text-fg-3'
               }`}
             >
               {nicknameState === 'checking'
@@ -177,7 +177,7 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
 
           <button
             className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 ${
-              isDarkMode ? 'bg-[#4ADE80] text-[#052E16]' : 'bg-[#059669] text-white'
+              isDarkMode ? 'bg-neon text-neon-fg' : 'bg-neon text-white'
             }`}
             disabled={submitting || !schoolId || nicknameState === 'taken'}
             type="submit"
