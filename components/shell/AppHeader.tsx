@@ -108,7 +108,7 @@ export function AppHeader({
   const displayXp = currentUser?.profile ? userPoints : Math.max(userPoints, 0);
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] jotta-sheen-surface">
       {/* Row 1: Compact Wordmark + XP Pill | Sign in + Theme Dropdown */}
       <div className="flex h-[50px] w-full items-center justify-between gap-1.5 px-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -188,7 +188,7 @@ export function AppHeader({
           {menuOpen && (
             <div
               role="menu"
-              className="jotta-fade-in absolute right-0 top-[calc(100%+6px)] z-50 w-[196px] overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5"
+              className="jotta-dropdown-in absolute right-0 top-[calc(100%+6px)] z-50 w-[196px] overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 jotta-sheen-surface"
             >
               <button
                 type="button"
@@ -325,7 +325,7 @@ export function AppHeader({
             type="button"
             onClick={handleNextTicker}
             aria-label="Show next ranked university"
-            className="inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-[11.5px] font-bold text-[var(--text-primary)] transition-colors hover:border-[var(--accent-cyan)]/50 active:scale-95"
+            className="jotta-press inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-[11.5px] font-bold text-[var(--text-primary)] hover:border-[var(--accent-cyan)]/60"
           >
             Next
           </button>

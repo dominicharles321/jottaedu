@@ -247,7 +247,7 @@ export function HomeFeed({
     return (
       <article
         key={msg.id}
-        className="flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4"
+        className="jotta-feed-item flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4"
       >
         {/* Left Avatar + Vertical Thread Line */}
         <div className="flex w-[44px] shrink-0 flex-col items-center">
@@ -376,7 +376,7 @@ export function HomeFeed({
   const renderUpdateRow = (update: CampusUpdateRecord) => (
     <article
       key={`update-${update.id}`}
-      className="flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4"
+      className="jotta-feed-item flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4"
     >
       <div className="flex w-[44px] shrink-0 flex-col items-center">
         <div className="jotta-ring-cyan flex h-[44px] w-[44px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface-sub)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
@@ -653,8 +653,8 @@ export function HomeFeed({
                   {pollChoice !== null && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-y-0 left-0 bg-[var(--accent-cyan-tint)] transition-transform duration-200"
-                      style={{ width: `${pct}%` }}
+                      className="absolute inset-0 origin-left bg-[var(--accent-cyan-tint)] transition-transform duration-300 ease-out"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
                     />
                   )}
                   <span className="relative flex items-center justify-between gap-2">
@@ -842,7 +842,7 @@ export function HomeFeed({
           {feedMenuOpen && (
             <div
               role="menu"
-              className="jotta-fade-in absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5"
+              className="jotta-dropdown-in absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 jotta-sheen-surface"
             >
               {[
                 {

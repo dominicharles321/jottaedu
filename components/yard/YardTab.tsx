@@ -324,6 +324,8 @@ export function YardTab({
   const [error, setError] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const hasVisitedThreadRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -390,6 +392,7 @@ export function YardTab({
   }, [fetchTrending, filterTab]);
 
   const openThread = (id: string) => {
+    hasVisitedThreadRef.current = true;
     setActiveThreadId(id);
     setConversations((prev) =>
       prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item))
@@ -515,6 +518,15 @@ export function YardTab({
     [activeThreadId, conversations]
   );
 
+  // Smooth scroll to latest bubble when opening a thread or sending a message
+  useEffect(() => {
+    if (!activeThreadId) return;
+    const raf = window.requestAnimationFrame(() => {
+      threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeThreadId, activeThread?.messages.length]);
+
   const normalizedSearch = searchTerm.trim().toLowerCase();
 
   const visibleConversations = useMemo(() => {
@@ -550,14 +562,17 @@ export function YardTab({
   // === ACTIVE DM / GROUP THREAD VIEW (matches screenshots 3 & 4) ===
   if (activeThread) {
     return (
-      <div className="-mx-3 flex min-h-[calc(100vh-116px)] flex-col bg-[var(--bg-canvas)]">
+      <div
+        key={activeThread.id}
+        className="jotta-thread-enter -mx-3 flex min-h-[calc(100vh-116px)] flex-col bg-[var(--bg-canvas)]"
+      >
         {/* Thread Header Bar */}
-        <div className="sticky top-[50px] z-20 flex items-center gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+        <div className="sticky top-[50px] z-20 flex items-center gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 jotta-sheen-surface">
           <button
             type="button"
             onClick={() => setActiveThreadId(null)}
             aria-label="Back to The Yard"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
+            className="jotta-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)]"
           >
             <ArrowLeft className="h-[18px] w-[18px]" strokeWidth={2.4} />
           </button>
@@ -609,20 +624,20 @@ export function YardTab({
         )}
 
         {/* Messages Stream */}
-        <div className="flex-1 space-y-3.5 overflow-y-auto px-3.5 pb-[76px] pt-4">
+        <div className="flex-1 space-y-3.5 overflow-y-auto px-3.5 pb-[76px] pt-4" style={{ overscrollBehaviorY: 'contain' }}>
           {activeThread.messages.map((bubble) => {
             const isMe = bubble.sender === 'me';
             const isPlaying = playingVoiceId === bubble.id;
             return (
               <div
                 key={bubble.id}
-                className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
+                className={`jotta-msg-in flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
               >
                 <div
                   className={`max-w-[85%] px-4 py-3 text-[14px] leading-[1.45] ${
                     isMe
-                      ? 'rounded-[20px] rounded-tr-[6px] bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                      : 'rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                      ? 'jotta-btn-cyan rounded-[20px] rounded-tr-[6px]'
+                      : 'jotta-sheen-surface rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
                   }`}
                 >
                   {activeThread.kind === 'group' && !isMe && (
@@ -706,10 +721,11 @@ export function YardTab({
               </div>
             );
           })}
+          <div ref={threadEndRef} className="h-1" />
         </div>
 
         {/* Sticky Bottom Composer Bar (matches screenshots 3 & 4) */}
-        <div className="fixed bottom-[60px] left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-x border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
+        <div className="fixed bottom-[60px] left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-x border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] jotta-sheen-surface">
           <form onSubmit={sendThreadMessage} className="flex items-center gap-2.5">
             <button
               type="button"
@@ -747,7 +763,7 @@ export function YardTab({
 
   // === MAIN YARD INBOX & RADAR VIEW (matches screenshots 1 & 2) ===
   return (
-    <div className="-mx-3 pb-4">
+    <div className={`-mx-3 pb-4 ${hasVisitedThreadRef.current ? 'jotta-inbox-enter' : ''}`}>
       {/* TIER 1 — Live Course Drop Pills */}
       <section
         aria-label="Live study rooms"
@@ -851,7 +867,7 @@ export function YardTab({
           {filterMenuOpen && (
             <div
               role="menu"
-              className="jotta-fade-in absolute inset-x-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5"
+              className="jotta-dropdown-in absolute inset-x-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 jotta-sheen-surface"
             >
               {(
                 [
@@ -898,7 +914,7 @@ export function YardTab({
                   key={item.id}
                   type="button"
                   onClick={() => openThread(item.id)}
-                  className="flex min-h-[72px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[var(--bg-surface-sub)]"
+                  className="jotta-press flex min-h-[72px] w-full items-center gap-3 px-3.5 py-3 text-left hover:bg-[var(--bg-surface-sub)] active:bg-[var(--bg-surface-sub)]"
                 >
                   <div
                     className={`relative flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full border-[1.5px] font-heading text-[14px] font-bold ${

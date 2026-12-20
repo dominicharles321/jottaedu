@@ -1232,6 +1232,7 @@ export default function HomePage() {
             </p>
           )}
 
+          <div key={activeTab} className="jotta-tab-enter">
           {/* ================= TAB 1: HOME — CAMPUS HUB ================= */}
           {activeTab === 'home' && (
             <HomeFeed
@@ -1382,6 +1383,7 @@ export default function HomePage() {
               onRefresh={() => setBootstrapRevision((revision) => revision + 1)}
             />
           )}
+          </div>
         </main>
       </div>
 

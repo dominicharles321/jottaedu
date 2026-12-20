@@ -371,7 +371,7 @@ export function FactOrCapTab({
         {modeMenuOpen && (
           <div
             role="menu"
-            className="jotta-fade-in absolute inset-x-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5"
+            className="jotta-dropdown-in absolute inset-x-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 jotta-sheen-surface"
           >
             {(
               [
@@ -538,7 +538,8 @@ export function FactOrCapTab({
         ) : (
           <div className="space-y-3.5">
             <section
-              className={`rounded-[20px] border-[1.5px] bg-[var(--bg-surface)] p-5 transition-colors ${
+              key={rapidCard.id}
+              className={`jotta-card-swap jotta-sheen-surface rounded-[20px] border-[1.5px] bg-[var(--bg-surface)] p-5 transition-colors duration-200 ${
                 rfPicked === null
                   ? 'border-[var(--border-hairline)]'
                   : rapidCorrectPick
@@ -546,11 +547,11 @@ export function FactOrCapTab({
                     : 'border-[var(--accent-violet)]'
               }`}
             >
-              {/* Shrinking 10s timer bar */}
+              {/* Shrinking 10s timer bar (GPU scaleX) */}
               <div className="mb-3.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-sub)]">
                 <div
-                  className="h-full rounded-full bg-[var(--accent-cyan)] transition-all duration-700 ease-linear"
-                  style={{ width: `${(rfSeconds / 10) * 100}%` }}
+                  className="h-full w-full origin-left rounded-full bg-[var(--accent-cyan)] transition-transform duration-700 ease-linear"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, rfSeconds / 10))})` }}
                 />
               </div>
 
@@ -589,8 +590,8 @@ export function FactOrCapTab({
                     </div>
                     <div className="mt-1.5 flex h-[8px] w-full overflow-hidden rounded-full bg-[var(--accent-violet)]">
                       <div
-                        className="h-full bg-[var(--accent-cyan)] transition-all duration-300"
-                        style={{ width: `${rapidCard.factPct}%` }}
+                        className="h-full w-full origin-left bg-[var(--accent-cyan)] transition-transform duration-300 ease-out"
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, rapidCard.factPct / 100))})` }}
                       />
                     </div>
                   </div>
@@ -745,7 +746,8 @@ export function FactOrCapTab({
 
           {/* Statement Card */}
           <section
-            className={`rounded-[20px] border-[1.5px] bg-[var(--bg-surface)] p-5 transition-colors ${
+            key={activeCard?.id ?? blitzIdx}
+            className={`jotta-card-swap jotta-sheen-surface rounded-[20px] border-[1.5px] bg-[var(--bg-surface)] p-5 transition-colors duration-200 ${
               !blitzResult
                 ? 'border-[var(--border-hairline)]'
                 : blitzResult.correct
@@ -793,8 +795,8 @@ export function FactOrCapTab({
                   </div>
                   <div className="mt-1.5 flex h-[8px] w-full overflow-hidden rounded-full bg-[var(--accent-violet)]">
                     <div
-                      className="h-full bg-[var(--accent-cyan)] transition-all duration-300 ease-out"
-                      style={{ width: `${crowdSplit.factPct}%` }}
+                      className="h-full w-full origin-left bg-[var(--accent-cyan)] transition-transform duration-300 ease-out"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, crowdSplit.factPct / 100))})` }}
                     />
                   </div>
                 </div>
