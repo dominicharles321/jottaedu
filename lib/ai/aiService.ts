@@ -78,7 +78,7 @@ export async function generateAiAnswer(
   if (!keys.length) {
     throw new AiServiceError(
       'MISSING_KEY',
-      'Assignment Coach is not connected yet. Add GEMINI_API_KEY in Settings > Secrets to enable AI scans.',
+      'GEMINI_API_KEY is not configured on this server. Add it in your host environment variables (Vercel or Settings > Secrets) and redeploy.',
       503
     );
   }
@@ -130,14 +130,14 @@ export async function generateAiAnswer(
       if (isAuthError(error)) {
         throw new AiServiceError(
           'INVALID_KEY',
-          'The configured GEMINI_API_KEY was rejected. Check it in Settings > Secrets and try again.',
+          'The configured GEMINI_API_KEY was rejected. Verify it in your host environment variables (Vercel or Settings > Secrets) and redeploy.',
           503,
           { cause: error }
         );
       }
       throw new AiServiceError(
         'UPSTREAM_ERROR',
-        'Could not reach Assignment Coach right now. Please try again in a moment.',
+        'Could not reach Gemini AI right now. Please try again in a moment.',
         502,
         { cause: error }
       );
@@ -146,7 +146,7 @@ export async function generateAiAnswer(
 
   throw new AiServiceError(
     'QUOTA_EXCEEDED',
-    'Assignment Coach is busy right now because today’s API quota is exhausted. Please try again later.',
+    'Gemini AI is busy right now because today’s API quota is exhausted. Please try again later.',
     429,
     { cause: lastQuotaError }
   );

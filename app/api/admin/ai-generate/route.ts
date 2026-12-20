@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminAuth';
+import { AiServiceError } from '@/lib/ai/aiService';
 import { extractTocFromImage, generateTopicDraft } from '@/lib/ai/contentPipeline';
 
 export const maxDuration = 60;
@@ -72,6 +73,10 @@ export async function POST(request: Request) {
       specialInstructions,
     }));
   } catch (error) {
+    if (error instanceof AiServiceError) {
+      console.error(`Admin AI content generation failed (${error.code}):`, error.message);
+      return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    }
     console.error('Admin AI content generation failed:', error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'AI generation failed. Please try again.' },

@@ -104,7 +104,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            'Assignment Coach is not connected yet. Add GEMINI_API_KEY in Settings > Secrets to enable AI scans.',
+            'Assignment Coach is not connected on this server yet. Add GEMINI_API_KEY in your host environment variables (Vercel or Settings > Secrets) and redeploy.',
           remainingToday: Math.max(0, dailyLimit - usedToday),
           dailyLimit,
         },
