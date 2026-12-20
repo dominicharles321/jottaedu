@@ -1,18 +1,72 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { generateAiAnswer } from '@/lib/ai/aiService';
+import { AiServiceError, generateAiAnswer, isGeminiConfigured } from '@/lib/ai/aiService';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
-import { checkUserAccessAndDevice } from '@/lib/deviceLock';
+import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { sanitizePlainText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic']);
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+]);
 const FREE_DAILY_LIMIT = 5;
 const PASS_DAILY_LIMIT = 25;
+
+const COACH_SYSTEM_INSTRUCTION = [
+  'You are a clear, supportive Nigerian university study coach helping undergraduates learn the method.',
+  'Always respond in plain text structured as short blank-line-separated steps.',
+  'Start each step with a crisp heading on its first line (for example: "1. Identify the given values") followed by the explanation on the next lines.',
+  'Include formulas cleanly, state any assumptions, and finish with a short "Key Points Lecturers Expect" block.',
+  'If an attached image is blurry, cropped, or partially unreadable, state clearly what cannot be read instead of guessing.',
+].join('\n');
+
+export async function GET() {
+  try {
+    const session = await getServerSession(authOptions);
+    const userId = session?.user?.id;
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Sign in with Google to use Assignment Coach.' },
+        { status: 401 }
+      );
+    }
+
+    const dayKey = getJottaDayKey();
+    const accessCheck = await checkUserAccessAndDevice(userId);
+    const dailyLimit = accessCheck.hasActivePass ? PASS_DAILY_LIMIT : FREE_DAILY_LIMIT;
+    const existingUsage = await db.dailyUsage.findUnique({
+      where: { userId_jottaDayKey_actionTag: { userId, jottaDayKey: dayKey, actionTag: 'COACH' } },
+      select: { count: true },
+    });
+    const usedToday = existingUsage?.count ?? 0;
+
+    const response = NextResponse.json({
+      usedToday,
+      remainingToday: Math.max(0, dailyLimit - usedToday),
+      dailyLimit,
+      hasActivePass: accessCheck.hasActivePass,
+      aiConfigured: isGeminiConfigured(),
+    });
+    if (accessCheck.status === 'OK' && accessCheck.setDeviceId) {
+      setDeviceCookie(response, accessCheck.setDeviceId);
+    }
+    return response;
+  } catch (error) {
+    console.error('Assignment coach status error:', error);
+    return NextResponse.json(
+      { error: 'Could not load your Assignment Coach allowance right now.' },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(request: Request) {
   try {
@@ -32,14 +86,29 @@ export async function POST(request: Request) {
       where: { userId_jottaDayKey_actionTag: { userId, jottaDayKey: dayKey, actionTag: 'COACH' } },
       select: { count: true },
     });
-    if ((existingUsage?.count ?? 0) >= dailyLimit) {
+    const usedToday = existingUsage?.count ?? 0;
+    if (usedToday >= dailyLimit) {
       return NextResponse.json(
         {
           error: accessCheck.hasActivePass
             ? `Daily Assignment Coach limit reached (${dailyLimit}/${dailyLimit}). Resets at 8:00 AM WAT.`
             : `Free daily limit reached (${dailyLimit}/${dailyLimit}). Unlock a Semester Pass for more daily scans.`,
+          remainingToday: 0,
+          dailyLimit,
         },
         { status: 429 }
+      );
+    }
+
+    if (!isGeminiConfigured()) {
+      return NextResponse.json(
+        {
+          error:
+            'Assignment Coach is not connected yet. Add GEMINI_API_KEY in Settings > Secrets to enable AI scans.',
+          remainingToday: Math.max(0, dailyLimit - usedToday),
+          dailyLimit,
+        },
+        { status: 503 }
       );
     }
 
@@ -48,39 +117,53 @@ export async function POST(request: Request) {
     const rawSubject = formData.get('subject');
     const imageEntry = formData.get('image');
 
-    if (typeof rawQuestion !== 'string' || rawQuestion.length > 10_000) {
-      return NextResponse.json({ error: 'Enter an assignment question under 10,000 characters.' }, { status: 400 });
+    if (rawQuestion !== null && (typeof rawQuestion !== 'string' || rawQuestion.length > 10_000)) {
+      return NextResponse.json(
+        { error: 'Enter an assignment question under 10,000 characters.' },
+        { status: 400 }
+      );
     }
-    const question = rawQuestion.trim();
-    const subject = typeof rawSubject === 'string' ? sanitizePlainText(rawSubject, 48) : 'General';
+    const question = typeof rawQuestion === 'string' ? rawQuestion.trim() : '';
+    const subject =
+      typeof rawSubject === 'string' && rawSubject.trim()
+        ? sanitizePlainText(rawSubject, 48)
+        : 'General';
 
     let image: { data: string; mimeType: string } | undefined;
     if (imageEntry instanceof File && imageEntry.size > 0) {
-      if (!ALLOWED_IMAGE_TYPES.has(imageEntry.type)) {
-        return NextResponse.json({ error: 'Upload a JPEG, PNG, WebP, or HEIC image.' }, { status: 400 });
+      const normalizedType = imageEntry.type.toLowerCase();
+      if (!ALLOWED_IMAGE_TYPES.has(normalizedType)) {
+        return NextResponse.json(
+          { error: 'Upload a JPEG, PNG, WebP, or HEIC image.' },
+          { status: 400 }
+        );
       }
       if (imageEntry.size > MAX_IMAGE_BYTES) {
         return NextResponse.json({ error: 'Image must be 8 MB or smaller.' }, { status: 413 });
       }
       image = {
         data: Buffer.from(await imageEntry.arrayBuffer()).toString('base64'),
-        mimeType: imageEntry.type,
+        mimeType: normalizedType,
       };
     }
 
     if (!question && !image) {
-      return NextResponse.json({ error: 'Enter a question or attach an assignment image.' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Enter a question or attach an assignment image.' },
+        { status: 400 }
+      );
     }
 
     const prompt = [
-      'Act as a clear, supportive Nigerian university study coach.',
-      `Subject area: ${subject}.`,
-      'Explain the assignment step by step, state assumptions, and highlight the key points a lecturer expects.',
-      'If the image is unclear, say what cannot be read instead of guessing.',
-      question ? `Student question:\n${question}` : 'Explain the assignment shown in the attached image.',
+      `Course / subject: ${subject}`,
+      question
+        ? `Student question:\n${question}`
+        : 'Read and explain the assignment shown in the attached photo step by step.',
     ].join('\n\n');
 
-    const answer = await generateAiAnswer(prompt, image);
+    const answer = await generateAiAnswer(prompt, image, {
+      systemInstruction: COACH_SYSTEM_INSTRUCTION,
+    });
 
     const updatedUsage = await db.dailyUsage.upsert({
       where: { userId_jottaDayKey_actionTag: { userId, jottaDayKey: dayKey, actionTag: 'COACH' } },
@@ -89,13 +172,24 @@ export async function POST(request: Request) {
       select: { count: true },
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       answer,
       remainingToday: Math.max(0, dailyLimit - updatedUsage.count),
       dailyLimit,
     });
+    if (accessCheck.status === 'OK' && accessCheck.setDeviceId) {
+      setDeviceCookie(response, accessCheck.setDeviceId);
+    }
+    return response;
   } catch (error) {
+    if (error instanceof AiServiceError) {
+      console.error(`Assignment coach AI error (${error.code}):`, error.message);
+      return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    }
     console.error('Assignment coach error:', error);
-    return NextResponse.json({ error: 'Assignment Coach is temporarily unavailable. Please try again.' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Assignment Coach is temporarily unavailable. Please try again.' },
+      { status: 500 }
+    );
   }
 }

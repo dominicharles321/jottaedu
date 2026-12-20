@@ -1,7 +1,19 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { Camera, CheckCircle2, Image as ImageIcon, LoaderCircle, Sparkles, Upload, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Camera,
+  Check,
+  CheckCircle2,
+  Copy,
+  Image as ImageIcon,
+  LoaderCircle,
+  RotateCcw,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
 
 interface AssignmentStep {
   title: string;
@@ -12,15 +24,82 @@ interface AssignmentScannerModalProps {
   open: boolean;
   isDarkMode?: boolean;
   input: string;
-  subject?: string;
+  subject: string;
+  imageFile: File | null;
+  imagePreviewUrl: string;
   reply: string;
+  error: string;
   loading: boolean;
+  remainingToday: number | null;
+  dailyLimit: number | null;
+  aiConfigured: boolean | null;
   onClose: () => void;
   onInputChange: (value: string) => void;
-  onSolve: (promptOverride?: string) => void;
+  onSubjectChange: (value: string) => void;
+  onImageChange: (file: File | null) => void;
+  onClearError: () => void;
+  onReset: () => void;
+  onSolve: () => void;
 }
 
-const SUBJECT_TAGS = ['GST 101', 'CSC 301', 'MTH 201', 'PHY 101', 'PUH 101', 'CHM 101', 'ECN 201'];
+const SUBJECT_TAGS = ['General', 'GST 101', 'CSC 301', 'MTH 201', 'PHY 101', 'PUH 101', 'CHM 101', 'ECN 201'];
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_RAW_PICK_BYTES = 18 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+]);
+const COMPRESSIBLE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_DIMENSION = 1600;
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function optimizeAssignmentPhoto(inputFile: File): Promise<File> {
+  const mime = inputFile.type.toLowerCase();
+  // Keep HEIC/HEIF untouched so browsers that can't decode them to canvas still upload cleanly.
+  if (!COMPRESSIBLE_TYPES.has(mime)) return inputFile;
+  // Small already-clean photos don't need re-encoding.
+  if (inputFile.size <= 1.2 * 1024 * 1024) return inputFile;
+
+  const objectUrl = URL.createObjectURL(inputFile);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not read that image. Try another photo.'));
+      el.src = objectUrl;
+    });
+
+    const scale = Math.min(1, MAX_DIMENSION / Math.max(img.naturalWidth, img.naturalHeight));
+    const width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return inputFile;
+
+    ctx.drawImage(img, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((result) => resolve(result), 'image/jpeg', 0.85)
+    );
+    if (!blob || blob.size >= inputFile.size) return inputFile;
+
+    return new File([blob], inputFile.name.replace(/\.\w+$/, '.jpg') || 'assignment.jpg', {
+      type: 'image/jpeg',
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 function parseSteps(text: string): AssignmentStep[] {
   const cleaned = text.trim();
@@ -33,8 +112,9 @@ function parseSteps(text: string): AssignmentStep[] {
     return [{ title: 'Step-by-step explanation', body: cleaned }];
   }
   return blocks.map((block, index) => {
-    const firstLine = block.split('\n')[0].replace(/^(\d+[.)]|[-*•])\s*/, '').trim();
-    const rest = block.split('\n').slice(1).join('\n').trim();
+    const lines = block.split('\n');
+    const firstLine = lines[0].replace(/^(\d+[.)]|[-*•]|#+)\s*/, '').replace(/\*\*/g, '').trim();
+    const rest = lines.slice(1).join('\n').trim();
     if (rest) {
       return { title: firstLine || `Step ${index + 1}`, body: rest };
     }
@@ -45,68 +125,120 @@ function parseSteps(text: string): AssignmentStep[] {
 export function AssignmentScannerModal({
   open,
   input,
+  subject,
+  imageFile,
+  imagePreviewUrl,
   reply,
+  error,
   loading,
+  remainingToday,
+  dailyLimit,
+  aiConfigured,
   onClose,
   onInputChange,
+  onSubjectChange,
+  onImageChange,
+  onClearError,
+  onReset,
   onSolve,
 }: AssignmentScannerModalProps) {
-  const [selectedSubject, setSelectedSubject] = useState('CSC 301');
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [fileName, setFileName] = useState('');
   const [fileNote, setFileNote] = useState('');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [optimizingImage, setOptimizingImage] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
 
-  const handleFilePicked = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setFileNote('Please select a clear JPG, PNG, or WebP photo of your assignment.');
+  const resetFileInputs = () => {
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
+    if (galleryInputRef.current) galleryInputRef.current.value = '';
+  };
+
+  const handleFilePicked = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = event.target.files?.[0];
+    if (!rawFile) return;
+
+    const mime = rawFile.type.toLowerCase();
+    if (!ALLOWED_MIME_TYPES.has(mime)) {
+      setFileNote('Choose a JPEG, PNG, WebP, or HEIC photo of your assignment.');
+      resetFileInputs();
       return;
     }
-    if (file.size > 6 * 1024 * 1024) {
-      setFileNote('Photo is larger than 6 MB. Try cropping closer to the question.');
+    if (rawFile.size > MAX_RAW_PICK_BYTES) {
+      setFileNote('Photo is too large to process. Try cropping closer to the question.');
+      resetFileInputs();
       return;
     }
+
     setFileNote('');
-    setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setImagePreview(reader.result);
-    };
-    reader.readAsDataURL(file);
+    onClearError();
+    setOptimizingImage(true);
+    try {
+      const readyFile = await optimizeAssignmentPhoto(rawFile);
+      if (readyFile.size > MAX_UPLOAD_BYTES) {
+        setFileNote('Photo is larger than 8 MB. Try cropping closer to the question.');
+        resetFileInputs();
+        return;
+      }
+      onImageChange(readyFile);
+    } catch (err) {
+      setFileNote(err instanceof Error ? err.message : 'Could not read that photo.');
+      resetFileInputs();
+    } finally {
+      setOptimizingImage(false);
+    }
   };
 
   const handleClearImage = () => {
-    setImagePreview(null);
-    setFileName('');
+    onImageChange(null);
     setFileNote('');
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    resetFileInputs();
   };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed) {
+    if (!input.trim() && !imageFile) {
+      setFileNote('Attach a clear photo or type your assignment question first.');
+      return;
+    }
+    if (remainingToday === 0) {
       setFileNote(
-        imagePreview
-          ? 'Add a brief note or transcribe the key line so the coach explains the exact method.'
-          : 'Paste your question or attach a photo with a short description.'
+        dailyLimit
+          ? `Daily limit reached (${dailyLimit}/${dailyLimit}). Resets at 8:00 AM WAT.`
+          : 'Daily limit reached. Resets at 8:00 AM WAT.'
       );
       return;
     }
     setFileNote('');
-    const prefixed = `[Course: ${selectedSubject}] ${trimmed}`;
-    onSolve(prefixed);
+    onClearError();
+    onSolve();
+  };
+
+  const handleCopy = async () => {
+    if (!reply.trim() || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(reply.trim());
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const handleResetAll = () => {
+    setFileNote('');
+    resetFileInputs();
+    onReset();
   };
 
   const steps = parseSteps(reply);
+  const quotaExhausted = remainingToday === 0;
+  const activeError = error || fileNote;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-label="Snap Assignment Coach"
@@ -126,7 +258,13 @@ export function AssignmentScannerModal({
                 Snap Assignment Coach
               </h2>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                Step-by-step explanations that teach the method
+                {remainingToday !== null && dailyLimit !== null ? (
+                  <span className="font-semibold tabular-nums text-[var(--accent-cyan)]">
+                    {remainingToday} of {dailyLimit} scans left today
+                  </span>
+                ) : (
+                  'Step-by-step explanations that teach the method'
+                )}
               </p>
             </div>
           </div>
@@ -140,24 +278,44 @@ export function AssignmentScannerModal({
           </button>
         </div>
 
-        {/* Hidden file input */}
+        {aiConfigured === false && (
+          <div
+            role="status"
+            className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-[var(--text-primary)]"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" strokeWidth={2.2} />
+            <p className="leading-relaxed">
+              Assignment Coach isn&apos;t connected yet. Once the service key is configured, photo and
+              text scans will work right here.
+            </p>
+          </div>
+        )}
+
+        {/* Hidden file inputs: camera (back camera) and gallery (pick existing screenshot) */}
         <input
-          ref={fileInputRef}
+          ref={cameraInputRef}
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
           capture="environment"
           onChange={handleFilePicked}
           className="hidden"
         />
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+          onChange={handleFilePicked}
+          className="hidden"
+        />
 
-        {/* Camera / Gallery Dropzone (1px dashed --accent-cyan) */}
+        {/* Photo preview or Camera + Gallery actions */}
         <div className="mt-3">
-          {imagePreview ? (
+          {imageFile && imagePreviewUrl ? (
             <div className="relative overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]">
               <img
-                src={imagePreview}
+                src={imagePreviewUrl}
                 alt="Uploaded assignment preview"
-                className="max-h-44 w-full object-contain"
+                className="max-h-48 w-full object-contain"
               />
               <button
                 type="button"
@@ -167,37 +325,60 @@ export function AssignmentScannerModal({
               >
                 <X className="h-4 w-4" />
               </button>
-              <p className="truncate px-3 py-2 text-[11px] text-[var(--text-secondary)]">
-                <ImageIcon className="mr-1 inline h-3.5 w-3.5" />
-                {fileName}
-              </p>
+              <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                <p className="truncate">
+                  <ImageIcon className="mr-1 inline h-3.5 w-3.5" />
+                  {imageFile.name}
+                </p>
+                <span className="shrink-0 tabular-nums">{formatFileSize(imageFile.size)}</span>
+              </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex w-full flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] px-4 py-6 text-center transition-opacity hover:opacity-90"
-            >
-              <Upload className="h-6 w-6 text-[var(--accent-cyan)]" strokeWidth={2} />
-              <span className="font-heading text-xs font-bold text-[var(--text-primary)]">
-                Tap to snap or upload assignment photo
-              </span>
-              <span className="text-[11px] text-[var(--text-secondary)]">
-                JPG, PNG, or WebP · Max 6 MB
-              </span>
-            </button>
+            <div className="rounded-2xl border border-dashed border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] p-3">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={optimizingImage}
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-2.5 text-center transition-opacity hover:opacity-90 disabled:opacity-55"
+                >
+                  <Camera className="h-5 w-5 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+                  <span className="font-heading text-[11px] font-bold text-[var(--text-primary)]">
+                    Take Photo
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={optimizingImage}
+                  onClick={() => galleryInputRef.current?.click()}
+                  className="flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-2.5 text-center transition-opacity hover:opacity-90 disabled:opacity-55"
+                >
+                  {optimizingImage ? (
+                    <LoaderCircle className="h-5 w-5 animate-spin text-[var(--accent-cyan)]" strokeWidth={2.2} />
+                  ) : (
+                    <Upload className="h-5 w-5 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+                  )}
+                  <span className="font-heading text-[11px] font-bold text-[var(--text-primary)]">
+                    {optimizingImage ? 'Preparing…' : 'Upload Photo'}
+                  </span>
+                </button>
+              </div>
+              <p className="mt-2 text-center text-[11px] text-[var(--text-secondary)]">
+                JPG, PNG, WebP, or HEIC · Max 8 MB (photo alone works!)
+              </p>
+            </div>
           )}
         </div>
 
         {/* Subject Tags (--accent-violet) */}
         <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-1">
           {SUBJECT_TAGS.map((tag) => {
-            const active = selectedSubject === tag;
+            const active = subject === tag;
             return (
               <button
                 key={tag}
                 type="button"
-                onClick={() => setSelectedSubject(tag)}
+                onClick={() => onSubjectChange(tag)}
                 className={`min-h-[34px] shrink-0 rounded-full px-3 text-[11px] font-bold transition-colors ${
                   active
                     ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
@@ -212,27 +393,34 @@ export function AssignmentScannerModal({
 
         <form onSubmit={handleSubmit} className="mt-3 space-y-3">
           <textarea
-            rows={4}
+            rows={3}
             aria-label="Assignment question"
             value={input}
-            onChange={(event) => onInputChange(event.target.value)}
+            onChange={(event) => {
+              onInputChange(event.target.value);
+              if (fileNote) setFileNote('');
+            }}
             placeholder={
-              imagePreview
-                ? 'Type the key equation or prompt shown in your photo...'
-                : 'Paste your assignment question here (e.g., solve 2x² + 5x - 3 = 0 by completing the square)...'
+              imageFile
+                ? 'Optional: add extra context (e.g., "Solve Q3 only using completing the square")...'
+                : 'Or paste your assignment question here (e.g., solve 2x² + 5x - 3 = 0)...'
             }
             className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
 
-          {fileNote && (
-            <p role="status" className="text-xs font-semibold text-[var(--accent-violet)]">
-              {fileNote}
-            </p>
+          {activeError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs font-medium text-rose-500"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.2} />
+              <p className="leading-relaxed">{activeError}</p>
+            </div>
           )}
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || optimizingImage || quotaExhausted}
             className="jotta-btn-cyan flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl text-sm font-extrabold disabled:opacity-55"
           >
             {loading ? (
@@ -240,17 +428,45 @@ export function AssignmentScannerModal({
             ) : (
               <Sparkles className="h-4 w-4" strokeWidth={2.2} />
             )}
-            {loading ? 'Working through steps…' : 'Explain Step-by-Step'}
+            {loading
+              ? 'Working through steps…'
+              : quotaExhausted
+              ? 'Daily limit reached'
+              : 'Explain Step-by-Step'}
           </button>
         </form>
 
         {/* Numbered Step-by-Step Explanation Cards */}
         {steps.length > 0 && (
           <div className="mt-4 space-y-2.5">
-            <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent-cyan)]">
-              <CheckCircle2 className="h-4 w-4" strokeWidth={2.2} />
-              Step-by-step method ({selectedSubject})
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent-cyan)]">
+                <CheckCircle2 className="h-4 w-4" strokeWidth={2.2} />
+                Step-by-step method ({subject})
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-[var(--accent-cyan)]" strokeWidth={2.4} />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" strokeWidth={2} />
+                  )}
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetAll}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
+                  New
+                </button>
+              </div>
+            </div>
             {steps.map((step, index) => (
               <div
                 key={index}

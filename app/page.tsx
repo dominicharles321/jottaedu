@@ -423,10 +423,13 @@ export default function HomePage() {
   const [coachText, setCoachText] = useState('');
   const [coachSubject, setCoachSubject] = useState('General');
   const [coachAnswer, setCoachAnswer] = useState('');
+  const [coachError, setCoachError] = useState('');
   const [coachSubmitting, setCoachSubmitting] = useState(false);
   const [coachImage, setCoachImage] = useState<File | null>(null);
   const [coachImageUrl, setCoachImageUrl] = useState('');
   const [coachRemainingToday, setCoachRemainingToday] = useState<number | null>(null);
+  const [coachDailyLimit, setCoachDailyLimit] = useState<number | null>(null);
+  const [coachAiConfigured, setCoachAiConfigured] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!coachImage) {
@@ -478,31 +481,69 @@ export default function HomePage() {
     setCgpaLabel(readStoredCgpaLabel());
   }, []);
 
-  const handleCoachSubmit = async (promptOverride?: string) => {
+  useEffect(() => {
+    if (!showCoachModal || !currentUser) return;
+    let active = true;
+    const loadCoachStatus = async () => {
+      try {
+        const response = await fetch('/api/assignment', { cache: 'no-store' });
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          remainingToday?: number;
+          dailyLimit?: number;
+          aiConfigured?: boolean;
+        };
+        if (!active) return;
+        if (typeof data.remainingToday === 'number') setCoachRemainingToday(data.remainingToday);
+        if (typeof data.dailyLimit === 'number') setCoachDailyLimit(data.dailyLimit);
+        if (typeof data.aiConfigured === 'boolean') setCoachAiConfigured(data.aiConfigured);
+      } catch {
+        // Leave existing allowance untouched on transient network errors.
+      }
+    };
+    void loadCoachStatus();
+    return () => {
+      active = false;
+    };
+  }, [showCoachModal, currentUser]);
+
+  const handleCoachReset = () => {
+    setCoachText('');
+    setCoachImage(null);
+    setCoachAnswer('');
+    setCoachError('');
+  };
+
+  const handleCoachSubmit = async () => {
     if (!requireAuth('Sign in with Google to scan assignments and get step-by-step explanations.')) {
       return;
     }
-    const queryText = (promptOverride ?? coachText).trim();
+    const queryText = coachText.trim();
     if (!queryText && !coachImage) {
-      setCoachAnswer('Enter a question or attach an assignment image first.');
+      setCoachError('Attach a clear photo or enter an assignment question first.');
       return;
     }
 
     setCoachSubmitting(true);
     setCoachAnswer('');
+    setCoachError('');
     try {
       const formData = new FormData();
       formData.set('question', queryText);
       formData.set('subject', coachSubject);
       if (coachImage) formData.set('image', coachImage);
       const response = await fetch('/api/assignment', { method: 'POST', body: formData });
-      const result = (await response.json()) as {
+      const result = (await response.json().catch(() => ({}))) as {
         answer?: string;
         remainingToday?: number;
+        dailyLimit?: number;
         error?: string;
       };
       if (typeof result.remainingToday === 'number') {
         setCoachRemainingToday(result.remainingToday);
+      }
+      if (typeof result.dailyLimit === 'number') {
+        setCoachDailyLimit(result.dailyLimit);
       }
       if (!response.ok || !result.answer) {
         if (response.status === 401) {
@@ -511,11 +552,15 @@ export default function HomePage() {
           );
           return;
         }
+        if (response.status === 503 && /GEMINI_API_KEY/i.test(result.error ?? '')) {
+          setCoachAiConfigured(false);
+        }
         throw new Error(result.error ?? 'Assignment Coach is temporarily unavailable.');
       }
+      setCoachAiConfigured(true);
       setCoachAnswer(result.answer);
     } catch (error) {
-      setCoachAnswer(error instanceof Error ? error.message : 'Assignment Coach is temporarily unavailable.');
+      setCoachError(error instanceof Error ? error.message : 'Assignment Coach is temporarily unavailable.');
     } finally {
       setCoachSubmitting(false);
     }
@@ -1549,11 +1594,21 @@ export default function HomePage() {
         isDarkMode={isDarkMode}
         input={coachText}
         subject={coachSubject}
+        imageFile={coachImage}
+        imagePreviewUrl={coachImageUrl}
         reply={coachAnswer}
+        error={coachError}
         loading={coachSubmitting}
+        remainingToday={coachRemainingToday}
+        dailyLimit={coachDailyLimit}
+        aiConfigured={coachAiConfigured}
         onClose={() => setShowCoachModal(false)}
         onInputChange={setCoachText}
-        onSolve={(promptOverride) => void handleCoachSubmit(promptOverride)}
+        onSubjectChange={setCoachSubject}
+        onImageChange={setCoachImage}
+        onClearError={() => setCoachError('')}
+        onReset={handleCoachReset}
+        onSolve={() => void handleCoachSubmit()}
       />
 
       <ProfileSheet
