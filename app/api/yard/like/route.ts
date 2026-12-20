@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import crypto from 'crypto';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,18 +20,21 @@ function isLikeRequestBody(value: unknown): value is { messageId: string } {
 
 export async function POST(req: Request) {
   try {
+    const session = await getServerSession(authOptions);
+    const viewerKey = session?.user?.id;
+    if (!viewerKey) {
+      return NextResponse.json({ error: 'Sign in to like posts.' }, { status: 401 });
+    }
+
+    const rate = await checkAndRecordRateLimit(viewerKey, 'yard_like', 40, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json({ error: 'Slow down a moment before reacting again.' }, { status: 429 });
+    }
+
     const body: unknown = await req.json();
     if (!isLikeRequestBody(body)) {
       return NextResponse.json({ error: 'Invalid like payload.' }, { status: 400 });
     }
-
-    const cookieStore = cookies();
-    const existingViewerKey = cookieStore.get('jotta_voter')?.value;
-    const viewerKey =
-      existingViewerKey && existingViewerKey.length <= 128
-        ? existingViewerKey
-        : crypto.randomUUID();
-    const shouldSetCookie = viewerKey !== existingViewerKey;
 
     const result = await db.$transaction(
       async (tx) => {
@@ -66,17 +70,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Post not found.' }, { status: 404 });
     }
 
-    const response = NextResponse.json(result);
-    if (shouldSetCookie) {
-      response.cookies.set('jotta_voter', viewerKey, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 60 * 60 * 24 * 30,
-        secure: process.env.NODE_ENV === 'production',
-      });
-    }
-    return response;
+    return NextResponse.json(result);
   } catch (error) {
     console.error('Yard like error:', error);
     return NextResponse.json({ error: 'Could not update like.' }, { status: 500 });

@@ -72,32 +72,77 @@ enum ReportStatus {
   REJECTED
 }
 
+enum UpdateCategory {
+  EXAM
+  DEADLINE
+  CAMPUS
+  LIBRARY
+}
+
+enum ConversationType {
+  DM
+  UNIVERSITY
+  DEPARTMENT
+  COURSE
+  STUDY_GROUP
+}
+
+enum MemberRole {
+  MEMBER
+  MODERATOR
+  OWNER
+}
+
+enum ModerationTargetType {
+  YARD_MESSAGE
+  CHAT_MESSAGE
+  USER
+}
+
+enum ModerationReportStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+}
+
 model School {
-  id        String    @id @default(uuid())
-  shortName String    @unique
-  fullName  String
-  points    Int       @default(0)
-  isActive  Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  profiles  Profile[]
-  courses   Course[]
+  id            String         @id @default(uuid())
+  shortName     String         @unique
+  fullName      String
+  points        Int            @default(0)
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  profiles      Profile[]
+  courses       Course[]
+  campusUpdates CampusUpdate[]
+  conversations Conversation[]
 }
 
 model User {
-  id             String          @id @default(uuid())
-  email          String          @unique
-  role           UserRole        @default(STUDENT)
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  profile        Profile?
-  access         Access?
-  quizScores     QuizScore[]
-  yardMessages   YardMessage[]
-  mistakeReports MistakeReport[]
-  dailyUsage     DailyUsage[]
-  referralsMade  Referral[]      @relation("Inviter")
-  referredBy     Referral?       @relation("InvitedFriend")
-  payments       Payment[]
+  id                  String               @id @default(uuid())
+  email               String               @unique
+  role                UserRole             @default(STUDENT)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  profile             Profile?
+  access              Access?
+  quizScores          QuizScore[]
+  yardMessages        YardMessage[]
+  mistakeReports      MistakeReport[]
+  dailyUsage          DailyUsage[]
+  referralsMade       Referral[]           @relation("Inviter")
+  referredBy          Referral?            @relation("InvitedFriend")
+  payments            Payment[]
+  campusUpdates       CampusUpdate[]
+  createdConversations Conversation[]      @relation("ConversationCreator")
+  conversationMembers ConversationMember[]
+  chatMessages        ChatMessage[]
+  blocksInitiated     UserBlock[]          @relation("Blocker")
+  blocksReceived      UserBlock[]          @relation("Blocked")
+  contentReports      ContentReport[]      @relation("Reporter")
+  rateLimitEvents     RateLimitEvent[]
+  blitzAttempts       BlitzAttempt[]
+  yardMedia           YardMedia[]
 }
 
 model Profile {
@@ -110,12 +155,17 @@ model Profile {
   level                AcademicLevel @default(L100)
   nickname             String
   nicknameLower        String        @unique
+  bio                  String        @default("")
   isFoundingMember     Boolean       @default(false)
   streakDays           Int           @default(0)
   carryoverShield      Int           @default(20)
   totalPoints          Int           @default(0)
   lastActiveDayKey     String?
   lastNicknameChangeAt DateTime?
+  lastLevelChangeAt    DateTime?
+  levelChangePeriodKey String?
+  levelChangeCount     Int           @default(0)
+  lastSeenAt           DateTime?
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
 }
@@ -264,6 +314,9 @@ model YardMessage {
   nickname    String
   isFounding  Boolean  @default(false)
   content     String
+  imageUrl    String?
+  tag         String?
+  mediaId     String?
   isDeleted   Boolean  @default(false)
   likes       Int      @default(0)
   likedBy     Json     @default("[]")
@@ -271,6 +324,22 @@ model YardMessage {
   parent      YardMessage? @relation("YardReplies", fields: [parentId], references: [id], onDelete: Cascade)
   replies     YardMessage[] @relation("YardReplies")
   createdAt   DateTime @default(now())
+
+  @@index([isDeleted, parentId, createdAt])
+}
+
+model YardMedia {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mimeType   String
+  dataBase64 String
+  sizeBytes  Int
+  width      Int?
+  height     Int?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model CampusPoll {
@@ -294,14 +363,148 @@ model PollVote {
 }
 
 model BlitzCard {
-  id        String   @id @default(uuid())
+  id        String         @id @default(uuid())
   tag       String
   statement String
   isFact    Boolean
   rightMsg  String
   wrongMsg  String
-  isActive  Boolean  @default(true)
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
+  attempts  BlitzAttempt[]
+}
+
+model BlitzAttempt {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardId        String
+  card          BlitzCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  dayKey        String
+  pickedFact    Boolean
+  isCorrect     Boolean
+  pointsAwarded Int       @default(0)
+  createdAt     DateTime  @default(now())
+
+  @@unique([userId, cardId, dayKey])
+  @@index([dayKey, userId])
+}
+
+model CampusUpdate {
+  id           String         @id @default(uuid())
+  schoolId     String?
+  school       School?        @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  schoolShort  String
+  source       String         @default("Academic Notice")
+  category     UpdateCategory @default(CAMPUS)
+  title        String
+  summary      String
+  isPinned     Boolean        @default(false)
+  likes        Int            @default(0)
+  likedBy      Json           @default("[]")
+  bookmarkedBy Json           @default("[]")
+  authorId     String?
+  author       User?          @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  isPublished  Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([schoolShort, isPinned, createdAt])
+}
+
+model Conversation {
+  id           String               @id @default(uuid())
+  type         ConversationType
+  title        String?
+  slug         String?              @unique
+  description  String?
+  schoolId     String?
+  school       School?              @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  schoolShort  String?
+  department   String?
+  courseCode   String?
+  isPublic     Boolean              @default(false)
+  isActive     Boolean              @default(true)
+  createdById  String?
+  createdBy    User?                @relation("ConversationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  members      ConversationMember[]
+  messages     ChatMessage[]
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@index([type, schoolShort, isActive])
+}
+
+model ConversationMember {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           MemberRole   @default(MEMBER)
+  lastReadAt     DateTime     @default(now())
+  isMuted        Boolean      @default(false)
+  joinedAt       DateTime     @default(now())
+
+  @@unique([conversationId, userId])
+  @@index([userId, lastReadAt])
+}
+
+model ChatMessage {
+  id              String        @id @default(uuid())
+  conversationId  String
+  conversation    Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId        String
+  sender          User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  clientMessageId String?
+  content         String
+  replyToId       String?
+  replyTo         ChatMessage?  @relation("ChatReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies         ChatMessage[] @relation("ChatReplies")
+  reactions       Json          @default("{}")
+  isDeleted       Boolean       @default(false)
+  deletedBy       String?
+  createdAt       DateTime      @default(now())
+
+  @@unique([conversationId, clientMessageId])
+  @@index([conversationId, createdAt])
+}
+
+model UserBlock {
+  id        String   @id @default(uuid())
+  blockerId String
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+}
+
+model ContentReport {
+  id         String                 @id @default(uuid())
+  reporterId String
+  reporter   User                   @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  targetType ModerationTargetType
+  targetId   String
+  reason     String
+  details    String?
+  status     ModerationReportStatus @default(OPEN)
+  resolvedBy String?
+  resolvedAt DateTime?
+  createdAt  DateTime               @default(now())
+
+  @@index([status, createdAt])
+}
+
+model RateLimitEvent {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action    String
+  createdAt DateTime @default(now())
+
+  @@index([userId, action, createdAt])
 }
 
 model CoachCache {

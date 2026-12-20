@@ -80,24 +80,24 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     () =>
       isDarkMode
         ? {
-            surface: 'border-[#24332E] bg-[#131C19]',
-            control: 'border-[#24332E] bg-[#1B2723]',
-            primary: 'text-[#F3F6F4]',
-            secondary: 'text-[#9CB0A8]',
-            accent: 'text-[#6EE7B7]',
-            button: 'bg-[#10B981] text-[#052E16]',
-            selected: 'border-[#10B981] bg-[#122E24]',
-            input: 'border-[#24332E] bg-[#1B2723] text-[#F3F6F4] placeholder:text-[#64748B]',
+            surface: 'border-[#1E2534] bg-[#121722]',
+            control: 'border-[#1E2534] bg-[#19202E]',
+            primary: 'text-[#F8FAFC]',
+            secondary: 'text-[#94A3B8]',
+            accent: 'text-[#38BDF8]',
+            button: 'bg-[#38BDF8] text-[#04131E]',
+            selected: 'border-[#38BDF8] bg-[rgba(56,189,248,0.14)]',
+            input: 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] placeholder:text-[#64748B]',
           }
         : {
-            surface: 'border-[#E7E5DF] bg-white',
-            control: 'border-[#E7E5DF] bg-[#F0EFEA]',
-            primary: 'text-[#111827]',
+            surface: 'border-[#E2E8F0] bg-white',
+            control: 'border-[#E2E8F0] bg-[#E9EEF5]',
+            primary: 'text-[#0F172A]',
             secondary: 'text-[#64748B]',
-            accent: 'text-[#047857]',
-            button: 'bg-[#047857] text-white',
-            selected: 'border-[#047857] bg-[#ECFDF5]',
-            input: 'border-[#E7E5DF] bg-white text-[#111827] placeholder:text-[#94A3B8]',
+            accent: 'text-[#0284C7]',
+            button: 'bg-[#0284C7] text-white',
+            selected: 'border-[#0284C7] bg-[rgba(2,132,199,0.10)]',
+            input: 'border-[#E2E8F0] bg-white text-[#0F172A] placeholder:text-[#94A3B8]',
           },
     [isDarkMode]
   );
@@ -464,7 +464,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
         </div>
 
         <label className={`mt-3 flex items-center gap-2 text-sm ${palette.secondary}`}>
-          <input type="checkbox" checked={isFreePreview} onChange={(event) => setIsFreePreview(event.target.checked)} className="h-4 w-4 accent-[#047857]" />
+          <input type="checkbox" checked={isFreePreview} onChange={(event) => setIsFreePreview(event.target.checked)} className="h-4 w-4 accent-[#0284C7]" />
           Free Preview
         </label>
 

@@ -42,14 +42,14 @@ export function DeviceLockCard({
       aria-labelledby="device-lock-title"
       className={`rounded-2xl border p-5 ${
         isDarkMode
-          ? 'border-[#22252C] bg-[#0D0E12] text-[#F8FAFC]'
-          : 'border-[#E4DFD3] bg-white text-[#111318]'
+          ? 'border-[#1E2534] bg-[#121722] text-[#F8FAFC]'
+          : 'border-[#E2E8F0] bg-white text-[#0F172A]'
       }`}
     >
       <div className="flex items-start gap-3">
         <span
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-            isDarkMode ? 'bg-[#122E24] text-[#6EE7B7]' : 'bg-[#ECFDF5] text-[#047857]'
+            isDarkMode ? 'bg-[rgba(56,189,248,0.14)] text-[#38BDF8]' : 'bg-[rgba(2,132,199,0.10)] text-[#0284C7]'
           }`}
         >
           <Smartphone className="h-5 w-5" strokeWidth={2} />
@@ -58,7 +58,7 @@ export function DeviceLockCard({
           <h2 id="device-lock-title" className="font-heading text-base font-bold">
             Your pass is active on another phone
           </h2>
-          <p className={`mt-1 text-sm ${isDarkMode ? 'text-[#A1A8B3]' : 'text-[#4B5563]'}`}>
+          <p className={`mt-1 text-sm ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
             Device moves remaining: <span className="font-bold tabular-nums">{movesRemaining} of 2</span>
             <span className="sr-only">. {movesUsed} moves used.</span>
           </p>
@@ -71,7 +71,7 @@ export function DeviceLockCard({
           onClick={movePass}
           disabled={moving}
           className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-opacity disabled:cursor-wait disabled:opacity-60 ${
-            isDarkMode ? 'bg-[#10B981] text-[#052E16]' : 'bg-[#047857] text-white'
+            isDarkMode ? 'bg-[#38BDF8] text-[#04131E]' : 'bg-[#0284C7] text-white'
           }`}
         >
           {moving && <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />}
@@ -79,7 +79,7 @@ export function DeviceLockCard({
         </button>
       ) : (
         <p className={`mt-4 rounded-xl px-3.5 py-3 text-sm ${
-          isDarkMode ? 'bg-[#16181D] text-[#A1A8B3]' : 'bg-[#EFECE4] text-[#4B5563]'
+          isDarkMode ? 'bg-[#19202E] text-[#94A3B8]' : 'bg-[#E9EEF5] text-[#64748B]'
         }`}>
           Maximum device moves reached. Contact an admin for a reset.
         </p>

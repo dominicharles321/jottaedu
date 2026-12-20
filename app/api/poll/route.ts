@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import crypto from 'crypto';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,17 @@ function getPollOptions(value: unknown): PollOption[] | null {
 
 export async function POST(req: Request) {
   try {
+    const session = await getServerSession(authOptions);
+    const voterKey = session?.user?.id;
+    if (!voterKey) {
+      return NextResponse.json({ error: 'Sign in with Google to vote in the daily poll.' }, { status: 401 });
+    }
+
+    const rate = await checkAndRecordRateLimit(voterKey, 'poll_vote', 15, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json({ error: 'Too many votes. Please wait a moment.' }, { status: 429 });
+    }
+
     const body: unknown = await req.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Invalid vote.' }, { status: 400 });
@@ -58,52 +70,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Poll option not found.' }, { status: 404 });
     }
 
-    const cookieStore = cookies();
-    let voterKey = cookieStore.get('jotta_voter')?.value;
-    let shouldSetCookie = false;
-
-    if (!voterKey || voterKey.length > 128) {
-      voterKey = crypto.randomUUID();
-      shouldSetCookie = true;
-    }
-
     await db.pollVote.upsert({
       where: { pollId_voterKey: { pollId, voterKey } },
       create: { pollId, voterKey, optionIndex },
       update: { optionIndex },
     });
 
-    const updatedPoll = await db.campusPoll.findUnique({ where: { id: pollId } });
-    const updatedOptions = updatedPoll ? getPollOptions(updatedPoll.options) : null;
-    if (!updatedPoll || !updatedOptions) {
-      return NextResponse.json({ error: 'Poll unavailable.' }, { status: 404 });
-    }
-
     const realVotes = await db.pollVote.groupBy({
       by: ['optionIndex'],
       where: { pollId },
       _count: { optionIndex: true },
     });
-    const optionsWithVotes = updatedOptions.map((option, idx) => {
+    const optionsWithVotes = options.map((option, idx) => {
       const extra = realVotes.find((vote) => vote.optionIndex === idx)?._count.optionIndex ?? 0;
       return { label: option.label, votes: (option.baseVotes ?? 0) + extra };
     });
 
-    const res = NextResponse.json({
+    return NextResponse.json({
       success: true,
       userVote: optionIndex,
       options: optionsWithVotes,
     });
-    if (shouldSetCookie) {
-      res.cookies.set('jotta_voter', voterKey, {
-        httpOnly: true,
-        sameSite: 'lax',
-        maxAge: 60 * 60 * 24 * 30,
-        secure: process.env.NODE_ENV === 'production',
-        path: '/',
-      });
-    }
-    return res;
   } catch (error) {
     console.error('Poll vote error:', error);
     return NextResponse.json({ error: 'Vote failed' }, { status: 500 });

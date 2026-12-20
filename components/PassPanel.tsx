@@ -1,10 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock3,
   Copy,
   LoaderCircle,
@@ -14,6 +18,7 @@ import {
 import { DeviceLockCard } from '@/components/DeviceLockCard';
 
 type Plan = 'SEMESTER' | 'MONTHLY' | 'STUDY_GROUP';
+type PlanCardId = 'MONTHLY' | 'SEMESTER' | 'FOUNDING' | 'STUDY_GROUP';
 type PaymentStatus = 'PENDING' | 'AWAITING' | 'CLAIMED' | 'PAID' | 'REJECTED';
 
 interface Payment {
@@ -51,7 +56,7 @@ interface CheckoutData {
 }
 
 interface PassPanelProps {
-  isDarkMode: boolean;
+  isDarkMode?: boolean;
   isSignedIn: boolean;
   foundingSeatsLeft: number;
   passStatus: {
@@ -65,24 +70,6 @@ interface PassPanelProps {
   refreshKey: number;
   onRefresh: () => void;
 }
-
-const PLAN_CHOICES: Array<{ id: Plan; title: string; description: string }> = [
-  {
-    id: 'SEMESTER',
-    title: 'Semester Pass',
-    description: '150 days of full campus access',
-  },
-  {
-    id: 'MONTHLY',
-    title: 'Monthly Pass',
-    description: '30 days for focused study and assignments',
-  },
-  {
-    id: 'STUDY_GROUP',
-    title: 'Study Group',
-    description: '150 days per person, for 3–8 friends',
-  },
-];
 
 function formatNaira(amountKobo: number): string {
   return `₦${(amountKobo / 100).toLocaleString('en-NG')}`;
@@ -104,52 +91,32 @@ function planLabel(plan: Plan | null): string {
 }
 
 export function PassPanel({
-  isDarkMode,
+  isDarkMode = true,
   isSignedIn,
   foundingSeatsLeft,
   passStatus,
   refreshKey,
   onRefresh,
 }: PassPanelProps) {
-  const [selectedPlan, setSelectedPlan] = useState<Plan>('SEMESTER');
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [selectedCard, setSelectedCard] = useState<PlanCardId>('SEMESTER');
   const [seats, setSeats] = useState(3);
   const [senderName, setSenderName] = useState('');
+  const [senderBank, setSenderBank] = useState('');
+  const [transferRefInput, setTransferRefInput] = useState('');
+  const [showPromo, setShowPromo] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [checkout, setCheckout] = useState<CheckoutData | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [redeeming, setRedeeming] = useState(false);
   const [redeemCode, setRedeemCode] = useState('');
-  const [copied, setCopied] = useState('');
+  const [copiedField, setCopiedField] = useState('');
   const [error, setError] = useState('');
   const [redeemMessage, setRedeemMessage] = useState('');
 
-  const palette = useMemo(
-    () =>
-      isDarkMode
-        ? {
-            surface: 'border-[#24332E] bg-[#131C19]',
-            control: 'border-[#24332E] bg-[#1B2723]',
-            primary: 'text-[#F3F6F4]',
-            secondary: 'text-[#9CB0A8]',
-            muted: 'text-[#9CB0A8]',
-            accent: 'text-[#6EE7B7]',
-            button: 'bg-[#10B981] text-[#052E16]',
-            selected: 'border-[#10B981] bg-[#122E24]',
-            input: 'border-[#24332E] bg-[#1B2723] text-[#F3F6F4] placeholder:text-[#9CB0A8]',
-          }
-        : {
-            surface: 'border-[#E7E5DF] bg-white',
-            control: 'border-[#E7E5DF] bg-[#F0EFEA]',
-            primary: 'text-[#111827]',
-            secondary: 'text-[#64748B]',
-            muted: 'text-[#64748B]',
-            accent: 'text-[#047857]',
-            button: 'bg-[#047857] text-white',
-            selected: 'border-[#047857] bg-[#ECFDF5]',
-            input: 'border-[#E7E5DF] bg-white text-[#111827] placeholder:text-[#64748B]',
-          },
-    [isDarkMode]
-  );
+  const selectedPlan: Plan =
+    selectedCard === 'FOUNDING' ? 'SEMESTER' : selectedCard;
 
   const loadCheckout = useCallback(async () => {
     if (!isSignedIn) {
@@ -164,9 +131,14 @@ export function PassPanel({
       if (!response.ok) throw new Error(result.error ?? 'Could not load checkout details.');
       setCheckout(result);
       if (result.payment) {
-        setSelectedPlan(result.payment.plan);
+        setSelectedCard(result.payment.plan);
         setSeats(result.payment.seats >= 3 && result.payment.seats <= 8 ? result.payment.seats : 3);
         setSenderName(result.payment.senderName ?? '');
+        if (result.payment.status === 'CLAIMED' || result.payment.status === 'PAID') {
+          setStep(3);
+        } else if (result.payment.status === 'AWAITING') {
+          setStep(2);
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load checkout details.');
@@ -180,25 +152,30 @@ export function PassPanel({
   }, [loadCheckout, refreshKey]);
 
   const currentPayment = checkout?.payment ?? null;
-  const matchesSelection =
-    currentPayment?.plan === selectedPlan &&
-    currentPayment.seats === (selectedPlan === 'STUDY_GROUP' ? seats : 1);
-  const paymentExpired =
-    Boolean(currentPayment?.proofExpiresAt) &&
-    Date.parse(currentPayment?.proofExpiresAt ?? '') <= Date.now();
-  const showTransferDetails =
-    Boolean(matchesSelection) && currentPayment?.status === 'AWAITING' && !paymentExpired;
+  const displayedSeatsLeft = checkout?.foundingSeatsLeft ?? foundingSeatsLeft;
+  const details = checkout?.bankDetails;
 
   const priceKobo =
-    selectedPlan === 'SEMESTER'
-      ? (checkout?.foundingSeatsLeft ?? foundingSeatsLeft) > 0
-        ? 250_000
-        : 300_000
-      : selectedPlan === 'MONTHLY'
-        ? 120_000
-        : 220_000 * seats;
+    selectedCard === 'FOUNDING'
+      ? 250_000
+      : selectedCard === 'SEMESTER'
+        ? displayedSeatsLeft > 0
+          ? 250_000
+          : 300_000
+        : selectedCard === 'MONTHLY'
+          ? 120_000
+          : 220_000 * seats;
 
-  const createCheckout = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleContinueToBankTransfer = async () => {
+    setError('');
+    if (!isSignedIn) {
+      await signIn('google', { callbackUrl: `${window.location.pathname}?tab=pass` });
+      return;
+    }
+    setStep(2);
+  };
+
+  const handleCreateCheckoutAndClaim = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!isSignedIn) {
       await signIn('google', { callbackUrl: `${window.location.pathname}?tab=pass` });
@@ -207,84 +184,76 @@ export function PassPanel({
     setSubmitting(true);
     setError('');
     try {
-      const response = await fetch('/api/payments/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          plan: selectedPlan,
-          seats: selectedPlan === 'STUDY_GROUP' ? seats : 1,
-          senderName,
-        }),
-      });
-      const result = (await response.json()) as {
-        payment?: Payment;
-        bankDetails?: BankDetails;
-        foundingSeatsLeft?: number;
-        error?: string;
-      };
-      if (!response.ok || !result.payment || !result.bankDetails) {
-        throw new Error(result.error ?? 'Could not generate transfer details.');
+      let paymentRef = currentPayment?.reference;
+      if (
+        !currentPayment ||
+        currentPayment.plan !== selectedPlan ||
+        currentPayment.status !== 'AWAITING'
+      ) {
+        const createRes = await fetch('/api/payments/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            plan: selectedPlan,
+            seats: selectedPlan === 'STUDY_GROUP' ? seats : 1,
+            senderName: `${senderName.trim()}${senderBank.trim() ? ` (${senderBank.trim()})` : ''}`,
+          }),
+        });
+        const createData = (await createRes.json()) as {
+          payment?: Payment;
+          bankDetails?: BankDetails;
+          foundingSeatsLeft?: number;
+          error?: string;
+        };
+        if (!createRes.ok || !createData.payment) {
+          throw new Error(createData.error ?? 'Could not record bank transfer request.');
+        }
+        paymentRef = createData.payment.reference;
+        setCheckout((prev) => ({
+          payment: createData.payment!,
+          accessCodes: prev?.accessCodes ?? [],
+          bankDetails: createData.bankDetails ?? prev?.bankDetails ?? {
+            bankName: 'Not configured',
+            accountNumber: '0000000000',
+            accountName: 'Jotta Technologies',
+            configured: false,
+          },
+          foundingSeatsLeft: createData.foundingSeatsLeft ?? displayedSeatsLeft,
+        }));
       }
-      setCheckout((previous) => ({
-        payment: result.payment!,
-        accessCodes: previous?.accessCodes ?? [],
-        bankDetails: result.bankDetails!,
-        foundingSeatsLeft: result.foundingSeatsLeft ?? foundingSeatsLeft,
-      }));
-      setSelectedPlan(result.payment.plan);
-      setSeats(result.payment.seats >= 3 ? result.payment.seats : 3);
-      setSenderName(result.payment.senderName ?? senderName);
+
+      if (paymentRef) {
+        const claimRes = await fetch('/api/payments/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reference: paymentRef }),
+        });
+        const claimData = (await claimRes.json()) as { payment?: Payment; error?: string };
+        if (claimRes.ok && claimData.payment) {
+          setCheckout((prev) => (prev ? { ...prev, payment: claimData.payment! } : prev));
+        }
+      }
+
+      setStep(3);
       onRefresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not generate transfer details.');
+      setError(cause instanceof Error ? cause.message : 'Could not submit payment.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const claimPayment = async () => {
-    if (!currentPayment) return;
-    setSubmitting(true);
-    setError('');
-    try {
-      const response = await fetch('/api/payments/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference: currentPayment.reference }),
-      });
-      const result = (await response.json()) as { payment?: Payment; error?: string };
-      if (!response.ok || !result.payment) {
-        throw new Error(result.error ?? 'Could not submit payment for review.');
-      }
-      setCheckout((previous) => (previous ? { ...previous, payment: result.payment! } : previous));
-      onRefresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not submit payment for review.');
-      if (cause instanceof Error && cause.message.toLowerCase().includes('expired')) {
-        await loadCheckout();
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const checkPaymentStatus = async () => {
-    await loadCheckout();
-    onRefresh();
-  };
-
-  const copyValue = async (label: string, value: string) => {
-    setError('');
+  const handleCopy = async (label: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(label);
-      window.setTimeout(() => setCopied(''), 1800);
+      setCopiedField(label);
+      window.setTimeout(() => setCopiedField(''), 2000);
     } catch {
-      setError(`Could not copy ${label.toLowerCase()}. Copy it manually instead.`);
+      setError(`Could not copy ${label}. Copy manually instead.`);
     }
   };
 
-  const redeemAccessCode = async (event: React.FormEvent<HTMLFormElement>) => {
+  const redeemAccessCode = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!isSignedIn) {
       await signIn('google', { callbackUrl: `${window.location.pathname}?tab=pass` });
@@ -309,7 +278,10 @@ export function PassPanel({
         throw new Error(result.error ?? 'Could not redeem this access code.');
       }
       setRedeemCode('');
-      setRedeemMessage(`Code redeemed. Your ${planLabel(result.plan ?? null)} is active until ${formatDate(result.until ?? null)}.`);
+      setRedeemMessage(
+        `Activated! Your ${planLabel(result.plan ?? null)} runs until ${formatDate(result.until ?? null)}.`
+      );
+      setStep(3);
       await loadCheckout();
       onRefresh();
     } catch (cause) {
@@ -319,16 +291,49 @@ export function PassPanel({
     }
   };
 
-  const details = checkout?.bankDetails;
-  const displayedSeatsLeft = checkout?.foundingSeatsLeft ?? foundingSeatsLeft;
-  const expiresAt = currentPayment?.proofExpiresAt
-    ? new Date(currentPayment.proofExpiresAt).getTime()
-    : 0;
-  const hoursRemaining =
-    expiresAt > Date.now() ? Math.max(1, Math.ceil((expiresAt - Date.now()) / 3_600_000)) : 0;
+  const planCards: Array<{
+    id: PlanCardId;
+    title: string;
+    subtitle: string;
+    badge?: string;
+    price: string;
+  }> = [
+    {
+      id: 'MONTHLY',
+      title: 'Monthly',
+      subtitle: '30 days of full course & reader access',
+      price: '₦1,200',
+    },
+    {
+      id: 'SEMESTER',
+      title: 'Semester',
+      subtitle: '150 days · Full exam sprint toolkit',
+      badge: 'Most Popular',
+      price: displayedSeatsLeft > 0 ? '₦2,500' : '₦3,000',
+    },
+    {
+      id: 'FOUNDING',
+      title: 'Founding Pass',
+      subtitle: `${displayedSeatsLeft} of 100 founding seats left`,
+      badge: 'Limited',
+      price: '₦2,500',
+    },
+    {
+      id: 'STUDY_GROUP',
+      title: 'Study Group',
+      subtitle: '150 days per seat for 3–8 students',
+      badge: 'Save 26%',
+      price: '₦2,200/seat',
+    },
+  ];
+
+  const isPassActive = Boolean(passStatus?.hasActivePass) || currentPayment?.status === 'PAID';
+  const accountNumberDisplay = details?.configured ? details.accountNumber : 'Pending setup';
+  const accountNameDisplay = details?.configured ? details.accountName : 'Jotta Technologies';
+  const bankNameDisplay = details?.configured ? details.bankName : 'Contact admin for bank details';
 
   return (
-    <div className={`space-y-4 ${palette.primary}`}>
+    <div className="space-y-3 pb-4">
       {passStatus?.deviceLocked && (
         <DeviceLockCard
           isDarkMode={isDarkMode}
@@ -338,368 +343,388 @@ export function PassPanel({
         />
       )}
 
-      {passStatus?.hasActivePass && (
-        <section className={`rounded-2xl border p-4 ${palette.surface}`}>
-          <div className="flex items-start gap-3">
-            <CheckCircle2 className={`mt-0.5 h-5 w-5 shrink-0 ${palette.accent}`} aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${palette.selected} ${palette.accent}`}>
-                Active Pass
-              </span>
-              <h2 className="mt-2 font-heading text-lg font-bold">{planLabel(passStatus.plan)}</h2>
-              <p className={`mt-1 text-sm ${palette.secondary}`}>
-                Access through {formatDate(passStatus.until)}
-              </p>
+      {/* Guided 3-Step Indicator */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
+        {(
+          [
+            { id: 1, label: '1. Plan' },
+            { id: 2, label: '2. Transfer' },
+            { id: 3, label: '3. Status' },
+          ] as const
+        ).map((item) => {
+          const active = step === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setStep(item.id)}
+              className={`min-h-[38px] rounded-[10px] text-xs font-bold tabular-nums transition-colors ${
+                active
+                  ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                  : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* STEP 1 — Plan Selection */}
+      {step === 1 && (
+        <section className="space-y-3">
+          <div className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+            <h1 className="font-heading text-lg font-extrabold text-[var(--text-primary)]">
+              Choose Your Jotta Pass
+            </h1>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              Transparent Nigerian bank transfer checkout with verified activation.
+            </p>
+
+            <div className="mt-3.5 space-y-2.5">
+              {planCards.map((plan) => {
+                const selected = selectedCard === plan.id;
+                return (
+                  <div
+                    key={plan.id}
+                    className={`rounded-2xl border p-3.5 transition-colors ${
+                      selected
+                        ? 'border-2 border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCard(plan.id)}
+                      aria-pressed={selected}
+                      className="flex w-full items-start justify-between gap-3 text-left"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-heading text-sm font-extrabold text-[var(--text-primary)]">
+                            {plan.title}
+                          </span>
+                          {plan.badge && (
+                            <span className="rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-violet)]">
+                              {plan.badge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">{plan.subtitle}</p>
+                      </div>
+                      <span className="shrink-0 font-heading text-sm font-extrabold tabular-nums text-[var(--accent-cyan)]">
+                        {plan.price}
+                      </span>
+                    </button>
+
+                    {plan.id === 'STUDY_GROUP' && selected && (
+                      <div className="mt-3 flex items-center justify-between border-t border-[var(--border-hairline)] pt-2.5 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-secondary)]">
+                          <Users className="h-4 w-4" /> Seats (3–8)
+                        </span>
+                        <select
+                          value={seats}
+                          onChange={(e) => setSeats(Number(e.target.value))}
+                          className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-bold tabular-nums text-[var(--text-primary)]"
+                        >
+                          {[3, 4, 5, 6, 7, 8].map((n) => (
+                            <option key={n} value={n}>
+                              {n} students
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
+
+            {/* Collapsible Promo / Access Code */}
+            <div className="mt-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]">
+              <button
+                type="button"
+                onClick={() => setShowPromo((prev) => !prev)}
+                className="flex min-h-[44px] w-full items-center justify-between px-3.5 text-xs font-bold text-[var(--text-primary)]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Ticket className="h-4 w-4 text-[var(--accent-violet)]" />
+                  Have a Promo or Access Code?
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-[var(--text-secondary)] transition-transform ${
+                    showPromo ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {showPromo && (
+                <form onSubmit={redeemAccessCode} className="flex gap-2 px-3.5 pb-3.5">
+                  <input
+                    value={redeemCode}
+                    onChange={(e) => setRedeemCode(e.target.value.toUpperCase())}
+                    placeholder="ENTER CODE"
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-bold uppercase text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={redeeming || !redeemCode.trim()}
+                    className="jotta-btn-violet min-h-[40px] shrink-0 rounded-lg px-3.5 text-xs font-extrabold disabled:opacity-50"
+                  >
+                    {redeeming ? '…' : 'Apply'}
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {redeemMessage && (
+              <p role="status" className="mt-2.5 text-xs font-bold text-[var(--accent-cyan)]">
+                {redeemMessage}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleContinueToBankTransfer()}
+              className="jotta-btn-cyan mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl font-heading text-sm font-extrabold"
+            >
+              Continue to Bank Transfer · {formatNaira(priceKobo)}
+              <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
+            </button>
           </div>
         </section>
       )}
 
-      <section className={`overflow-hidden rounded-2xl border ${palette.surface}`}>
-        <div className={`border-b p-4 ${isDarkMode ? 'border-[#22252C]' : 'border-[#E4DFD3]'}`}>
-          <p className={`text-xs font-bold uppercase tracking-[0.14em] ${palette.accent}`}>
-            Founding Offer · {displayedSeatsLeft} of 100 seats left
-          </p>
-          <h1 className="mt-1 font-heading text-xl font-extrabold">Get Full Campus Access</h1>
-          <p className={`mt-1 text-sm ${palette.secondary}`}>
-            Unlock courses, reader tools, and full Campus Yard access with a secure bank transfer.
-          </p>
-        </div>
-
-        <div className="space-y-3 p-4">
-          {PLAN_CHOICES.map((choice) => {
-            const selected = choice.id === selectedPlan;
-            const displayedPrice =
-              choice.id === 'SEMESTER'
-                ? displayedSeatsLeft > 0
-                  ? '₦2,500'
-                  : '₦3,000'
-                : choice.id === 'MONTHLY'
-                  ? '₦1,200'
-                  : '₦2,200 / seat';
-            return (
-              <div
-                key={choice.id}
-                className={`w-full rounded-xl border p-3 transition-colors ${
-                  selected ? palette.selected : `${palette.surface} ${palette.secondary}`
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelectedPlan(choice.id)}
-                  aria-pressed={selected}
-                  className="w-full text-left"
-                >
-                  <span className="flex items-start justify-between gap-3">
-                    <span>
-                      <span className={`block font-heading text-sm font-bold ${selected ? palette.primary : ''}`}>
-                        {choice.title}
-                        {choice.id === 'SEMESTER' && ' (150 Days)'}
-                        {choice.id === 'MONTHLY' && ' (30 Days)'}
-                      </span>
-                      <span className={`mt-1 block text-xs ${palette.secondary}`}>{choice.description}</span>
-                    </span>
-                    <span className={`shrink-0 text-sm font-extrabold tabular-nums ${palette.accent}`}>
-                      {displayedPrice}
-                      {choice.id === 'SEMESTER' && displayedSeatsLeft > 0 && (
-                        <span className={`ml-1 block text-[10px] font-medium line-through ${palette.secondary}`}>
-                          ₦3,000 standard
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                </button>
-                {choice.id === 'STUDY_GROUP' && selected && (
-                  <label className={`mt-3 flex items-center justify-between gap-3 text-xs ${palette.secondary}`}>
-                    <span className="flex items-center gap-1.5">
-                      <Users className="h-4 w-4" aria-hidden="true" />
-                      Number of seats
-                    </span>
-                    <select
-                      value={seats}
-                      onChange={(event) => setSeats(Number(event.target.value))}
-                      className={`rounded-lg border px-3 py-2 text-sm font-bold ${palette.input}`}
-                    >
-                      {Array.from({ length: 6 }, (_, index) => index + 3).map((count) => (
-                        <option key={count} value={count}>{count} seats</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-              </div>
-            );
-          })}
-
-          <div className={`flex items-center justify-between rounded-xl px-3.5 py-3 ${palette.control}`}>
-            <span className={`text-sm font-semibold ${palette.secondary}`}>Total transfer amount</span>
-            <span className={`font-heading text-lg font-extrabold tabular-nums ${palette.accent}`}>
+      {/* STEP 2 — Nigerian Bank Transfer Sheet */}
+      {step === 2 && (
+        <section className="space-y-3 rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-[var(--text-secondary)]"
+            >
+              <ArrowLeft className="h-4 w-4" /> Change plan
+            </button>
+            <span className="font-heading text-sm font-extrabold tabular-nums text-[var(--accent-cyan)]">
               {formatNaira(priceKobo)}
             </span>
           </div>
 
-          {showTransferDetails && currentPayment && details?.configured ? (
-            <section className={`rounded-xl border p-4 ${palette.surface}`}>
-              <div className="flex items-center gap-2">
-                <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${palette.selected} ${palette.accent}`}>
-                  Step 2 · Transfer details
-                </span>
-              </div>
-              <p className={`mt-3 text-xs ${palette.secondary}`}>Bank name</p>
-              <p className="font-semibold">{details.bankName}</p>
-              <p className={`mt-3 text-xs ${palette.secondary}`}>Account number</p>
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <p className="font-heading text-2xl font-extrabold tracking-wide tabular-nums">{details.accountNumber}</p>
-                <button
-                  type="button"
-                  onClick={() => void copyValue('account number', details.accountNumber)}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold ${palette.control}`}
-                >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  {copied === 'account number' ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              <p className={`mt-3 text-xs ${palette.secondary}`}>Account name</p>
-              <p className="font-semibold">{details.accountName}</p>
-              <p className={`mt-3 text-xs ${palette.secondary}`}>Exact amount</p>
-              <p className={`font-heading text-xl font-extrabold ${palette.accent}`}>
-                {formatNaira(currentPayment.amountKobo)}
-              </p>
+          <h2 className="font-heading text-base font-extrabold text-[var(--text-primary)]">
+            Nigerian Bank Transfer Details
+          </h2>
 
-              <div className={`mt-4 rounded-xl border p-3 ${isDarkMode ? 'border-[#262A33] bg-[#16181D]' : 'border-[#E4DFD3] bg-[#FAF7F0]'}`}>
-                <p className={`text-xs ${palette.secondary}`}>Transfer reference</p>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="font-heading text-2xl font-extrabold tracking-[0.16em] tabular-nums">
-                    {currentPayment.reference}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void copyValue('reference', currentPayment.reference)}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold ${palette.control}`}
-                  >
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    {copied === 'reference' ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-              <p className={`mt-3 text-xs leading-relaxed ${palette.secondary}`}>
-                Put only this reference in the transfer narration. Your payment details are held for 24 hours; this reference expires in about {hoursRemaining} {hoursRemaining === 1 ? 'hour' : 'hours'}.
-              </p>
-              <button
-                type="button"
-                onClick={() => void claimPayment()}
-                disabled={submitting}
-                className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-60 ${palette.button}`}
-              >
-                {submitting && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                I have made this payment
-              </button>
-            </section>
-          ) : showTransferDetails && currentPayment ? (
-            <section className={`rounded-xl border p-4 ${palette.surface}`}>
-              <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${palette.selected} ${palette.accent}`}>
-                Step 2 · Transfer details
-              </span>
-              <p className="mt-3 text-sm font-semibold">Bank details are not configured</p>
-              <p className={`mt-1 text-xs leading-relaxed ${palette.secondary}`}>
-                No account details are available yet. Do not send money until bank details are provided.
-              </p>
-              <p className={`mt-3 text-xs ${palette.secondary}`}>Exact amount</p>
-              <p className={`font-heading text-xl font-extrabold ${palette.accent}`}>
-                {formatNaira(currentPayment.amountKobo)}
-              </p>
-              <p className={`mt-3 text-xs ${palette.secondary}`}>Transfer reference</p>
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <p className="font-heading text-xl font-extrabold tracking-[0.16em]">{currentPayment.reference}</p>
-                <button
-                  type="button"
-                  onClick={() => void copyValue('reference', currentPayment.reference)}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold ${palette.control}`}
-                >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  {copied === 'reference' ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-            </section>
-          ) : currentPayment?.status === 'CLAIMED' ? (
-            <section className={`rounded-xl border p-4 ${palette.surface}`}>
-              <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold ${palette.selected} ${palette.accent}`}>
-                <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
-                Step 3 · Pending verification
-              </span>
-              <p className="mt-3 text-sm font-semibold">Your transfer is awaiting review.</p>
-              <dl className={`mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs ${palette.secondary}`}>
-                <dt>Reference</dt><dd className={`font-bold ${palette.primary}`}>{currentPayment.reference}</dd>
-                <dt>Sender</dt><dd className={palette.primary}>{currentPayment.senderName ?? 'Not provided'}</dd>
-                <dt>Amount</dt><dd className={palette.primary}>{formatNaira(currentPayment.amountKobo)}</dd>
-              </dl>
-              <button
-                type="button"
-                onClick={() => void checkPaymentStatus()}
-                disabled={loading}
-                className={`mt-4 w-full rounded-xl border px-4 py-2.5 text-sm font-bold disabled:opacity-60 ${palette.control}`}
-              >
-                {loading ? 'Checking…' : 'Check Status'}
-              </button>
-            </section>
-          ) : currentPayment?.status === 'REJECTED' ? (
-            <section className={`rounded-xl border p-4 ${palette.surface}`}>
-              <p className="font-semibold">Payment not approved</p>
-              <p className={`mt-1 text-sm ${palette.secondary}`}>
-                {currentPayment.rejectionReason || 'Please review the details and try again.'}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setCheckout((previous) => previous ? { ...previous, payment: null } : previous);
-                  setError('');
-                }}
-                className={`mt-3 w-full rounded-xl px-4 py-2.5 text-sm font-bold ${palette.button}`}
-              >
-                Try again
-              </button>
-            </section>
-          ) : matchesSelection && currentPayment?.status === 'PAID' ? (
-            <section className={`rounded-xl border p-4 ${palette.surface}`}>
-              <p className={`flex items-center gap-2 font-semibold ${palette.accent}`}>
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                Payment verified
-              </p>
-              <p className={`mt-1 text-sm ${palette.secondary}`}>Your access is active through {formatDate(passStatus?.until ?? null)}.</p>
-            </section>
-          ) : (
-            <form onSubmit={createCheckout} className={`space-y-3 rounded-xl border p-4 ${palette.surface}`}>
-              <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${palette.selected} ${palette.accent}`}>
-                Step 1 · Your transfer details
-              </span>
-              {paymentExpired && matchesSelection && (
-                <p className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${palette.control} ${palette.secondary}`}>
-                  <AlertCircle className={`mt-0.5 h-4 w-4 shrink-0 ${palette.accent}`} aria-hidden="true" />
-                  This transfer reference expired. Generate new transfer details to continue.
+          {/* Copyable 10-digit account number box */}
+          <div className="space-y-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[var(--text-secondary)]">Bank</span>
+              <span className="font-bold text-[var(--text-primary)]">{bankNameDisplay}</span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[var(--text-secondary)]">Account Name</span>
+              <span className="font-bold text-[var(--text-primary)]">{accountNameDisplay}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Account Number
                 </p>
-              )}
-              {isSignedIn ? (
-                <>
-                  <label className={`block text-xs font-semibold ${palette.secondary}`}>
-                    Bank Account Sender Name
-                    <input
-                      required
-                      minLength={3}
-                      maxLength={80}
-                      value={senderName}
-                      onChange={(event) => setSenderName(event.target.value)}
-                      placeholder="Name shown on your bank transfer"
-                      className={`mt-1.5 w-full rounded-xl border px-3.5 py-3 text-sm outline-none focus:border-current ${palette.input}`}
-                    />
-                  </label>
-                  {checkout && !details?.configured && (
-                    <p className={`rounded-lg px-3 py-2 text-xs leading-relaxed ${palette.control} ${palette.secondary}`}>
-                      Bank transfer details are not configured yet. Do not send money until account details are available.
-                    </p>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={submitting || senderName.trim().length < 3}
-                    className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-60 ${palette.button}`}
-                  >
-                    {submitting && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    Generate Transfer Details
-                  </button>
-                </>
-              ) : (
+                <p className="font-heading text-2xl font-extrabold tracking-wide tabular-nums text-[var(--text-primary)]">
+                  {accountNumberDisplay}
+                </p>
+              </div>
+              {details?.configured && (
                 <button
                   type="button"
-                  onClick={() => void signIn('google', { callbackUrl: `${window.location.pathname}?tab=pass` })}
-                  className={`w-full rounded-xl px-4 py-3 text-sm font-bold ${palette.button}`}
+                  onClick={() => void handleCopy('account', details.accountNumber)}
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-cyan-tint)] px-3 text-xs font-extrabold text-[var(--accent-cyan)]"
                 >
-                  Continue with Google
+                  {copiedField === 'account' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" strokeWidth={2.6} /> Copied ✓
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" strokeWidth={2.2} /> Copy
+                    </>
+                  )}
                 </button>
               )}
-            </form>
-          )}
-        </div>
-      </section>
-
-      {checkout?.accessCodes.length ? (
-        <section className={`rounded-2xl border p-4 ${palette.surface}`}>
-          <h2 className="font-heading text-base font-bold">Study Group share codes</h2>
-          <p className={`mt-1 text-xs ${palette.secondary}`}>Copy a code and share it with a group member.</p>
-          <div className="mt-3 space-y-2">
-            {checkout.accessCodes.map((accessCode) => (
-              <div key={accessCode.code} className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 ${palette.control}`}>
-                <div>
-                  <p className="font-mono text-sm font-bold tracking-wider">{accessCode.code}</p>
-                  <p className={`text-[11px] ${palette.secondary}`}>
-                    {accessCode.days} days · {accessCode.used ? 'Redeemed' : 'Unused'}
-                  </p>
-                </div>
+            </div>
+            {currentPayment?.reference && (
+              <div className="flex items-center justify-between border-t border-[var(--border-hairline)] pt-2.5 text-xs">
+                <span className="text-[var(--text-secondary)]">Reference</span>
                 <button
                   type="button"
-                  onClick={() => void copyValue(accessCode.code, accessCode.code)}
-                  aria-label={`Copy access code ${accessCode.code}`}
-                  className={`rounded-lg p-2 disabled:opacity-40 ${palette.accent}`}
+                  onClick={() => void handleCopy('ref', currentPayment.reference)}
+                  className="font-mono font-bold tabular-nums text-[var(--accent-violet)]"
                 >
-                  <Copy className="h-4 w-4" aria-hidden="true" />
-                  <span className="sr-only">{copied === accessCode.code ? 'Copied' : 'Copy code'}</span>
+                  {copiedField === 'ref' ? 'Copied ✓' : currentPayment.reference}
                 </button>
               </div>
-            ))}
+            )}
           </div>
-        </section>
-      ) : null}
 
-      <section className={`rounded-2xl border p-4 ${palette.surface}`}>
-        <h2 className="flex items-center gap-2 font-heading text-base font-bold">
-          <Ticket className={`h-4 w-4 ${palette.accent}`} aria-hidden="true" />
-          Have a Group or Access Code?
-        </h2>
-        <p className={`mt-1 text-xs ${palette.secondary}`}>
-          Redeem a code to activate or extend your pass.
-        </p>
-        {isSignedIn ? (
-          <form onSubmit={redeemAccessCode} className="mt-3 flex gap-2">
-            <input
-              value={redeemCode}
-              onChange={(event) => setRedeemCode(event.target.value.toUpperCase())}
-              maxLength={100}
-              placeholder="Enter access code"
-              aria-label="Access code"
-              className={`min-w-0 flex-1 rounded-xl border px-3 py-2.5 text-sm uppercase outline-none focus:border-current ${palette.input}`}
-            />
+          <form onSubmit={handleCreateCheckoutAndClaim} className="space-y-3">
+            <label className="block">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Sender Account Name
+              </span>
+              <input
+                required
+                minLength={3}
+                value={senderName}
+                onChange={(e) => setSenderName(e.target.value)}
+                placeholder="Full name on your bank app"
+                className="mt-1 h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Sender Bank
+              </span>
+              <input
+                required
+                minLength={2}
+                value={senderBank}
+                onChange={(e) => setSenderBank(e.target.value)}
+                placeholder="e.g. GTBank, OPay, Access, Kuda"
+                className="mt-1 h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Transfer Reference (optional)
+              </span>
+              <input
+                value={transferRefInput}
+                onChange={(e) => setTransferRefInput(e.target.value)}
+                placeholder="Paste bank receipt session ID"
+                className="mt-1 h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-sm tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+            </label>
+
             <button
               type="submit"
-              disabled={redeeming || !redeemCode.trim()}
-              className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-60 ${palette.button}`}
+              disabled={submitting}
+              className="jotta-btn-cyan flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl font-heading text-sm font-extrabold disabled:opacity-55"
             >
-              {redeeming ? 'Redeeming…' : 'Redeem'}
+              {submitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+              I Have Sent the Money
             </button>
           </form>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void signIn('google', { callbackUrl: `${window.location.pathname}?tab=pass` })}
-            className={`mt-3 w-full rounded-xl px-4 py-3 text-sm font-bold ${palette.button}`}
-          >
-            Continue with Google
-          </button>
-        )}
-        {redeemMessage && <p className={`mt-2 text-xs ${palette.accent}`} role="status">{redeemMessage}</p>}
-      </section>
+        </section>
+      )}
+
+      {/* STEP 3 — Payment Status & Expandable Transaction History */}
+      {step === 3 && (
+        <section className="space-y-3">
+          <div className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                isPassActive
+                  ? 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                  : 'bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+              }`}
+            >
+              {isPassActive ? (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              ) : (
+                <Clock3 className="h-3.5 w-3.5" />
+              )}
+              {isPassActive ? 'Pass Active' : 'Pending Verification'}
+            </span>
+
+            <h2 className="mt-3 font-heading text-lg font-extrabold text-[var(--text-primary)]">
+              {isPassActive
+                ? `${planLabel(passStatus?.plan ?? currentPayment?.plan ?? null)} Active`
+                : 'Transfer Submitted for Review'}
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+              {isPassActive
+                ? `Full campus access active through ${formatDate(passStatus?.until ?? null)}.`
+                : 'Our admin team verifies Nigerian bank transfers directly against bank alerts. Status updates here as soon as approved.'}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => {
+                void loadCheckout();
+                onRefresh();
+              }}
+              disabled={loading}
+              className="mt-4 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-xs font-bold text-[var(--text-primary)]"
+            >
+              {loading ? 'Checking…' : 'Refresh Payment Status'}
+            </button>
+          </div>
+
+          {/* Expandable Transaction History */}
+          <div className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+            <button
+              type="button"
+              onClick={() => setShowHistory((prev) => !prev)}
+              className="flex min-h-[48px] w-full items-center justify-between px-4 text-xs font-bold text-[var(--text-primary)]"
+            >
+              <span>Transaction History</span>
+              <ChevronDown
+                className={`h-4 w-4 text-[var(--text-secondary)] transition-transform ${
+                  showHistory ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showHistory && (
+              <div className="border-t border-[var(--border-hairline)] p-4">
+                {currentPayment ? (
+                  <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        {planLabel(currentPayment.plan)}
+                      </span>
+                      <span className="font-heading font-extrabold tabular-nums text-[var(--accent-cyan)]">
+                        {formatNaira(currentPayment.amountKobo)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                      <span className="font-mono tabular-nums">{currentPayment.reference}</span>
+                      <span>{formatDate(currentPayment.createdAt)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--text-secondary)]">
+                        Sender: {currentPayment.senderName ?? '—'}
+                      </span>
+                      <span
+                        className={`font-bold ${
+                          currentPayment.status === 'PAID'
+                            ? 'text-[var(--accent-cyan)]'
+                            : 'text-[var(--accent-violet)]'
+                        }`}
+                      >
+                        {currentPayment.status}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    No transactions recorded yet.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {error && (
-        <p className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-600" role="alert">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <p
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[var(--accent-violet)]/40 bg-[var(--accent-violet-tint)] p-3 text-xs font-semibold text-[var(--accent-violet)]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           {error}
-        </p>
-      )}
-      {!isSignedIn && (
-        <p className={`text-center text-xs ${palette.muted}`}>
-          Sign in with Google to generate a reference or redeem a code.
-        </p>
-      )}
-      {loading && !checkout && (
-        <p className={`flex items-center justify-center gap-2 text-xs ${palette.secondary}`}>
-          <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Loading your checkout…
         </p>
       )}
     </div>

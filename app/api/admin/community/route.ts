@@ -5,6 +5,8 @@ import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { SOLE_ADMIN_EMAIL, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
+import { isMissingSchemaError } from '@/lib/security';
+import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,11 +62,62 @@ export async function GET() {
         db.blitzCard.findMany({ orderBy: { createdAt: 'desc' } }),
         db.school.findMany({ orderBy: { points: 'desc' } }),
         db.accessCode.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }),
-        db.yardMessage.findMany({
-          where: { isDeleted: false },
-          orderBy: { createdAt: 'desc' },
-          take: 40,
-        }),
+        (async () => {
+          const caps = await getSchemaCapabilities();
+          if (!caps.hasYardMediaColumns) {
+            return db.yardMessage.findMany({
+              where: { isDeleted: false },
+              orderBy: { createdAt: 'desc' },
+              take: 40,
+              select: {
+                id: true,
+                schoolShort: true,
+                level: true,
+                nickname: true,
+                isFounding: true,
+                content: true,
+                likes: true,
+                createdAt: true,
+              },
+            });
+          }
+          return db.yardMessage
+            .findMany({
+              where: { isDeleted: false },
+              orderBy: { createdAt: 'desc' },
+              take: 40,
+              select: {
+                id: true,
+                schoolShort: true,
+                level: true,
+                nickname: true,
+                isFounding: true,
+                content: true,
+                imageUrl: true,
+                tag: true,
+                likes: true,
+                createdAt: true,
+              },
+            })
+            .catch((error: unknown) => {
+            if (!isMissingSchemaError(error)) throw error;
+            return db.yardMessage.findMany({
+              where: { isDeleted: false },
+              orderBy: { createdAt: 'desc' },
+              take: 40,
+              select: {
+                id: true,
+                schoolShort: true,
+                level: true,
+                nickname: true,
+                isFounding: true,
+                content: true,
+                likes: true,
+                createdAt: true,
+              },
+            });
+          });
+        })(),
         db.mistakeReport.findMany({
           orderBy: { createdAt: 'desc' },
           take: 40,

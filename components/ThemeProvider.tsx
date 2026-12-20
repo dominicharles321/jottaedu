@@ -19,19 +19,22 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [isDarkMode, setIsDarkMode] = useState(false);
+  // Midnight Neon Ink is the primary default aesthetic
+  const [isDarkMode, setIsDarkMode] = useState(true);
 
   useEffect(() => {
     const storedTheme = window.localStorage.getItem('jotta-theme');
-    if (storedTheme === 'light' || storedTheme === 'dark') {
-      setIsDarkMode(storedTheme === 'dark');
+    if (storedTheme === 'midnight' || storedTheme === 'dark') {
+      setIsDarkMode(true);
+    } else if (storedTheme === 'daylight' || storedTheme === 'light') {
+      setIsDarkMode(false);
     }
   }, []);
 
   useEffect(() => {
-    const theme = isDarkMode ? 'dark' : 'light';
+    const theme = isDarkMode ? 'midnight' : 'daylight';
     document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
+    document.documentElement.style.colorScheme = isDarkMode ? 'dark' : 'light';
     window.localStorage.setItem('jotta-theme', theme);
   }, [isDarkMode]);
 

@@ -2,42 +2,358 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import {
+  checkAndRecordRateLimit,
+  formatLevelLabel,
+  formatRelativeTime,
+  hasDisallowedLinkOrPhone,
+  isMissingSchemaError,
+  sanitizePlainText,
+} from '@/lib/security';
+import { computeTrendScore, normalizeYardTag } from '@/lib/yardMedia';
+import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
 
+type RawYardReply = {
+  id: string;
+  nickname: string;
+  schoolShort: string;
+  level: string;
+  isFounding: boolean;
+  content: string;
+  likes: number;
+  likedBy: unknown;
+  createdAt: Date;
+  replies?: RawYardReply[];
+};
+
+type RawYardMessage = RawYardReply & {
+  imageUrl?: string | null;
+  tag?: string | null;
+  replies: RawYardReply[];
+};
+
+function serializeReply(reply: RawYardReply, viewerKey: string | null): Record<string, unknown> {
+  const likedBy = Array.isArray(reply.likedBy) ? reply.likedBy : [];
+  return {
+    id: reply.id,
+    nickname: reply.nickname,
+    school: reply.schoolShort,
+    level: reply.level,
+    isFounding: reply.isFounding,
+    text: reply.content,
+    time: formatRelativeTime(reply.createdAt),
+    createdAt: reply.createdAt,
+    scope: reply.schoolShort,
+    likes: reply.likes,
+    hasLiked: Boolean(viewerKey && likedBy.includes(viewerKey)),
+    replies: Array.isArray(reply.replies)
+      ? reply.replies.map((nested) => serializeReply(nested, viewerKey))
+      : [],
+  };
+}
+
+export async function GET(req: Request) {
+  try {
+    const session = await getServerSession(authOptions);
+    const viewerKey = session?.user?.id ?? null;
+
+    const url = new URL(req.url);
+    const tabParam = url.searchParams.get('tab') ?? 'trending';
+    const tab = tabParam === 'photos' || tabParam === 'latest' ? tabParam : 'trending';
+    const rawSchool = (url.searchParams.get('school') ?? 'ALL').trim().toUpperCase();
+    const schoolFilter = rawSchool && rawSchool !== 'ALL' && rawSchool.length <= 16 ? rawSchool : null;
+    const rawTag = (url.searchParams.get('tag') ?? 'ALL').trim().toLowerCase();
+    const tagFilter = rawTag !== 'all' ? normalizeYardTag(rawTag) : null;
+    const parsedLimit = Number(url.searchParams.get('limit') ?? '40');
+    const limit = Number.isFinite(parsedLimit) ? Math.min(60, Math.max(1, Math.floor(parsedLimit))) : 40;
+
+    const caps = await getSchemaCapabilities();
+    let mediaDbReady = caps.hasYardMediaColumns;
+    let rows: RawYardMessage[] = [];
+
+    if (!caps.hasYardMediaColumns) {
+      if (tab === 'photos') {
+        return NextResponse.json({
+          posts: [],
+          mediaDbReady: false,
+          fetchedAt: new Date().toISOString(),
+        });
+      }
+      const fallbackRows = await db.yardMessage.findMany({
+        where: {
+          isDeleted: false,
+          topicId: null,
+          parentId: null,
+          ...(schoolFilter ? { schoolShort: schoolFilter } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: Math.max(limit, 50),
+        select: {
+          id: true,
+          nickname: true,
+          schoolShort: true,
+          level: true,
+          isFounding: true,
+          content: true,
+          likes: true,
+          likedBy: true,
+          createdAt: true,
+          replies: {
+            where: { isDeleted: false },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              nickname: true,
+              schoolShort: true,
+              level: true,
+              isFounding: true,
+              content: true,
+              likes: true,
+              likedBy: true,
+              createdAt: true,
+              replies: {
+                where: { isDeleted: false },
+                orderBy: { createdAt: 'asc' },
+                select: {
+                  id: true,
+                  nickname: true,
+                  schoolShort: true,
+                  level: true,
+                  isFounding: true,
+                  content: true,
+                  likes: true,
+                  likedBy: true,
+                  createdAt: true,
+                },
+              },
+            },
+          },
+        },
+      });
+      rows = fallbackRows.map((row) => ({ ...row, imageUrl: null, tag: null }));
+    } else try {
+      rows = (await db.yardMessage.findMany({
+        where: {
+          isDeleted: false,
+          topicId: null,
+          parentId: null,
+          ...(schoolFilter ? { schoolShort: schoolFilter } : {}),
+          ...(tagFilter ? { tag: tagFilter } : {}),
+          ...(tab === 'photos' ? { imageUrl: { not: null } } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: Math.max(limit, 50),
+        select: {
+          id: true,
+          nickname: true,
+          schoolShort: true,
+          level: true,
+          isFounding: true,
+          content: true,
+          imageUrl: true,
+          tag: true,
+          likes: true,
+          likedBy: true,
+          createdAt: true,
+          replies: {
+            where: { isDeleted: false },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              nickname: true,
+              schoolShort: true,
+              level: true,
+              isFounding: true,
+              content: true,
+              likes: true,
+              likedBy: true,
+              createdAt: true,
+              replies: {
+                where: { isDeleted: false },
+                orderBy: { createdAt: 'asc' },
+                select: {
+                  id: true,
+                  nickname: true,
+                  schoolShort: true,
+                  level: true,
+                  isFounding: true,
+                  content: true,
+                  likes: true,
+                  likedBy: true,
+                  createdAt: true,
+                },
+              },
+            },
+          },
+        },
+      })) as RawYardMessage[];
+    } catch (error) {
+      if (!isMissingSchemaError(error)) throw error;
+      mediaDbReady = false;
+      if (tab === 'photos' || tagFilter) {
+        return NextResponse.json({
+          posts: [],
+          mediaDbReady: false,
+          fetchedAt: new Date().toISOString(),
+        });
+      }
+      rows = (await db.yardMessage.findMany({
+        where: {
+          isDeleted: false,
+          topicId: null,
+          parentId: null,
+          ...(schoolFilter ? { schoolShort: schoolFilter } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: Math.max(limit, 50),
+        select: {
+          id: true,
+          nickname: true,
+          schoolShort: true,
+          level: true,
+          isFounding: true,
+          content: true,
+          likes: true,
+          likedBy: true,
+          createdAt: true,
+          replies: {
+            where: { isDeleted: false },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              nickname: true,
+              schoolShort: true,
+              level: true,
+              isFounding: true,
+              content: true,
+              likes: true,
+              likedBy: true,
+              createdAt: true,
+              replies: {
+                where: { isDeleted: false },
+                orderBy: { createdAt: 'asc' },
+                select: {
+                  id: true,
+                  nickname: true,
+                  schoolShort: true,
+                  level: true,
+                  isFounding: true,
+                  content: true,
+                  likes: true,
+                  likedBy: true,
+                  createdAt: true,
+                },
+              },
+            },
+          },
+        },
+      })) as RawYardMessage[];
+    }
+
+    const nowMs = Date.now();
+    const serialized = rows.map((row) => {
+      const likedBy = Array.isArray(row.likedBy) ? row.likedBy : [];
+      const replyCount = row.replies.reduce(
+        (sum, r) => sum + 1 + (Array.isArray(r.replies) ? r.replies.length : 0),
+        0
+      );
+      const imageUrl = row.imageUrl ?? null;
+      const trendScore = computeTrendScore({
+        likes: row.likes,
+        replyCount,
+        hasImage: Boolean(imageUrl),
+        createdAt: row.createdAt,
+        nowMs,
+      });
+      return {
+        id: row.id,
+        nickname: row.nickname,
+        school: row.schoolShort,
+        level: row.level,
+        isFounding: row.isFounding,
+        text: row.content,
+        imageUrl,
+        tag: row.tag ?? null,
+        time: formatRelativeTime(row.createdAt),
+        createdAt: row.createdAt,
+        scope: row.schoolShort,
+        likes: row.likes,
+        hasLiked: Boolean(viewerKey && likedBy.includes(viewerKey)),
+        replyCount,
+        trendScore,
+        replies: row.replies.map((reply) => serializeReply(reply, viewerKey)),
+      };
+    });
+
+    if (tab === 'trending') {
+      serialized.sort((a, b) => b.trendScore - a.trendScore);
+    }
+
+    return NextResponse.json({
+      posts: serialized.slice(0, limit),
+      mediaDbReady,
+      fetchedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('Yard GET error:', error);
+    return NextResponse.json({ error: 'Could not load The Yard right now.' }, { status: 500 });
+  }
+}
+
 export async function POST(req: Request) {
   try {
+    const session = await getServerSession(authOptions);
+    const userId = session?.user?.id;
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Sign in with Google to post or reply in The Yard.' },
+        { status: 401 }
+      );
+    }
+
+    const profile = await db.profile.findUnique({
+      where: { userId },
+      include: { school: { select: { shortName: true } } },
+    });
+    if (!profile) {
+      return NextResponse.json(
+        { error: 'Complete your student profile before posting.' },
+        { status: 403 }
+      );
+    }
+
+    const rate = await checkAndRecordRateLimit(userId, 'yard_post', 10, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'You are posting too fast. Please wait a minute before posting again.' },
+        { status: 429 }
+      );
+    }
+
     const body: unknown = await req.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Invalid message.' }, { status: 400 });
     }
 
     const input = body as Record<string, unknown>;
-    const content = String(input.content || '').trim();
-    const session = await getServerSession(authOptions);
-    const profile = session?.user?.id
-      ? await db.profile.findUnique({
-          where: { userId: session.user.id },
-          include: { school: { select: { shortName: true } } },
-        })
-      : null;
-    if (session?.user?.id && !profile) {
-      return NextResponse.json({ error: 'Complete your student profile before posting.' }, { status: 403 });
-    }
-    const schoolShort = profile
-      ? profile.school.shortName
-      : String(input.schoolShort || 'UNILAG').slice(0, 16);
-    const level = profile ? profile.level.replace(/^L/, '') + 'L' : String(input.level || '100L').slice(0, 10);
-    const nickname = profile ? profile.nickname : String(input.nickname || 'fresh_student').slice(0, 20);
+    const rawContent = typeof input.content === 'string' ? input.content : '';
+    const content = sanitizePlainText(rawContent, 300);
     const parentId = input.parentId;
     if (parentId !== undefined && (typeof parentId !== 'string' || parentId.length > 64)) {
       return NextResponse.json({ error: 'Invalid reply target.' }, { status: 400 });
     }
+    const rawMediaId = typeof input.mediaId === 'string' ? input.mediaId.trim() : '';
+    const tag = normalizeYardTag(input.tag);
 
-    if (!content || content.length > 300) {
-      return NextResponse.json({ error: 'Message must be 1 to 300 characters.' }, { status: 400 });
+    if (!content && !rawMediaId) {
+      return NextResponse.json(
+        { error: 'Write a caption or attach a photo to post.' },
+        { status: 400 }
+      );
     }
-    if (/(http|https|\.com|\.ng|wa\.me|\d{10,11})/i.test(content)) {
+    if (content && hasDisallowedLinkOrPhone(content)) {
       return NextResponse.json(
         { error: 'Links and phone numbers are blocked to keep scammers out of The Yard.' },
         { status: 400 }
@@ -52,31 +368,125 @@ export async function POST(req: Request) {
       if (!parent) {
         return NextResponse.json({ error: 'Post not found.' }, { status: 404 });
       }
+      if (!content) {
+        return NextResponse.json({ error: 'Reply must be 1 to 300 characters.' }, { status: 400 });
+      }
     }
 
-    const msg = await db.yardMessage.create({
-      data: {
-        schoolShort,
-        level,
-        nickname,
-        content,
-        isFounding: profile?.isFoundingMember ?? false,
-        parentId,
-        ...(profile ? { userId: profile.userId } : {}),
-      },
-    });
+    let verifiedMediaId: string | null = null;
+    let verifiedImageUrl: string | null = null;
+    if (rawMediaId && typeof parentId !== 'string') {
+      try {
+        const media = await db.yardMedia.findUnique({
+          where: { id: rawMediaId },
+          select: { id: true, userId: true },
+        });
+        if (!media) {
+          return NextResponse.json({ error: 'Uploaded photo was not found.' }, { status: 404 });
+        }
+        if (media.userId !== userId) {
+          return NextResponse.json({ error: 'You can only attach your own uploaded photos.' }, { status: 403 });
+        }
+        verifiedMediaId = media.id;
+        verifiedImageUrl = `/api/yard/media/${media.id}`;
+      } catch (error) {
+        if (isMissingSchemaError(error)) {
+          return NextResponse.json(
+            { error: 'Photo posts require applying the latest database migration first.' },
+            { status: 503 }
+          );
+        }
+        throw error;
+      }
+    }
 
-    return NextResponse.json({
-      message: {
-        id: msg.id,
-        nickname: msg.nickname,
-        schoolShort: msg.schoolShort,
-        level: msg.level,
-        isFounding: msg.isFounding,
-        content: msg.content,
-        likes: msg.likes,
+    // Strictly server-derived identity: never trust client schoolShort, level, or nickname
+    const schoolShort = profile.school.shortName;
+    const level = formatLevelLabel(profile.level);
+    const nickname = profile.nickname;
+
+    let msg: {
+      id: string;
+      nickname: string;
+      schoolShort: string;
+      level: string;
+      isFounding: boolean;
+      content: string;
+      imageUrl?: string | null;
+      tag?: string | null;
+      likes: number;
+      createdAt: Date;
+    };
+
+    try {
+      msg = await db.yardMessage.create({
+        data: {
+          userId: profile.userId,
+          schoolShort,
+          level,
+          nickname,
+          content,
+          isFounding: profile.isFoundingMember,
+          parentId: typeof parentId === 'string' ? parentId : null,
+          ...(verifiedImageUrl ? { imageUrl: verifiedImageUrl, mediaId: verifiedMediaId } : {}),
+          ...(tag && typeof parentId !== 'string' ? { tag } : {}),
+        },
+        select: {
+          id: true,
+          nickname: true,
+          schoolShort: true,
+          level: true,
+          isFounding: true,
+          content: true,
+          imageUrl: true,
+          tag: true,
+          likes: true,
+          createdAt: true,
+        },
+      });
+    } catch (error) {
+      if (!isMissingSchemaError(error) || verifiedImageUrl) throw error;
+      msg = await db.yardMessage.create({
+        data: {
+          userId: profile.userId,
+          schoolShort,
+          level,
+          nickname,
+          content,
+          isFounding: profile.isFoundingMember,
+          parentId: typeof parentId === 'string' ? parentId : null,
+        },
+        select: {
+          id: true,
+          nickname: true,
+          schoolShort: true,
+          level: true,
+          isFounding: true,
+          content: true,
+          likes: true,
+          createdAt: true,
+        },
+      });
+    }
+
+    return NextResponse.json(
+      {
+        message: {
+          id: msg.id,
+          nickname: msg.nickname,
+          schoolShort: msg.schoolShort,
+          level: msg.level,
+          isFounding: msg.isFounding,
+          content: msg.content,
+          imageUrl: msg.imageUrl ?? null,
+          tag: msg.tag ?? null,
+          likes: msg.likes,
+          hasLiked: false,
+          createdAt: msg.createdAt,
+        },
       },
-    });
+      { status: 201 }
+    );
   } catch (error) {
     console.error('Yard POST error:', error);
     return NextResponse.json({ error: 'Could not send message' }, { status: 500 });

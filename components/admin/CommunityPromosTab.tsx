@@ -9,6 +9,7 @@ import {
   Copy,
   GraduationCap,
   LoaderCircle,
+  Megaphone,
   Pause,
   Play,
   Plus,
@@ -22,8 +23,9 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { CampusUpdatesManager } from '@/components/admin/CampusUpdatesManager';
 
-type SubTab = 'poll' | 'blitz' | 'codes' | 'schools' | 'moderation';
+type SubTab = 'updates' | 'poll' | 'blitz' | 'codes' | 'schools' | 'moderation';
 
 interface PollOption {
   label: string;
@@ -76,6 +78,8 @@ interface YardMessage {
   nickname: string;
   isFounding: boolean;
   content: string;
+  imageUrl?: string | null;
+  tag?: string | null;
   likes: number;
   createdAt: string;
 }
@@ -181,28 +185,28 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
     () =>
       isDarkMode
         ? {
-            surface: 'border-[#24332E] bg-[#131C19]',
-            control: 'border-[#24332E] bg-[#1B2723]',
-            primary: 'text-[#F3F6F4]',
-            secondary: 'text-[#9CB0A8]',
-            accent: 'text-[#6EE7B7]',
-            accentBadge: 'border-[#10B981]/30 bg-[#122E24] text-[#6EE7B7]',
-            limeBadge: 'border-[#FB923C]/30 bg-[#2B1A10] text-[#FB923C]',
-            button: 'bg-[#10B981] text-[#052E16]',
-            selected: 'border-[#10B981] bg-[#122E24] text-[#6EE7B7]',
-            input: 'border-[#24332E] bg-[#1B2723] text-[#F3F6F4] placeholder:text-[#64748B]',
+            surface: 'border-[#1E2534] bg-[#121722]',
+            control: 'border-[#1E2534] bg-[#19202E]',
+            primary: 'text-[#F8FAFC]',
+            secondary: 'text-[#94A3B8]',
+            accent: 'text-[#38BDF8]',
+            accentBadge: 'border-[#38BDF8]/30 bg-[rgba(56,189,248,0.14)] text-[#38BDF8]',
+            limeBadge: 'border-[#A78BFA]/30 bg-[rgba(167,139,250,0.14)] text-[#A78BFA]',
+            button: 'bg-[#38BDF8] text-[#04131E]',
+            selected: 'border-[#38BDF8] bg-[rgba(56,189,248,0.14)] text-[#38BDF8]',
+            input: 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] placeholder:text-[#64748B]',
           }
         : {
-            surface: 'border-[#E7E5DF] bg-white',
-            control: 'border-[#E7E5DF] bg-[#F0EFEA]',
-            primary: 'text-[#111827]',
+            surface: 'border-[#E2E8F0] bg-white',
+            control: 'border-[#E2E8F0] bg-[#E9EEF5]',
+            primary: 'text-[#0F172A]',
             secondary: 'text-[#64748B]',
-            accent: 'text-[#047857]',
-            accentBadge: 'border-[#047857]/25 bg-[#ECFDF5] text-[#047857]',
-            limeBadge: 'border-orange-500/25 bg-[#FFF7ED] text-[#EA580C]',
-            button: 'bg-[#047857] text-white',
-            selected: 'border-[#047857] bg-[#ECFDF5] text-[#047857]',
-            input: 'border-[#E7E5DF] bg-white text-[#111827] placeholder:text-[#94A3B8]',
+            accent: 'text-[#0284C7]',
+            accentBadge: 'border-[#0284C7]/25 bg-[rgba(2,132,199,0.10)] text-[#0284C7]',
+            limeBadge: 'border-violet-500/25 bg-[rgba(124,58,237,0.10)] text-[#7C3AED]',
+            button: 'bg-[#0284C7] text-white',
+            selected: 'border-[#0284C7] bg-[rgba(2,132,199,0.10)] text-[#0284C7]',
+            input: 'border-[#E2E8F0] bg-white text-[#0F172A] placeholder:text-[#94A3B8]',
           },
     [isDarkMode]
   );
@@ -422,6 +426,7 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
 
   const subTabs: Array<{ id: SubTab; label: string; icon: typeof BarChart2 }> = [
     { id: 'poll', label: 'Daily Poll', icon: BarChart2 },
+    { id: 'updates', label: 'Campus Updates', icon: Megaphone },
     { id: 'blitz', label: 'Fact or Cap', icon: Zap },
     { id: 'codes', label: 'Promo Codes', icon: Ticket },
     { id: 'schools', label: 'Schools', icon: GraduationCap },
@@ -1131,7 +1136,16 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
                         {post.likes} likes · {formatDate(post.createdAt)}
                       </span>
                     </div>
-                    <p className={`mt-1.5 break-words text-sm ${palette.primary}`}>{post.content}</p>
+                    {post.content && (
+                      <p className={`mt-1.5 break-words text-sm ${palette.primary}`}>{post.content}</p>
+                    )}
+                    {post.imageUrl && (
+                      <img
+                        src={post.imageUrl}
+                        alt={`Attached campus photo by @${post.nickname}`}
+                        className="mt-2 max-h-40 rounded-lg border border-black/10 object-cover"
+                      />
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1220,6 +1234,10 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
             </div>
           </section>
         </div>
+      )}
+
+      {subTab === 'updates' && (
+        <CampusUpdatesManager isDarkMode={isDarkMode} schools={schools} />
       )}
     </div>
   );

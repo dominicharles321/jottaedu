@@ -5,6 +5,8 @@ import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
+import { computeLevelChangesRemaining, isMissingSchemaError } from '@/lib/security';
+import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +45,8 @@ export async function GET() {
       }
     }
 
+    const caps = await getSchemaCapabilities();
+
     const [
       schools,
       courses,
@@ -52,6 +56,8 @@ export async function GET() {
       poll,
       signedInUser,
       passCheck,
+      campusUpdateRows,
+      communityRows,
     ] = await Promise.all([
       db.school.findMany({ where: { isActive: true }, orderBy: { points: 'desc' } }),
       db.course.findMany({
@@ -64,23 +70,163 @@ export async function GET() {
           },
         },
       }),
-      db.yardMessage.findMany({
-        where: { isDeleted: false, topicId: null, parentId: null },
-        orderBy: { createdAt: 'desc' },
-        take: 40,
-        include: {
-          replies: {
-            where: { isDeleted: false },
-            orderBy: { createdAt: 'asc' },
-            include: {
+      (async () => {
+        if (!caps.hasYardMediaColumns) {
+          const rows = await db.yardMessage.findMany({
+            where: { isDeleted: false, topicId: null, parentId: null },
+            orderBy: { createdAt: 'desc' },
+            take: 40,
+            select: {
+              id: true,
+              schoolShort: true,
+              level: true,
+              nickname: true,
+              isFounding: true,
+              content: true,
+              likes: true,
+              likedBy: true,
+              createdAt: true,
               replies: {
                 where: { isDeleted: false },
                 orderBy: { createdAt: 'asc' },
+                select: {
+                  id: true,
+                  schoolShort: true,
+                  level: true,
+                  nickname: true,
+                  isFounding: true,
+                  content: true,
+                  likes: true,
+                  likedBy: true,
+                  createdAt: true,
+                  replies: {
+                    where: { isDeleted: false },
+                    orderBy: { createdAt: 'asc' },
+                    select: {
+                      id: true,
+                      schoolShort: true,
+                      level: true,
+                      nickname: true,
+                      isFounding: true,
+                      content: true,
+                      likes: true,
+                      likedBy: true,
+                      createdAt: true,
+                    },
+                  },
+                },
               },
             },
-          },
-        },
-      }),
+          });
+          return {
+            rows: rows.map((row) => ({ ...row, imageUrl: null, tag: null })),
+            ready: false as const,
+          };
+        }
+        try {
+          const rows = await db.yardMessage.findMany({
+            where: { isDeleted: false, topicId: null, parentId: null },
+            orderBy: { createdAt: 'desc' },
+            take: 40,
+            select: {
+              id: true,
+              schoolShort: true,
+              level: true,
+              nickname: true,
+              isFounding: true,
+              content: true,
+              imageUrl: true,
+              tag: true,
+              likes: true,
+              likedBy: true,
+              createdAt: true,
+              replies: {
+                where: { isDeleted: false },
+                orderBy: { createdAt: 'asc' },
+                select: {
+                  id: true,
+                  schoolShort: true,
+                  level: true,
+                  nickname: true,
+                  isFounding: true,
+                  content: true,
+                  likes: true,
+                  likedBy: true,
+                  createdAt: true,
+                  replies: {
+                    where: { isDeleted: false },
+                    orderBy: { createdAt: 'asc' },
+                    select: {
+                      id: true,
+                      schoolShort: true,
+                      level: true,
+                      nickname: true,
+                      isFounding: true,
+                      content: true,
+                      likes: true,
+                      likedBy: true,
+                      createdAt: true,
+                    },
+                  },
+                },
+              },
+            },
+          });
+          return { rows, ready: true as const };
+        } catch (error) {
+          if (!isMissingSchemaError(error)) throw error;
+          const rows = await db.yardMessage.findMany({
+            where: { isDeleted: false, topicId: null, parentId: null },
+            orderBy: { createdAt: 'desc' },
+            take: 40,
+            select: {
+              id: true,
+              schoolShort: true,
+              level: true,
+              nickname: true,
+              isFounding: true,
+              content: true,
+              likes: true,
+              likedBy: true,
+              createdAt: true,
+              replies: {
+                where: { isDeleted: false },
+                orderBy: { createdAt: 'asc' },
+                select: {
+                  id: true,
+                  schoolShort: true,
+                  level: true,
+                  nickname: true,
+                  isFounding: true,
+                  content: true,
+                  likes: true,
+                  likedBy: true,
+                  createdAt: true,
+                  replies: {
+                    where: { isDeleted: false },
+                    orderBy: { createdAt: 'asc' },
+                    select: {
+                      id: true,
+                      schoolShort: true,
+                      level: true,
+                      nickname: true,
+                      isFounding: true,
+                      content: true,
+                      likes: true,
+                      likedBy: true,
+                      createdAt: true,
+                    },
+                  },
+                },
+              },
+            },
+          });
+          return {
+            rows: rows.map((row) => ({ ...row, imageUrl: null, tag: null })),
+            ready: false as const,
+          };
+        }
+      })(),
       db.blitzCard.findMany({ where: { isActive: true }, take: 10 }),
       db.foundingOfferSeat.count({
         where: { OR: [{ confirmed: true }, { expiresAt: { gt: new Date() } }] },
@@ -90,34 +236,104 @@ export async function GET() {
         return db.campusPoll.findFirst({ orderBy: { createdAt: 'desc' } });
       }),
       session?.user?.id
-        ? db.user.findUnique({
-            where: { id: session.user.id },
-            select: {
-              id: true,
-              email: true,
-              role: true,
-              profile: {
-                select: {
-                  nickname: true,
-                  schoolId: true,
-                  school: { select: { shortName: true } },
-                  department: true,
-                  level: true,
-                  isFoundingMember: true,
-                  streakDays: true,
-                  carryoverShield: true,
-                  totalPoints: true,
+        ? caps.hasProfileExtendedColumns
+          ? db.user.findUnique({
+              where: { id: session.user.id },
+              select: {
+                id: true,
+                email: true,
+                role: true,
+                profile: {
+                  select: {
+                    nickname: true,
+                    bio: true,
+                    schoolId: true,
+                    school: { select: { shortName: true } },
+                    department: true,
+                    level: true,
+                    isFoundingMember: true,
+                    streakDays: true,
+                    carryoverShield: true,
+                    totalPoints: true,
+                    levelChangePeriodKey: true,
+                    levelChangeCount: true,
+                    lastSeenAt: true,
+                  },
                 },
               },
-            },
-          })
+            })
+          : db.user
+              .findUnique({
+                where: { id: session.user.id },
+                select: {
+                  id: true,
+                  email: true,
+                  role: true,
+                  profile: {
+                    select: {
+                      nickname: true,
+                      schoolId: true,
+                      school: { select: { shortName: true } },
+                      department: true,
+                      level: true,
+                      isFoundingMember: true,
+                      streakDays: true,
+                      carryoverShield: true,
+                      totalPoints: true,
+                    },
+                  },
+                },
+              })
+              .then((user) =>
+                user
+                  ? {
+                      ...user,
+                      profile: user.profile
+                        ? {
+                            ...user.profile,
+                            bio: '',
+                            levelChangePeriodKey: null,
+                            levelChangeCount: 0,
+                            lastSeenAt: null,
+                          }
+                        : null,
+                    }
+                  : null
+              )
         : Promise.resolve(null),
       session?.user?.id
         ? checkUserAccessAndDevice(session.user.id)
         : Promise.resolve({ hasActivePass: false as const, status: 'NO_PASS' as const }),
+      caps.hasCampusUpdateTable
+        ? db.campusUpdate
+            .findMany({
+              where: { isPublished: true },
+              orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+              take: 40,
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
+      caps.hasConversationTable
+        ? db.conversation
+            .findMany({
+              where: { isPublic: true, isActive: true },
+              orderBy: { updatedAt: 'desc' },
+              take: 10,
+              select: {
+                id: true,
+                type: true,
+                title: true,
+                schoolShort: true,
+                courseCode: true,
+                description: true,
+                _count: { select: { members: true, messages: true } },
+              },
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
 
-    const viewerKey = voterKey && voterKey.length <= 128 ? voterKey : null;
+    const viewerKey = session?.user?.id ?? (voterKey && voterKey.length <= 128 ? voterKey : null);
     let pollWithVotes = null;
     if (poll) {
       const [realVotes, userVoteRecord] = await Promise.all([
@@ -126,9 +342,9 @@ export async function GET() {
           where: { pollId: poll.id },
           _count: { optionIndex: true },
         }),
-        voterKey
+        session?.user?.id
           ? db.pollVote.findUnique({
-              where: { pollId_voterKey: { pollId: poll.id, voterKey } },
+              where: { pollId_voterKey: { pollId: poll.id, voterKey: session.user.id } },
               select: { optionIndex: true },
             })
           : Promise.resolve(null),
@@ -146,33 +362,66 @@ export async function GET() {
       };
     }
 
+    const campusUpdates = Array.isArray(campusUpdateRows)
+      ? campusUpdateRows.map((row) => {
+          const likedBy = Array.isArray(row.likedBy) ? row.likedBy : [];
+          const bookmarkedBy = Array.isArray(row.bookmarkedBy) ? row.bookmarkedBy : [];
+          return {
+            id: row.id,
+            schoolShort: row.schoolShort,
+            source: row.source,
+            category: row.category,
+            title: row.title,
+            summary: row.summary,
+            isPinned: row.isPinned,
+            likes: row.likes,
+            hasLiked: Boolean(session?.user?.id && likedBy.includes(session.user.id)),
+            hasBookmarked: Boolean(session?.user?.id && bookmarkedBy.includes(session.user.id)),
+            createdAt: row.createdAt,
+          };
+        })
+      : [];
+
+    const communityPreviews = Array.isArray(communityRows)
+      ? communityRows.map((row) => ({
+          id: row.id,
+          type: row.type,
+          title: row.title ?? row.courseCode ?? `${row.schoolShort ?? 'Campus'} Group`,
+          schoolShort: row.schoolShort,
+          courseCode: row.courseCode,
+          description: row.description ?? '',
+          memberCount: row._count?.members ?? 0,
+          messageCount: row._count?.messages ?? 0,
+        }))
+      : [];
+
     const response = NextResponse.json({
       schools,
       courses: courses.map(({ _count, ...course }) => ({
         ...course,
         topicCount: _count.topics,
       })),
-      messages: messages.map((message) => {
+      messages: messages.rows.map((message) => {
         const { likedBy, replies, ...messageData } = message;
         return {
           ...messageData,
-          hasLiked: viewerKey && Array.isArray(likedBy) ? likedBy.includes(viewerKey) : false,
+          imageUrl: messageData.imageUrl ?? null,
+          tag: messageData.tag ?? null,
+          hasLiked: Boolean(viewerKey && Array.isArray(likedBy) && likedBy.includes(viewerKey)),
           replies: replies.map((reply) => {
             const { likedBy: replyLikedBy, replies: nestedReplies, ...replyData } = reply;
             return {
               ...replyData,
-              hasLiked:
-                viewerKey && Array.isArray(replyLikedBy)
-                  ? replyLikedBy.includes(viewerKey)
-                  : false,
+              hasLiked: Boolean(
+                viewerKey && Array.isArray(replyLikedBy) && replyLikedBy.includes(viewerKey)
+              ),
               replies: nestedReplies.map((nestedReply) => {
                 const { likedBy: nestedLikedBy, ...nestedReplyData } = nestedReply;
                 return {
                   ...nestedReplyData,
-                  hasLiked:
-                    viewerKey && Array.isArray(nestedLikedBy)
-                      ? nestedLikedBy.includes(viewerKey)
-                      : false,
+                  hasLiked: Boolean(
+                    viewerKey && Array.isArray(nestedLikedBy) && nestedLikedBy.includes(viewerKey)
+                  ),
                   replies: [],
                 };
               }),
@@ -180,6 +429,10 @@ export async function GET() {
           }),
         };
       }),
+      yardMediaDbReady: messages.ready,
+      campusUpdates,
+      updatesDbReady: Array.isArray(campusUpdateRows),
+      communityPreviews,
       blitzCards,
       poll: pollWithVotes,
       foundingSeatsLeft: Math.max(0, 100 - confirmedSeats),
@@ -212,14 +465,21 @@ export async function GET() {
             profile: signedInUser.profile
               ? {
                   nickname: signedInUser.profile.nickname,
+                  bio: signedInUser.profile.bio ?? '',
                   schoolId: signedInUser.profile.schoolId,
                   schoolShort: signedInUser.profile.school.shortName,
                   department: signedInUser.profile.department,
                   level: signedInUser.profile.level,
+                  schoolLocked: true,
                   isFoundingMember: signedInUser.profile.isFoundingMember,
                   streakDays: signedInUser.profile.streakDays,
                   carryoverShield: signedInUser.profile.carryoverShield,
                   totalPoints: signedInUser.profile.totalPoints,
+                  levelChangesRemaining: computeLevelChangesRemaining(
+                    signedInUser.profile.levelChangePeriodKey,
+                    signedInUser.profile.levelChangeCount
+                  ),
+                  lastSeenAt: signedInUser.profile.lastSeenAt,
                 }
               : null,
           }

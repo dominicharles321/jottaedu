@@ -126,26 +126,26 @@ export default function AdminPage() {
     () =>
       isDarkMode
         ? {
-            canvas: 'bg-[#0C1210] text-[#F3F6F4]',
-            surface: 'border-[#24332E] bg-[#131C19]',
-            control: 'border-[#24332E] bg-[#1B2723]',
-            primary: 'text-[#F3F6F4]',
-            secondary: 'text-[#9CB0A8]',
-            accent: 'text-[#6EE7B7]',
-            button: 'bg-[#10B981] text-[#052E16]',
-            selected: 'border-[#10B981] bg-[#122E24] text-[#6EE7B7]',
-            input: 'border-[#24332E] bg-[#1B2723] text-[#F3F6F4] placeholder:text-[#64748B]',
+            canvas: 'bg-[#0B0E14] text-[#F8FAFC]',
+            surface: 'border-[#1E2534] bg-[#121722]',
+            control: 'border-[#1E2534] bg-[#19202E]',
+            primary: 'text-[#F8FAFC]',
+            secondary: 'text-[#94A3B8]',
+            accent: 'text-[#38BDF8]',
+            button: 'bg-[#38BDF8] text-[#04131E]',
+            selected: 'border-[#38BDF8] bg-[rgba(56,189,248,0.14)] text-[#38BDF8]',
+            input: 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] placeholder:text-[#64748B]',
           }
         : {
-            canvas: 'bg-[#F8F7F4] text-[#111827]',
-            surface: 'border-[#E7E5DF] bg-white',
-            control: 'border-[#E7E5DF] bg-[#F0EFEA]',
-            primary: 'text-[#111827]',
+            canvas: 'bg-[#F4F6F9] text-[#0F172A]',
+            surface: 'border-[#E2E8F0] bg-white',
+            control: 'border-[#E2E8F0] bg-[#E9EEF5]',
+            primary: 'text-[#0F172A]',
             secondary: 'text-[#64748B]',
-            accent: 'text-[#047857]',
-            button: 'bg-[#047857] text-white',
-            selected: 'border-[#047857] bg-[#ECFDF5] text-[#047857]',
-            input: 'border-[#E7E5DF] bg-white text-[#111827] placeholder:text-[#94A3B8]',
+            accent: 'text-[#0284C7]',
+            button: 'bg-[#0284C7] text-white',
+            selected: 'border-[#0284C7] bg-[rgba(2,132,199,0.10)] text-[#0284C7]',
+            input: 'border-[#E2E8F0] bg-white text-[#0F172A] placeholder:text-[#94A3B8]',
           },
     [isDarkMode]
   );
@@ -333,7 +333,7 @@ export default function AdminPage() {
 
   return (
     <main data-theme={isDarkMode ? 'dark' : 'light'} className={`min-h-screen ${palette.canvas}`}>
-      <header className={`sticky top-0 z-30 border-b px-4 py-3 backdrop-blur-md ${isDarkMode ? 'border-[#24332E] bg-[#0C1210]/90' : 'border-[#E7E5DF] bg-[#F8F7F4]/90'}`}>
+      <header className={`sticky top-0 z-30 border-b px-4 py-3 ${isDarkMode ? 'border-[#1E2534] bg-[#0B0E14]' : 'border-[#E2E8F0] bg-[#F4F6F9]'}`}>
         <div className="mx-auto flex max-w-5xl items-center justify-between">
           <div>
             <p className={`text-[10px] font-bold uppercase tracking-[0.16em] ${palette.accent}`}>Jotta operations</p>
@@ -462,7 +462,7 @@ export default function AdminPage() {
                             payment.status === 'CLAIMED'
                               ? palette.selected
                               : payment.status === 'AWAITING'
-                                ? 'bg-amber-500/10 text-amber-600'
+                                ? 'bg-violet-500/10 text-violet-600'
                                 : 'bg-slate-500/10 text-slate-500'
                           }`}>{payment.status}</span>
                         </div>

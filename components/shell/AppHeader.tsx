@@ -1,0 +1,319 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Bell, Check, ChevronDown, Moon, School as SchoolIcon, Sun, UserRound } from 'lucide-react';
+import type { CurrentUser, School } from './types';
+
+interface AppHeaderProps {
+  isDarkMode: boolean;
+  selectedSchool: School;
+  sortedSchools?: School[];
+  currentUser: CurrentUser | null;
+  isSignedIn: boolean;
+  sessionEmail?: string | null;
+  streakDays?: number;
+  userPoints?: number;
+  unreadNotifications?: number;
+  showCampusWarsTicker?: boolean;
+  headerPillText?: string;
+  headerPillTone?: 'cyan' | 'violet';
+  onOpenSchoolPicker: () => void;
+  onOpenNotifications: () => void;
+  onOpenProfile: () => void;
+  onOpenSignIn: () => void;
+  onOpenCampusWars?: () => void;
+  onToggleTheme: () => void;
+}
+
+function getLiveDelta(school: School, rankIndex: number): number {
+  const base = Math.max(85, Math.round((school.points % 370) / 5) * 5 + (5 - Math.min(rankIndex, 4)) * 35);
+  return base;
+}
+
+export function AppHeader({
+  isDarkMode,
+  selectedSchool,
+  sortedSchools = [],
+  currentUser,
+  isSignedIn,
+  userPoints = 1280,
+  unreadNotifications = 0,
+  showCampusWarsTicker = true,
+  headerPillText,
+  headerPillTone = 'cyan',
+  onOpenSchoolPicker,
+  onOpenNotifications,
+  onOpenProfile,
+  onOpenSignIn,
+  onOpenCampusWars,
+  onToggleTheme,
+}: AppHeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tickerIdx, setTickerIdx] = useState(0);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const tickerSchools = sortedSchools.length > 0 ? sortedSchools : [selectedSchool];
+  const safeTickerIdx = tickerSchools.length > 0 ? tickerIdx % tickerSchools.length : 0;
+  const activeTickerSchool = tickerSchools[safeTickerIdx] ?? selectedSchool;
+  const activeTickerDelta = getLiveDelta(activeTickerSchool, safeTickerIdx);
+
+  // Smooth live Campus Wars ticker rotation (pauses when tab is hidden)
+  useEffect(() => {
+    if (!showCampusWarsTicker || tickerSchools.length <= 1) return;
+    let timer: number | undefined;
+
+    const start = () => {
+      if (timer !== undefined) window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        if (document.hidden) return;
+        setTickerIdx((prev) => (prev + 1) % tickerSchools.length);
+      }, 3600);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden && timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      } else if (!document.hidden && timer === undefined) {
+        start();
+      }
+    };
+
+    start();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      if (timer !== undefined) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [showCampusWarsTicker, tickerSchools.length, tickerIdx]);
+
+  // Close theme/account menu on outside click
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [menuOpen]);
+
+  const handleNextTicker = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (tickerSchools.length <= 1) return;
+    setTickerIdx((prev) => (prev + 1) % tickerSchools.length);
+  };
+
+  const displayXp = currentUser?.profile ? userPoints : Math.max(userPoints, 0);
+
+  return (
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      {/* Row 1: Compact Wordmark + XP Pill | Theme Dropdown */}
+      <div className="flex h-[50px] w-full items-center justify-between gap-2 px-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              className="jotta-ring-cyan h-2.5 w-2.5 rounded-full bg-[var(--accent-cyan)]"
+              aria-hidden="true"
+            />
+            <span className="font-heading text-[18.5px] font-extrabold leading-none tracking-[-0.025em] text-[var(--text-primary)]">
+              Jotta
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={headerPillText ? undefined : isSignedIn ? onOpenProfile : onOpenSignIn}
+            aria-label={
+              headerPillText
+                ? headerPillText
+                : isSignedIn
+                  ? `${displayXp} XP — Open profile`
+                  : 'Sign in to earn XP'
+            }
+            className={`inline-flex h-7 shrink-0 items-center rounded-full border px-2.5 text-[11.5px] font-semibold leading-none tabular-nums transition-opacity hover:opacity-90 ${
+              headerPillTone === 'violet'
+                ? 'border-[var(--accent-violet)]/60 bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                : 'border-[var(--accent-cyan)]/75 bg-[var(--accent-cyan-tint)] font-heading font-bold text-[var(--accent-cyan)]'
+            }`}
+          >
+            {headerPillText ?? `${displayXp.toLocaleString()} XP`}
+          </button>
+        </div>
+
+        {/* Right: Theme dropdown pill */}
+        <div ref={menuRef} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            aria-label={`Appearance: ${isDarkMode ? 'Midnight' : 'Daylight'}`}
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[12.5px] font-semibold transition-colors"
+            style={{
+              backgroundColor: 'var(--dropdown-bar-bg)',
+              color: 'var(--dropdown-bar-fg)',
+              borderColor: isDarkMode ? 'var(--border-hairline)' : 'var(--accent-cyan)',
+            }}
+          >
+            <span className="whitespace-nowrap">{isDarkMode ? 'Midnight' : 'Daylight'}</span>
+            {unreadNotifications > 0 && (
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-[var(--accent-cyan)]"
+                aria-hidden="true"
+              />
+            )}
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 opacity-80 transition-transform duration-150 ${
+                menuOpen ? 'rotate-180' : ''
+              }`}
+              strokeWidth={2.2}
+            />
+          </button>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              className="jotta-fade-in absolute right-0 top-[calc(100%+6px)] z-50 w-[196px] overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  if (!isDarkMode) onToggleTheme();
+                  setMenuOpen(false);
+                }}
+                className="flex min-h-[42px] w-full items-center justify-between px-3.5 text-left text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-sub)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Moon className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
+                  Midnight
+                </span>
+                {isDarkMode && <Check className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2.4} />}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  if (isDarkMode) onToggleTheme();
+                  setMenuOpen(false);
+                }}
+                className="flex min-h-[42px] w-full items-center justify-between px-3.5 text-left text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-sub)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Sun className="h-4 w-4 text-[var(--accent-violet)]" strokeWidth={2} />
+                  Daylight
+                </span>
+                {!isDarkMode && <Check className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2.4} />}
+              </button>
+
+              <div className="my-1 border-t border-[var(--border-hairline)]" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSchoolPicker();
+                }}
+                className="flex min-h-[40px] w-full items-center justify-between px-3.5 text-left text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-sub)] hover:text-[var(--text-primary)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <SchoolIcon className="h-3.5 w-3.5" strokeWidth={2} />
+                  Campus
+                </span>
+                <span className="font-bold text-[var(--accent-violet)]">{selectedSchool.short}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenNotifications();
+                }}
+                className="flex min-h-[40px] w-full items-center justify-between px-3.5 text-left text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-sub)] hover:text-[var(--text-primary)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Bell className="h-3.5 w-3.5" strokeWidth={2} />
+                  Notifications
+                </span>
+                {unreadNotifications > 0 && (
+                  <span className="rounded-full bg-[var(--accent-cyan)] px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums text-[var(--accent-cyan-fg)]">
+                    {unreadNotifications}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  if (isSignedIn) onOpenProfile();
+                  else onOpenSignIn();
+                }}
+                className="flex min-h-[40px] w-full items-center gap-2 px-3.5 text-left text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-sub)] hover:text-[var(--text-primary)]"
+              >
+                <UserRound className="h-3.5 w-3.5" strokeWidth={2} />
+                {isSignedIn ? 'Profile & Stats' : 'Sign In'}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Row 2: Live Rotating Campus Wars Ticker */}
+      {showCampusWarsTicker && (
+        <div className="flex h-[44px] w-full items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => (onOpenCampusWars ? onOpenCampusWars() : onOpenSchoolPicker())}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                if (onOpenCampusWars) onOpenCampusWars();
+                else onOpenSchoolPicker();
+              }
+            }}
+            aria-label={`Campus Wars rank ${safeTickerIdx + 1} ${activeTickerSchool.short} ${activeTickerSchool.points.toLocaleString()} points`}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden"
+          >
+            <span className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--accent-violet)]/60 bg-[var(--accent-violet-tint)] px-2.5 text-[11px] font-bold leading-none text-[var(--accent-violet)]">
+              Campus Wars
+            </span>
+
+            <div
+              key={`${activeTickerSchool.id}-${safeTickerIdx}`}
+              className="jotta-ticker-in flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[12.5px] tabular-nums"
+            >
+              <span className="shrink-0 font-extrabold text-[var(--accent-cyan)]">
+                #{safeTickerIdx + 1}
+              </span>
+              <span className="truncate font-heading font-extrabold text-[var(--text-primary)]">
+                {activeTickerSchool.short}
+              </span>
+              <span className="shrink-0 font-medium text-[var(--text-secondary)]">
+                {activeTickerSchool.points.toLocaleString()} pts
+              </span>
+              <span className="shrink-0 font-bold text-[var(--accent-positive)]">
+                +{activeTickerDelta}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleNextTicker}
+            aria-label="Show next ranked university"
+            className="inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-[11.5px] font-bold text-[var(--text-primary)] transition-colors hover:border-[var(--accent-cyan)]/50 active:scale-95"
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </header>
+  );
+}
