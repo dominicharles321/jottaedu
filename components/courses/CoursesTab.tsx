@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bookmark, BookOpen, Lock, Search, Zap } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronRight, Lock, Search, X, Zap } from 'lucide-react';
 import type { Course } from '@/components/shell/types';
 
 interface CoursesTabProps {
@@ -15,7 +15,15 @@ interface CoursesTabProps {
   onSearchChange: (value: string) => void;
 }
 
+interface LastReadState {
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  topicTitle: string;
+}
+
 const BOOKMARKS_KEY = 'jotta-bookmarked-courses-v1';
+const LAST_READ_KEY = 'jotta-last-read-v1';
 
 export function CoursesTab({
   courses,
@@ -26,15 +34,28 @@ export function CoursesTab({
   onLevelChange,
   onSearchChange,
 }: CoursesTabProps) {
-  const [cramFilter, setCramFilter] = useState<'all' | 'bookmarked' | 'free'>('all');
+  const [filter, setFilter] = useState<'all' | 'saved'>('all');
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
+  const [lastRead, setLastRead] = useState<LastReadState | null>(null);
 
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(BOOKMARKS_KEY);
       if (saved) setBookmarkedIds(JSON.parse(saved) as string[]);
+      const recent = window.localStorage.getItem(LAST_READ_KEY);
+      if (recent) {
+        const parsed = JSON.parse(recent) as Partial<LastReadState>;
+        if (parsed.courseId && parsed.courseCode && parsed.topicTitle) {
+          setLastRead({
+            courseId: parsed.courseId,
+            courseCode: parsed.courseCode,
+            courseTitle: parsed.courseTitle ?? '',
+            topicTitle: parsed.topicTitle,
+          });
+        }
+      }
     } catch {
-      // ignore
+      // ignore storage errors
     }
   }, []);
 
@@ -52,167 +73,167 @@ export function CoursesTab({
 
   const filtered = useMemo(() => {
     return courses.filter((course) => {
-      if (cramFilter === 'bookmarked' && !bookmarkedIds.includes(course.code)) return false;
-      if (cramFilter === 'free' && !course.isFree && course.topicCount === 0) return false;
+      if (filter === 'saved' && !bookmarkedIds.includes(course.code)) return false;
       return true;
     });
-  }, [bookmarkedIds, courses, cramFilter]);
-
-  const resumeCourse = filtered[0] ?? courses[0] ?? null;
+  }, [bookmarkedIds, courses, filter]);
 
   return (
-    <div className="space-y-3 pb-4">
-      {/* Search Input */}
-      <div className="relative">
-        <Search
-          className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
-          strokeWidth={2}
-        />
-        <input
-          type="search"
-          aria-label="Search courses or topics"
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search courses (e.g. GST 101, CSC 301, PUH)…"
-          className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] pl-10 pr-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-        />
-      </div>
-
-      {/* Academic Level — permanently locked for signed-in students */}
-      {levelLocked ? (
-        <div className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]">
-              <Lock className="h-3.5 w-3.5" strokeWidth={2.2} />
-            </span>
-            <div className="min-w-0">
-              <p className="truncate font-heading text-xs font-extrabold tabular-nums text-[var(--text-primary)]">
-                {lockedSchoolShort ? `${lockedSchoolShort} · ` : ''}{level}L Courses
-              </p>
-              <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                Locked to your sign-up school &amp; level
-              </p>
-            </div>
+    <div className="space-y-4 pb-6">
+      {/* Clean Page Title + Search */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="font-heading text-lg font-extrabold tracking-tight text-[var(--text-primary)]">
+              Courses
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Clear study notes, zoomable diagrams &amp; 60s gists.
+            </p>
           </div>
-          <span className="shrink-0 rounded-full bg-[var(--accent-violet-tint)] px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-[var(--accent-violet)]">
-            Locked
-          </span>
+          {levelLocked && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold tabular-nums text-[var(--text-secondary)]">
+              <Lock className="h-3 w-3 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+              {lockedSchoolShort ? `${lockedSchoolShort} · ` : ''}
+              {level}L
+            </span>
+          )}
         </div>
-      ) : (
-        <div className="grid grid-cols-4 gap-1.5">
-          {(['100', '200', '300', '400'] as const).map((lvl) => {
-            const active = level === lvl;
-            return (
-              <button
-                key={lvl}
-                type="button"
-                onClick={() => onLevelChange(lvl)}
-                className={`min-h-[40px] rounded-xl text-xs font-extrabold tabular-nums transition-colors ${
-                  active
-                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                    : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-                }`}
-              >
-                {lvl}L
-              </button>
-            );
-          })}
-        </div>
-      )}
 
-      {/* Quick Cram Filters */}
-      <div className="flex items-center gap-2">
-        {(
-          [
-            { id: 'all', label: 'All Courses' },
-            { id: 'bookmarked', label: 'Bookmarked' },
-            { id: 'free', label: 'Free Previews' },
-          ] as const
-        ).map((item) => {
-          const active = cramFilter === item.id;
-          return (
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
+            strokeWidth={2}
+          />
+          <input
+            type="search"
+            aria-label="Search courses"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Find a course (GST 101, CSC, ANA, PUH)…"
+            className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-10 pr-9 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          {searchQuery && (
             <button
-              key={item.id}
               type="button"
-              onClick={() => setCramFilter(item.id)}
-              className={`min-h-[34px] rounded-full px-3 text-[11px] font-bold transition-colors ${
-                active
-                  ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                  : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-              }`}
+              onClick={() => onSearchChange('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-surface-sub)]"
             >
-              {item.label}
+              <X className="h-3.5 w-3.5" />
             </button>
-          );
-        })}
+          )}
+        </div>
+
+        {/* Simple Filter Row */}
+        <div className="flex items-center justify-between gap-2">
+          {!levelLocked ? (
+            <div className="flex items-center gap-1.5">
+              {(['100', '200', '300', '400'] as const).map((lvl) => {
+                const active = level === lvl;
+                return (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => onLevelChange(lvl)}
+                    className={`min-h-[34px] rounded-full px-3 text-[11.5px] font-bold tabular-nums transition-colors ${
+                      active
+                        ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                        : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {lvl}L
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="text-xs font-medium tabular-nums text-[var(--text-secondary)]">
+              {filtered.length} {filtered.length === 1 ? 'course' : 'courses'}
+            </span>
+          )}
+
+          <div className="flex shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'saved', label: `Saved${bookmarkedIds.length > 0 ? ` (${bookmarkedIds.length})` : ''}` },
+              ] as const
+            ).map((item) => {
+              const active = filter === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setFilter(item.id)}
+                  className={`min-h-[28px] rounded-full px-3 text-[11px] font-bold transition-colors ${
+                    active
+                      ? 'bg-[var(--bg-surface-sub)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      {/* Continue Reading Resume Card */}
-      {resumeCourse && (
+      {/* Real Continue Reading Shortcut (only shown when user actually opened a topic before) */}
+      {lastRead && filter === 'all' && !searchQuery && (
         <Link
-          href={resumeCourse.id ? `/courses/${resumeCourse.id}` : '/'}
-          className="block rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 transition-colors hover:bg-[var(--bg-surface-sub)]"
+          href={`/courses/${encodeURIComponent(lastRead.courseId)}`}
+          className="jotta-press jotta-sheen-surface flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent-cyan)]/30 bg-[var(--accent-cyan-tint)] px-4 py-3.5"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              Continue Reading
-            </span>
-            <span className="rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--accent-violet)]">
-              {resumeCourse.code}
-            </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
+              Continue Reading · {lastRead.courseCode}
+            </p>
+            <p className="mt-0.5 truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+              {lastRead.topicTitle}
+            </p>
           </div>
-          <p className="mt-1.5 font-heading text-sm font-bold text-[var(--text-primary)]">
-            {resumeCourse.title}
-          </p>
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--bg-surface-sub)]">
-            <div className="h-full w-[42%] rounded-full bg-[var(--accent-cyan)]" />
-          </div>
-          <p className="mt-1.5 text-[11px] tabular-nums text-[var(--text-secondary)]">
-            42% completed · {resumeCourse.topicCount} topics
-          </p>
+          <ChevronRight className="h-4 w-4 shrink-0 text-[var(--accent-cyan)]" strokeWidth={2.5} />
         </Link>
       )}
 
-      {/* Dual-Entry Course Cards (18px radius) */}
+      {/* Simplified, Scannable Course List */}
       <div className="space-y-3">
         {filtered.length === 0 ? (
-          <div className="rounded-[18px] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
+          <div className="rounded-2xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-10 text-center">
             <p className="font-heading text-sm font-bold text-[var(--text-primary)]">
-              No matching courses
+              {filter === 'saved' ? 'No saved courses yet' : 'No matching courses'}
             </p>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              {levelLocked
-                ? 'Clear the search or active filter to see all courses for your level.'
-                : 'Switch level or clear the active filter to browse more notes.'}
+              {filter === 'saved'
+                ? 'Tap the bookmark icon on any course to keep it handy here.'
+                : 'Try a shorter course code or clear your search.'}
             </p>
           </div>
         ) : (
           filtered.map((course) => {
             const isBookmarked = bookmarkedIds.includes(course.code);
-            const hrefBase = course.id ? `/courses/${course.id}` : '/';
-            const hasFree = course.isFree || course.topicCount > 0;
+            const hrefBase = course.id ? `/courses/${encodeURIComponent(course.id)}` : '/';
             return (
               <article
                 key={course.code}
-                className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
+                className="jotta-sheen-surface rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <span className="rounded-md bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[11px] font-extrabold text-[var(--accent-violet)]">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="rounded-md bg-[var(--accent-cyan-tint)] px-2 py-0.5 font-heading text-[11px] font-extrabold text-[var(--accent-cyan)]">
                       {course.code}
                     </span>
-                    <span className="text-[11px] text-[var(--text-secondary)]">{course.scope}</span>
-                    {!hasFree && (
-                      <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
-                        <Lock className="h-3 w-3" /> Pass
-                      </span>
-                    )}
+                    <span className="text-[11.5px] font-medium tabular-nums text-[var(--text-secondary)]">
+                      {course.topicCount} {course.topicCount === 1 ? 'topic' : 'topics'}
+                    </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => toggleBookmark(course.code)}
-                    aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark course'}
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                    aria-label={isBookmarked ? 'Remove bookmark' : 'Save course'}
+                    className={`-mr-1 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
                       isBookmarked
                         ? 'text-[var(--accent-cyan)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -225,27 +246,31 @@ export function CoursesTab({
                   </button>
                 </div>
 
-                <h3 className="mt-2 font-heading text-[15px] font-bold leading-snug text-[var(--text-primary)]">
-                  {course.title}
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {course.description}
-                </p>
+                <Link href={hrefBase} className="mt-2 block group">
+                  <h2 className="font-heading text-[15.5px] font-bold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-cyan)]">
+                    {course.title}
+                  </h2>
+                  {course.description && (
+                    <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                      {course.description}
+                    </p>
+                  )}
+                </Link>
 
-                <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="mt-3.5 flex items-center gap-2">
                   <Link
-                    href={`${hrefBase}?mode=gist`}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-cyan-tint)] px-2 text-xs font-extrabold text-[var(--accent-cyan)] transition-opacity hover:opacity-90"
+                    href={hrefBase}
+                    className="jotta-btn-cyan inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 font-heading text-xs font-extrabold"
                   >
-                    <Zap className="h-3.5 w-3.5 fill-current" strokeWidth={2} />
-                    60s Gist Deck
+                    <BookOpen className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    Read Notes
                   </Link>
                   <Link
-                    href={`${hrefBase}?mode=full`}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2 text-xs font-bold text-[var(--text-primary)] transition-colors hover:border-[var(--accent-cyan)]"
+                    href={`${hrefBase}?mode=gist`}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 text-xs font-bold text-[var(--accent-violet)]"
                   >
-                    <BookOpen className="h-3.5 w-3.5" strokeWidth={2} />
-                    Full Notes
+                    <Zap className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    60s Gist
                   </Link>
                 </div>
               </article>

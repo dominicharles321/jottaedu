@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { LoaderCircle, Lock } from 'lucide-react';
+import { signOut } from 'next-auth/react';
+import { LoaderCircle, Lock, LogOut } from 'lucide-react';
 
 interface OnboardingSchool {
   id: string;
@@ -24,7 +25,7 @@ const levels = [
 
 type LevelValue = (typeof levels)[number]['value'];
 
-export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingModalProps) {
+export function OnboardingModal({ schools, onComplete }: OnboardingModalProps) {
   const [schoolId, setSchoolId] = useState('');
   const [department, setDepartment] = useState('');
   const [level, setLevel] = useState<LevelValue | ''>('');
@@ -61,11 +62,8 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
     };
   }, [nickname]);
 
-  const fieldClass = `mt-1.5 w-full rounded-xl border px-3.5 py-3 text-sm outline-none transition focus:ring-2 ${
-    isDarkMode
-      ? 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] placeholder:text-[#94A3B8] focus:border-[#38BDF8] focus:ring-[#38BDF8]/20'
-      : 'border-[#E2E8F0] bg-white text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0284C7] focus:ring-[#0284C7]/20'
-  }`;
+  const fieldClass =
+    'mt-1.5 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[var(--accent-cyan)]';
 
   const selectedSchoolObj = schools.find((s) => s.id === schoolId) ?? null;
 
@@ -90,7 +88,7 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
       const response = await fetch('/api/onboarding', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ schoolId, department, level, nickname }),
+        body: JSON.stringify({ schoolId, department: department.trim(), level, nickname: nickname.trim() }),
       });
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error ?? 'Could not save your profile.');
@@ -103,48 +101,68 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4">
+    <div
+      className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/85 p-3.5 py-6 sm:items-center"
+      style={{ overscrollBehaviorY: 'contain' }}
+    >
       <section
         aria-labelledby="onboarding-title"
         aria-modal="true"
-        className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border p-6 shadow-2xl ${
-          isDarkMode
-            ? 'border-[#1E2534] bg-[#121722] text-[#F8FAFC]'
-            : 'border-[#E2E8F0] bg-[#F4F6F9] text-[#0F172A]'
-        }`}
+        className="jotta-slide-up jotta-sheen-surface my-auto w-full max-w-[400px] rounded-[24px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)]"
         role="dialog"
       >
-        <p className={`text-xs font-bold uppercase tracking-[0.16em] ${isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'}`}>
-          Your student profile
-        </p>
-        <h1 id="onboarding-title" className="mt-2 font-heading text-2xl font-extrabold tracking-tight">
-          Get started with Jotta
-        </h1>
-        <p className={`mt-2 text-sm leading-6 ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--accent-cyan)]">
+              Your student profile
+            </p>
+            <h1 id="onboarding-title" className="mt-1 font-heading text-[21px] font-extrabold leading-tight tracking-tight">
+              Get started with Jotta
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="jotta-press inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            aria-label="Sign out and switch Google account"
+          >
+            <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
+            Switch
+          </button>
+        </div>
+
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
           Set your university and level once to unlock your campus spaces and courses.
         </p>
 
-        <form className="mt-5 space-y-4" onSubmit={submit}>
-          <label className="block text-xs font-semibold">
+        <form className="mt-4 space-y-3.5" onSubmit={submit}>
+          <label className="block text-xs font-semibold text-[var(--text-primary)]">
             <span className="inline-flex items-center gap-1.5">
               School
-              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${isDarkMode ? 'bg-[#A78BFA]/15 text-[#A78BFA]' : 'bg-[#7C3AED]/10 text-[#7C3AED]'}`}>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-violet)]">
                 <Lock className="h-2.5 w-2.5" strokeWidth={2.4} />
                 Permanent
               </span>
             </span>
-            <select className={fieldClass} value={schoolId} onChange={(event) => setSchoolId(event.target.value)} required>
+            <select
+              className={`${fieldClass} pr-8`}
+              value={schoolId}
+              onChange={(event) => setSchoolId(event.target.value)}
+              required
+            >
               <option value="">Choose your school</option>
               {schools.map((school) => (
-                <option key={school.id} value={school.id}>{school.name} ({school.short})</option>
+                <option key={school.id} value={school.id}>
+                  {school.name} ({school.short})
+                </option>
               ))}
             </select>
-            <span className={`mt-1 block text-[11px] font-normal ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
+            <span className="mt-1 block text-[11px] font-normal text-[var(--text-secondary)]">
               Locked permanently once you finish sign-up.
             </span>
           </label>
 
-          <label className="block text-xs font-semibold">
+          <label className="block text-xs font-semibold text-[var(--text-primary)]">
             Department
             <input
               className={fieldClass}
@@ -158,16 +176,16 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
           </label>
 
           <div>
-            <div className="flex items-center justify-between text-xs font-semibold">
+            <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-primary)]">
               <span className="inline-flex items-center gap-1.5">
                 Academic level
-                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${isDarkMode ? 'bg-[#A78BFA]/15 text-[#A78BFA]' : 'bg-[#7C3AED]/10 text-[#7C3AED]'}`}>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-violet)]">
                   <Lock className="h-2.5 w-2.5" strokeWidth={2.4} />
                   Permanent
                 </span>
               </span>
               {level && (
-                <span className={`font-bold tabular-nums ${isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'}`}>
+                <span className="font-bold tabular-nums text-[var(--accent-cyan)]">
                   {level.replace(/^L/, '')}L selected
                 </span>
               )}
@@ -182,14 +200,10 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
                     role="radio"
                     aria-checked={active}
                     onClick={() => setLevel(item.value)}
-                    className={`min-h-[44px] rounded-xl border text-xs font-extrabold tabular-nums transition-colors ${
+                    className={`jotta-press min-h-[42px] rounded-xl border text-xs font-extrabold tabular-nums transition-colors ${
                       active
-                        ? isDarkMode
-                          ? 'border-[#38BDF8] bg-[#38BDF8] text-[#04131E]'
-                          : 'border-[#0284C7] bg-[#0284C7] text-white'
-                        : isDarkMode
-                          ? 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] hover:border-[#38BDF8]/50'
-                          : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#0284C7]/50'
+                        ? 'jotta-btn-cyan border-transparent'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-primary)] hover:border-[var(--accent-cyan)]/50'
                     }`}
                   >
                     {item.label}
@@ -197,12 +211,12 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
                 );
               })}
             </div>
-            <span className={`mt-1 block text-[11px] font-normal ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
+            <span className="mt-1 block text-[11px] font-normal text-[var(--text-secondary)]">
               Cannot be changed after sign-up — not in your profile or courses.
             </span>
           </div>
 
-          <label className="block text-xs font-semibold">
+          <label className="block text-xs font-semibold text-[var(--text-primary)]">
             Nickname
             <input
               className={fieldClass}
@@ -217,14 +231,12 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
             />
             <span
               aria-live="polite"
-              className={`mt-1.5 block text-xs ${
+              className={`mt-1 block text-[11.5px] font-medium ${
                 nicknameState === 'available'
-                  ? 'text-sky-500'
+                  ? 'text-[var(--accent-cyan)]'
                   : nicknameState === 'taken'
-                    ? 'text-rose-500'
-                    : isDarkMode
-                      ? 'text-[#A1A8B3]'
-                      : 'text-[#475569]'
+                    ? 'text-rose-400'
+                    : 'text-[var(--text-secondary)]'
               }`}
             >
               {nicknameState === 'checking'
@@ -237,39 +249,32 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
             </span>
           </label>
 
-          <label
-            className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs leading-relaxed ${
-              isDarkMode
-                ? 'border-[#A78BFA]/35 bg-[#A78BFA]/10 text-[#E2E8F0]'
-                : 'border-[#7C3AED]/30 bg-[#7C3AED]/5 text-[#0F172A]'
-            }`}
-          >
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] p-3 text-xs leading-relaxed text-[var(--text-primary)]">
             <input
               type="checkbox"
               checked={confirmedPermanent}
               onChange={(event) => setConfirmedPermanent(event.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[#38BDF8]"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent-cyan)]"
               required
             />
             <span>
-              I confirm{' '}
-              <strong>
-                {selectedSchoolObj ? selectedSchoolObj.short : 'my school'}
-              </strong>{' '}
-              and{' '}
-              <strong>
-                {level ? `${level.replace(/^L/, '')}L` : 'my academic level'}
-              </strong>{' '}
-              are correct. I understand neither can be changed anywhere in Jotta after sign-up.
+              I confirm <strong>{selectedSchoolObj ? selectedSchoolObj.short : 'my school'}</strong> and{' '}
+              <strong>{level ? `${level.replace(/^L/, '')}L` : 'my academic level'}</strong> are correct.
+              Neither can be changed anywhere in Jotta after sign-up.
             </span>
           </label>
 
-          {error && <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-500" role="alert">{error}</p>}
+          {error && (
+            <p
+              className="rounded-xl border border-rose-500/35 bg-rose-500/12 px-3 py-2.5 text-xs font-semibold text-rose-400"
+              role="alert"
+            >
+              {error}
+            </p>
+          )}
 
           <button
-            className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl py-3 font-heading text-sm font-extrabold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 ${
-              isDarkMode ? 'bg-[#38BDF8] text-[#04131E]' : 'bg-[#0284C7] text-white'
-            }`}
+            className="jotta-btn-cyan flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl py-3 font-heading text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-50"
             disabled={submitting || !schoolId || !level || !confirmedPermanent || nicknameState === 'taken'}
             type="submit"
           >

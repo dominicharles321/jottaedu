@@ -134,7 +134,7 @@ export function CampusUpdatesManager({ isDarkMode, schools }: CampusUpdatesManag
   return (
     <div className="space-y-4">
       {!dbReady && (
-        <p className="flex items-start gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3 text-xs text-violet-600 dark:text-violet-300" role="status">
+        <p className="flex items-start gap-2 rounded-xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] p-3 text-xs text-[var(--accent-violet)]" role="status">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           Apply the Phase 1 database migration before publishing live Campus Updates.
         </p>

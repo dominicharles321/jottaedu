@@ -12,12 +12,15 @@ import {
   Image as ImageIcon,
   LoaderCircle,
   MessageCircle,
+  MessageSquarePlus,
   Mic,
   Pause,
   Pin,
   Play,
+  Search,
   Send,
   Share2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import type { ChatMessage, CurrentUser, School } from '@/components/shell/types';
@@ -268,6 +271,23 @@ function makeSeedConversations(schoolShort: string): ConversationItem[] {
   ];
 }
 
+export interface DmTarget {
+  nickname: string;
+  school: string;
+  level?: string;
+  department?: string;
+}
+
+interface DirectoryPerson {
+  id: string;
+  nickname: string;
+  department: string;
+  level: string;
+  schoolShort: string;
+  schoolName: string;
+  isFoundingMember: boolean;
+}
+
 interface YardTabProps {
   isDarkMode: boolean;
   selectedSchool: School;
@@ -277,6 +297,8 @@ interface YardTabProps {
   freeMsgsLeft: number;
   poppedLikeId: string | null;
   copiedMessageId: string | null;
+  pendingDmTarget?: DmTarget | null;
+  onPendingDmConsumed?: () => void;
   onRequireAuth: (reason: string) => boolean;
   onLike: (id: string) => void;
   onOpenReply: (id: string) => void;
@@ -293,6 +315,8 @@ export function YardTab({
   initialMessages,
   freeMsgsLeft,
   copiedMessageId,
+  pendingDmTarget,
+  onPendingDmConsumed,
   onRequireAuth,
   onLike,
   onOpenReply,
@@ -312,6 +336,13 @@ export function YardTab({
   const [threadDraft, setThreadDraft] = useState('');
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Student discovery / New DM modal state
+  const [findPeopleOpen, setFindPeopleOpen] = useState(false);
+  const [peopleQuery, setPeopleQuery] = useState('');
+  const [peopleResults, setPeopleResults] = useState<DirectoryPerson[]>([]);
+  const [peopleLoading, setPeopleLoading] = useState(false);
+  const [peopleError, setPeopleError] = useState('');
 
   // Real DB-backed public Trending posts & media upload state
   const [posts, setPosts] = useState<ChatMessage[]>(initialMessages);
@@ -370,10 +401,11 @@ export function YardTab({
       if (tagFilter) params.set('tag', tagFilter);
       const response = await fetch(`/api/yard?${params.toString()}`, { cache: 'no-store' });
       if (!response.ok) return;
-      const data = (await response.json()) as { messages?: ChatMessage[] };
-      if (Array.isArray(data.messages)) {
-        setPosts(data.messages);
-        onMessagesSynced(data.messages);
+      const data = (await response.json()) as { posts?: ChatMessage[]; messages?: ChatMessage[] };
+      const incoming = Array.isArray(data.posts) ? data.posts : data.messages;
+      if (Array.isArray(incoming)) {
+        setPosts(incoming);
+        onMessagesSynced(incoming);
       }
     } catch {
       // keep existing posts
@@ -398,6 +430,103 @@ export function YardTab({
       prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item))
     );
   };
+
+  const startOrOpenDm = useCallback(
+    (target: DmTarget) => {
+      const cleanHandle = target.nickname.replace(/^@/, '').trim();
+      if (!cleanHandle) return;
+      const threadId = `dm-user-${cleanHandle.toLowerCase()}`;
+      setConversations((prev) => {
+        const exists = prev.find(
+          (item) =>
+            item.id === threadId ||
+            (item.kind === 'dm' && item.shortName.toLowerCase() === cleanHandle.toLowerCase())
+        );
+        if (exists) {
+          return prev.map((item) => (item.id === exists.id ? { ...item, unread: 0 } : item));
+        }
+        const initials = cleanHandle.slice(0, 2).toUpperCase();
+        const meta = [target.school, target.level, target.department].filter(Boolean).join(' · ');
+        const created: ConversationItem = {
+          id: threadId,
+          kind: 'dm',
+          name: `@${cleanHandle}`,
+          shortName: cleanHandle,
+          initials,
+          statusLocation: meta || selectedSchool.short,
+          ringTone: 'cyan',
+          unreadTone: 'cyan',
+          online: true,
+          preview: 'New conversation — say hi!',
+          time: 'Now',
+          unread: 0,
+          messages: [],
+        };
+        return [created, ...prev];
+      });
+      hasVisitedThreadRef.current = true;
+      setFilterTab('dms');
+      setFindPeopleOpen(false);
+      setActiveThreadId(threadId);
+    },
+    [selectedSchool.short]
+  );
+
+  // Consume external DM triggers (from HomeFeed or ReplySheet)
+  useEffect(() => {
+    if (!pendingDmTarget) return;
+    startOrOpenDm(pendingDmTarget);
+    onPendingDmConsumed?.();
+  }, [onPendingDmConsumed, pendingDmTarget, startOrOpenDm]);
+
+  // Live student search against /api/yard/people when Find Classmates sheet is open
+  useEffect(() => {
+    if (!findPeopleOpen) return;
+    if (!currentUser) {
+      setPeopleResults([]);
+      setPeopleError('Sign in to search registered Jotta students, or tap a classmate below.');
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setPeopleLoading(true);
+      setPeopleError('');
+      const params = new URLSearchParams();
+      if (peopleQuery.trim()) params.set('q', peopleQuery.trim());
+      fetch(`/api/yard/people?${params.toString()}`, { cache: 'no-store' })
+        .then(async (res) => {
+          const data = (await res.json()) as { people?: DirectoryPerson[]; error?: string };
+          if (!res.ok) throw new Error(data.error ?? 'Could not search classmates.');
+          if (active) setPeopleResults(Array.isArray(data.people) ? data.people : []);
+        })
+        .catch((err) => {
+          if (active) setPeopleError(err instanceof Error ? err.message : 'Search failed.');
+        })
+        .finally(() => {
+          if (active) setPeopleLoading(false);
+        });
+    }, 220);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [currentUser, findPeopleOpen, peopleQuery]);
+
+  // Unique recent classmates derived from real public Yard/Home posts (instant suggestions!)
+  const recentPosters = useMemo(() => {
+    const seen = new Set<string>();
+    const myNick = currentUser?.profile?.nickname?.toLowerCase();
+    const list: DmTarget[] = [];
+    for (const post of posts) {
+      const key = post.nickname.toLowerCase();
+      if (!key || key === myNick || seen.has(key)) continue;
+      seen.add(key);
+      list.push({ nickname: post.nickname, school: post.school, level: post.level });
+      if (list.length >= 12) break;
+    }
+    return list;
+  }, [currentUser?.profile?.nickname, posts]);
 
   const sendThreadMessage = (event: React.FormEvent) => {
     event.preventDefault();
@@ -478,7 +607,7 @@ export function YardTab({
       let mediaId: string | undefined;
       if (pendingFile) {
         const formData = new FormData();
-        formData.append('file', pendingFile);
+        formData.append('image', pendingFile);
         const uploadRes = await fetch('/api/yard/media', { method: 'POST', body: formData });
         const uploadData = (await uploadRes.json()) as { id?: string; error?: string };
         if (!uploadRes.ok || !uploadData.id) {
@@ -836,16 +965,27 @@ export function YardTab({
         })}
       </section>
 
-      {/* TIER 3 — Dark Search Input + Full-Width Filter Dropdown */}
+      {/* TIER 3 — Dark Search Input + Find Classmates (+ DM) Button + Full-Width Filter Dropdown */}
       <div className="space-y-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-3">
-        <input
-          type="search"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Search DMs, course groups, or notes..."
-          aria-label="Search conversations"
-          className="h-11 w-full rounded-[14px] border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[14px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none"
-        />
+        <div className="flex items-center gap-2">
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search DMs, course groups, or notes..."
+            aria-label="Search conversations"
+            className="h-11 min-w-0 flex-1 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[14px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setFindPeopleOpen(true)}
+            aria-label="Find classmates to start a DM"
+            className="jotta-btn-cyan inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[14px] px-3.5 font-heading text-xs font-extrabold"
+          >
+            <UserPlus className="h-4 w-4" strokeWidth={2.3} />
+            New DM
+          </button>
+        </div>
 
         <div ref={filterMenuRef} className="relative">
           <button
@@ -902,9 +1042,17 @@ export function YardTab({
       {filterTab !== 'trending' ? (
         <section className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)]">
           {visibleConversations.length === 0 ? (
-            <p className="px-4 py-10 text-center text-sm text-[var(--text-secondary)]">
-              No matching chats found.
-            </p>
+            <div className="space-y-3 px-4 py-10 text-center">
+              <p className="text-sm text-[var(--text-secondary)]">No matching chats found.</p>
+              <button
+                type="button"
+                onClick={() => setFindPeopleOpen(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--accent-cyan-tint)] px-4 text-xs font-bold text-[var(--accent-cyan)]"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Find classmates to DM
+              </button>
+            </div>
           ) : (
             visibleConversations.map((item) => {
               const isVioletRing = item.ringTone === 'violet';
@@ -1121,11 +1269,33 @@ export function YardTab({
                       </p>
                     </div>
                   </div>
-                  {post.tag && (
-                    <span className="shrink-0 rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-violet)]">
-                      {getYardTagLabel(post.tag)}
-                    </span>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {!(
+                      currentUser?.profile?.nickname &&
+                      currentUser.profile.nickname.toLowerCase() === post.nickname.toLowerCase()
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startOrOpenDm({
+                            nickname: post.nickname,
+                            school: post.school,
+                            level: post.level,
+                          })
+                        }
+                        aria-label={`Message @${post.nickname}`}
+                        className="inline-flex h-6 items-center gap-1 rounded-full bg-[var(--accent-cyan-tint)] px-2 text-[10.5px] font-bold text-[var(--accent-cyan)]"
+                      >
+                        <MessageSquarePlus className="h-3 w-3" />
+                        DM
+                      </button>
+                    )}
+                    {post.tag && (
+                      <span className="shrink-0 rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-violet)]">
+                        {getYardTagLabel(post.tag)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <p className="mt-2.5 whitespace-pre-wrap text-[14px] leading-relaxed text-[var(--text-primary)]">
@@ -1211,6 +1381,176 @@ export function YardTab({
           </div>
           <div className="flex flex-1 items-center justify-center">
             <img src={lightboxUrl} alt="Expanded campus photo" className="max-h-full max-w-full rounded-xl object-contain" />
+          </div>
+        </div>
+      )}
+
+      {/* Find Classmates / Add to Yard DM Sheet */}
+      {findPeopleOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Find classmates to message"
+          onClick={() => setFindPeopleOpen(false)}
+        >
+          <div
+            className="jotta-slide-up flex max-h-[82vh] w-full max-w-[430px] flex-col overflow-hidden rounded-t-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3.5">
+              <div>
+                <h2 className="font-heading text-base font-extrabold text-[var(--text-primary)]">
+                  Start a DM
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Search by @nickname or department, or tap someone from the feed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFindPeopleOpen(false)}
+                aria-label="Close find classmates"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="border-b border-[var(--border-hairline)] p-3.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="search"
+                  value={peopleQuery}
+                  onChange={(e) => setPeopleQuery(e.target.value)}
+                  placeholder="Type a @nickname or department (e.g. Nursing)…"
+                  className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+              </div>
+              {peopleQuery.trim().length >= 3 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    startOrOpenDm({
+                      nickname: peopleQuery.trim().replace(/^@/, ''),
+                      school: selectedSchool.short,
+                    })
+                  }
+                  className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-[var(--accent-cyan)]/35 bg-[var(--accent-cyan-tint)] px-3.5 py-2.5 text-left text-xs font-bold text-[var(--accent-cyan)]"
+                >
+                  <span>Message @{peopleQuery.trim().replace(/^@/, '')} directly</span>
+                  <MessageSquarePlus className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4">
+              {peopleError && (
+                <p className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  {peopleError}
+                </p>
+              )}
+
+              {/* Registered Student Directory Results */}
+              {currentUser && (
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Registered Students
+                  </p>
+                  {peopleLoading ? (
+                    <div className="flex items-center gap-2 py-3 text-xs text-[var(--text-secondary)]">
+                      <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
+                      Searching students…
+                    </div>
+                  ) : peopleResults.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      No matching students found yet. Try another nickname or department.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {peopleResults.map((person) => (
+                        <div
+                          key={person.id}
+                          className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
+                              {person.nickname.slice(0, 2).toUpperCase()}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+                                @{person.nickname}
+                              </p>
+                              <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                                {person.schoolShort} · {person.level} · {person.department}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              startOrOpenDm({
+                                nickname: person.nickname,
+                                school: person.schoolShort,
+                                level: person.level,
+                                department: person.department,
+                              })
+                            }
+                            className="jotta-btn-cyan shrink-0 rounded-full px-3 py-1.5 text-[11px] font-extrabold"
+                          >
+                            Message
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Active Posters from Home & Trending */}
+              {recentPosters.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Active in Feed
+                  </p>
+                  <div className="space-y-2">
+                    {recentPosters.map((person) => (
+                      <div
+                        key={person.nickname}
+                        className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-violet-tint)] font-heading text-xs font-bold text-[var(--accent-violet)]">
+                            {person.nickname.slice(0, 2).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+                              @{person.nickname}
+                            </p>
+                            <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                              {person.school}
+                              {person.level ? ` · ${person.level}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => startOrOpenDm(person)}
+                          className="shrink-0 rounded-full border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-cyan)]"
+                        >
+                          Message
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className="text-center text-[11px] text-[var(--text-muted)]">
+                Tip: You can also tap <strong className="text-[var(--text-secondary)]">DM</strong> on any post or reply to start a chat instantly.
+              </p>
+            </div>
           </div>
         </div>
       )}

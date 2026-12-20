@@ -6,14 +6,13 @@ import { LoaderCircle, Smartphone } from 'lucide-react';
 interface DeviceLockCardProps {
   movesUsed: number;
   movesRemaining: number;
-  isDarkMode: boolean;
+  isDarkMode?: boolean;
   onMoved: () => void;
 }
 
 export function DeviceLockCard({
   movesUsed,
   movesRemaining,
-  isDarkMode,
   onMoved,
 }: DeviceLockCardProps) {
   const [moving, setMoving] = useState(false);
@@ -40,26 +39,18 @@ export function DeviceLockCard({
   return (
     <section
       aria-labelledby="device-lock-title"
-      className={`rounded-2xl border p-5 ${
-        isDarkMode
-          ? 'border-[#1E2534] bg-[#121722] text-[#F8FAFC]'
-          : 'border-[#E2E8F0] bg-white text-[#0F172A]'
-      }`}
+      className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)]"
     >
       <div className="flex items-start gap-3">
-        <span
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-            isDarkMode ? 'bg-[rgba(56,189,248,0.14)] text-[#38BDF8]' : 'bg-[rgba(2,132,199,0.10)] text-[#0284C7]'
-          }`}
-        >
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]">
           <Smartphone className="h-5 w-5" strokeWidth={2} />
         </span>
         <div>
-          <h2 id="device-lock-title" className="font-heading text-base font-bold">
+          <h2 id="device-lock-title" className="font-heading text-base font-bold text-[var(--text-primary)]">
             Your pass is active on another phone
           </h2>
-          <p className={`mt-1 text-sm ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
-            Device moves remaining: <span className="font-bold tabular-nums">{movesRemaining} of 2</span>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+            Device moves remaining: <span className="font-bold tabular-nums text-[var(--text-primary)]">{movesRemaining} of 2</span>
             <span className="sr-only">. {movesUsed} moves used.</span>
           </p>
         </div>
@@ -70,17 +61,13 @@ export function DeviceLockCard({
           type="button"
           onClick={movePass}
           disabled={moving}
-          className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-opacity disabled:cursor-wait disabled:opacity-60 ${
-            isDarkMode ? 'bg-[#38BDF8] text-[#04131E]' : 'bg-[#0284C7] text-white'
-          }`}
+          className="jotta-btn-cyan mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-extrabold disabled:cursor-wait disabled:opacity-60"
         >
           {moving && <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />}
           {moving ? 'Moving pass…' : 'Move my pass to this phone'}
         </button>
       ) : (
-        <p className={`mt-4 rounded-xl px-3.5 py-3 text-sm ${
-          isDarkMode ? 'bg-[#19202E] text-[#94A3B8]' : 'bg-[#E9EEF5] text-[#64748B]'
-        }`}>
+        <p className="mt-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-3 text-sm text-[var(--text-secondary)]">
           Maximum device moves reached. Contact an admin for a reset.
         </p>
       )}

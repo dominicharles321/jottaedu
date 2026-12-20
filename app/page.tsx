@@ -41,7 +41,7 @@ import {
 } from 'lucide-react';
 import { ReplySheet } from '@/components/feed/ReplySheet';
 import { HomeFeed } from '@/components/home/HomeFeed';
-import { YardTab } from '@/components/yard/YardTab';
+import { YardTab, type DmTarget } from '@/components/yard/YardTab';
 import { FactOrCapTab } from '@/components/blitz/FactOrCapTab';
 import { CoursesTab } from '@/components/courses/CoursesTab';
 import { CgpaCalculator, readStoredCgpaLabel } from '@/components/cgpa/CgpaCalculator';
@@ -442,6 +442,11 @@ export default function HomePage() {
   const [cgpaLabel, setCgpaLabel] = useState('4.73');
   const [showNotifications, setShowNotifications] = useState(false);
   const [yardUnreadCount, setYardUnreadCount] = useState(10);
+  const [pendingDmTarget, setPendingDmTarget] = useState<DmTarget | null>(null);
+  const handleMessageAuthor = (author: DmTarget) => {
+    setPendingDmTarget(author);
+    setActiveTab('yard');
+  };
   const [notifications, setNotifications] = useState<NotificationItem[]>([
     {
       id: 'notif-1',
@@ -522,8 +527,15 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('tab') === 'pass') {
-      setActiveTab('pass');
+    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    if (
+      requestedTab === 'pass' ||
+      requestedTab === 'courses' ||
+      requestedTab === 'yard' ||
+      requestedTab === 'blitz' ||
+      requestedTab === 'home'
+    ) {
+      setActiveTab(requestedTab);
     }
   }, []);
 
@@ -1303,6 +1315,7 @@ export default function HomePage() {
               onReportMessage={handleReportMessage}
               onSearchChange={setSearchQuery}
               onGoToTab={setActiveTab}
+              onMessageAuthor={handleMessageAuthor}
             />
           )}
 
@@ -1330,6 +1343,8 @@ export default function HomePage() {
                 setMessages(synced);
               }}
               onUnreadChange={setYardUnreadCount}
+              pendingDmTarget={pendingDmTarget}
+              onPendingDmConsumed={() => setPendingDmTarget(null)}
             />
           )}
 
@@ -1404,6 +1419,8 @@ export default function HomePage() {
         }}
         onSubmit={handleSendChat}
         onLike={toggleMessageLike}
+        currentNickname={currentUser?.profile?.nickname ?? null}
+        onMessageAuthor={handleMessageAuthor}
       />
 
       {/* 2. 60px Centered 5-Tab Bottom Navigation Bar */}

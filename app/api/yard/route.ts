@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -315,7 +316,13 @@ export async function POST(req: Request) {
 
     const profile = await db.profile.findUnique({
       where: { userId },
-      include: { school: { select: { shortName: true } } },
+      select: {
+        userId: true,
+        nickname: true,
+        level: true,
+        isFoundingMember: true,
+        school: { select: { shortName: true } },
+      },
     });
     if (!profile) {
       return NextResponse.json(
@@ -418,55 +425,120 @@ export async function POST(req: Request) {
       createdAt: Date;
     };
 
-    try {
-      msg = await db.yardMessage.create({
-        data: {
-          userId: profile.userId,
+    const caps = await getSchemaCapabilities();
+    if (!caps.hasYardMediaColumns && !verifiedImageUrl) {
+      const id = randomUUID();
+      const createdAt = new Date();
+      await db.$executeRaw`
+        INSERT INTO "YardMessage" (
+          "id",
+          "userId",
+          "schoolShort",
+          "level",
+          "nickname",
+          "content",
+          "isFounding",
+          "parentId",
+          "likes",
+          "isDeleted",
+          "createdAt"
+        ) VALUES (
+          ${id},
+          ${profile.userId},
+          ${schoolShort},
+          ${level},
+          ${nickname},
+          ${content},
+          ${profile.isFoundingMember},
+          ${typeof parentId === 'string' ? parentId : null},
+          ${0},
+          ${false},
+          ${createdAt}
+        )
+      `;
+      msg = {
+        id,
+        nickname,
+        schoolShort,
+        level,
+        isFounding: profile.isFoundingMember,
+        content,
+        imageUrl: null,
+        tag: null,
+        likes: 0,
+        createdAt,
+      };
+    } else {
+      try {
+        msg = await db.yardMessage.create({
+          data: {
+            userId: profile.userId,
+            schoolShort,
+            level,
+            nickname,
+            content,
+            isFounding: profile.isFoundingMember,
+            parentId: typeof parentId === 'string' ? parentId : null,
+            ...(verifiedImageUrl ? { imageUrl: verifiedImageUrl, mediaId: verifiedMediaId } : {}),
+            ...(tag && typeof parentId !== 'string' ? { tag } : {}),
+          },
+          select: {
+            id: true,
+            nickname: true,
+            schoolShort: true,
+            level: true,
+            isFounding: true,
+            content: true,
+            imageUrl: true,
+            tag: true,
+            likes: true,
+            createdAt: true,
+          },
+        });
+      } catch (error) {
+        if (!isMissingSchemaError(error) || verifiedImageUrl) throw error;
+        const id = randomUUID();
+        const createdAt = new Date();
+        await db.$executeRaw`
+          INSERT INTO "YardMessage" (
+            "id",
+            "userId",
+            "schoolShort",
+            "level",
+            "nickname",
+            "content",
+            "isFounding",
+            "parentId",
+            "likes",
+            "isDeleted",
+            "createdAt"
+          ) VALUES (
+            ${id},
+            ${profile.userId},
+            ${schoolShort},
+            ${level},
+            ${nickname},
+            ${content},
+            ${profile.isFoundingMember},
+            ${typeof parentId === 'string' ? parentId : null},
+            ${0},
+            ${false},
+            ${createdAt}
+          )
+        `;
+        msg = {
+          id,
+          nickname,
           schoolShort,
           level,
-          nickname,
-          content,
           isFounding: profile.isFoundingMember,
-          parentId: typeof parentId === 'string' ? parentId : null,
-          ...(verifiedImageUrl ? { imageUrl: verifiedImageUrl, mediaId: verifiedMediaId } : {}),
-          ...(tag && typeof parentId !== 'string' ? { tag } : {}),
-        },
-        select: {
-          id: true,
-          nickname: true,
-          schoolShort: true,
-          level: true,
-          isFounding: true,
-          content: true,
-          imageUrl: true,
-          tag: true,
-          likes: true,
-          createdAt: true,
-        },
-      });
-    } catch (error) {
-      if (!isMissingSchemaError(error) || verifiedImageUrl) throw error;
-      msg = await db.yardMessage.create({
-        data: {
-          userId: profile.userId,
-          schoolShort,
-          level,
-          nickname,
           content,
-          isFounding: profile.isFoundingMember,
-          parentId: typeof parentId === 'string' ? parentId : null,
-        },
-        select: {
-          id: true,
-          nickname: true,
-          schoolShort: true,
-          level: true,
-          isFounding: true,
-          content: true,
-          likes: true,
-          createdAt: true,
-        },
-      });
+          imageUrl: null,
+          tag: null,
+          likes: 0,
+          createdAt,
+        };
+      }
     }
 
     return NextResponse.json(

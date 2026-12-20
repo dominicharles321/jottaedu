@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { getSchemaCapabilities } from '@/lib/schemaReady';
 import {
   checkAndRecordRateLimit,
   hasDisallowedLinkOrPhone,
@@ -18,6 +19,54 @@ export async function GET() {
   }
 
   try {
+    const caps = await getSchemaCapabilities();
+
+    if (!caps.hasProfileExtendedColumns) {
+      const user = await db.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          email: true,
+          profile: {
+            select: {
+              nickname: true,
+              department: true,
+              level: true,
+              schoolId: true,
+              school: { select: { shortName: true, fullName: true } },
+              isFoundingMember: true,
+              streakDays: true,
+              carryoverShield: true,
+              totalPoints: true,
+            },
+          },
+        },
+      });
+      if (!user?.profile) {
+        return NextResponse.json({ error: 'Complete your student profile first.' }, { status: 404 });
+      }
+      return NextResponse.json({
+        profile: {
+          nickname: user.profile.nickname,
+          bio: '',
+          department: user.profile.department,
+          level: user.profile.level,
+          schoolId: user.profile.schoolId,
+          schoolShort: user.profile.school.shortName,
+          schoolFullName: user.profile.school.fullName,
+          schoolLocked: true,
+          levelLocked: true,
+          isFoundingMember: user.profile.isFoundingMember,
+          streakDays: user.profile.streakDays,
+          carryoverShield: user.profile.carryoverShield,
+          totalPoints: user.profile.totalPoints,
+          levelChangesRemaining: 0,
+          lastSeenAt: null,
+          isAdmin: isAuthorizedAdminEmail(user.email),
+        },
+      });
+    }
+
     const user = await db.user.findUnique({
       where: { id: userId },
       select: {
@@ -50,6 +99,7 @@ export async function GET() {
       .update({
         where: { userId },
         data: { lastSeenAt: now },
+        select: { id: true },
       })
       .catch(() => {});
 
@@ -99,9 +149,21 @@ export async function PATCH(request: Request) {
   const input = body as Record<string, unknown>;
 
   try {
+    const caps = await getSchemaCapabilities();
     const existing = await db.profile.findUnique({
       where: { userId },
-      include: { school: { select: { shortName: true, fullName: true } } },
+      select: {
+        id: true,
+        nickname: true,
+        department: true,
+        level: true,
+        schoolId: true,
+        isFoundingMember: true,
+        streakDays: true,
+        carryoverShield: true,
+        totalPoints: true,
+        school: { select: { shortName: true, fullName: true } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Complete your student profile first.' }, { status: 404 });
@@ -131,28 +193,61 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const patchData: Record<string, unknown> = {
-      lastSeenAt: new Date(),
-    };
-
+    let cleanBio = '';
     if ('bio' in input) {
       if (typeof input.bio !== 'string') {
         return NextResponse.json({ error: 'Bio must be text.' }, { status: 400 });
       }
-      const cleanBio = sanitizePlainText(input.bio, 160);
+      cleanBio = sanitizePlainText(input.bio, 160);
       if (hasDisallowedLinkOrPhone(cleanBio)) {
         return NextResponse.json(
           { error: 'Links and phone numbers are not allowed in your bio.' },
           { status: 400 }
         );
       }
-      patchData.bio = cleanBio;
+    }
+
+    if (!caps.hasProfileExtendedColumns) {
+      return NextResponse.json({
+        profile: {
+          nickname: existing.nickname,
+          bio: cleanBio,
+          department: existing.department,
+          level: existing.level,
+          schoolId: existing.schoolId,
+          schoolShort: existing.school.shortName,
+          schoolFullName: existing.school.fullName,
+          schoolLocked: true,
+          levelLocked: true,
+          isFoundingMember: existing.isFoundingMember,
+          streakDays: existing.streakDays,
+          carryoverShield: existing.carryoverShield,
+          totalPoints: existing.totalPoints,
+          levelChangesRemaining: 0,
+          isAdmin: isAuthorizedAdminEmail(session?.user?.email),
+        },
+        note: 'Bio editing will be persisted once the latest database migration is applied.',
+      });
     }
 
     const updated = await db.profile.update({
       where: { userId },
-      data: patchData,
-      include: { school: { select: { shortName: true, fullName: true } } },
+      data: {
+        lastSeenAt: new Date(),
+        ...('bio' in input ? { bio: cleanBio } : {}),
+      },
+      select: {
+        nickname: true,
+        bio: true,
+        department: true,
+        level: true,
+        schoolId: true,
+        isFoundingMember: true,
+        streakDays: true,
+        carryoverShield: true,
+        totalPoints: true,
+        school: { select: { shortName: true, fullName: true } },
+      },
     });
 
     return NextResponse.json({

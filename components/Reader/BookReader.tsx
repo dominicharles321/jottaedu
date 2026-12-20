@@ -12,7 +12,6 @@ import {
   Home,
   Lightbulb,
   List,
-  Maximize2,
   Moon,
   MoreHorizontal,
   Pause,
@@ -32,9 +31,18 @@ import {
   type ReaderPage,
 } from '@/lib/reader/paginateTopic';
 import { QuizPage } from './QuizPage';
+import {
+  FlowDiagramCard,
+  StructuredDiagramCard,
+  SvgDiagramCard,
+  isSafeDiagramUrl,
+  parseFlowDiagram,
+  parseStructuredDiagram,
+} from './DiagramViewer';
 
 interface BookReaderProps {
   topicId: string;
+  initialShowGist?: boolean;
   onBack: () => void;
 }
 
@@ -54,12 +62,15 @@ interface TopicPayload {
   course: { code: string; title: string };
 }
 
+type FontSizePreset = 'sm' | 'md' | 'lg';
+const READER_FONT_KEY = 'jotta-reader-font-v1';
+
 function renderInlineText(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, index) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
-        <strong key={index} className="font-semibold">
+        <strong key={index} className="font-semibold text-[var(--text-primary)]">
           {part.slice(2, -2)}
         </strong>
       );
@@ -68,7 +79,7 @@ function renderInlineText(text: string): React.ReactNode[] {
       return (
         <code
           key={index}
-          className="rounded px-1.5 py-0.5 font-mono text-[0.9em] bg-black/10 dark:bg-white/10"
+          className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-1.5 py-0.5 font-mono text-[0.88em] text-[var(--accent-cyan)]"
         >
           {part.slice(1, -1)}
         </code>
@@ -78,7 +89,7 @@ function renderInlineText(text: string): React.ReactNode[] {
   });
 }
 
-export function BookReader({ topicId, onBack }: BookReaderProps) {
+export function BookReader({ topicId, initialShowGist = false, onBack }: BookReaderProps) {
   const router = useRouter();
   const { isDarkMode, setIsDarkMode } = useAppTheme();
 
@@ -88,10 +99,10 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [showContents, setShowContents] = useState(false);
-  const [showGist, setShowGist] = useState(false);
+  const [showGist, setShowGist] = useState(initialShowGist);
   const [showMenu, setShowMenu] = useState(false);
-  const [zoomSvg, setZoomSvg] = useState<string | null>(null);
   const [isBookmarked, setIsBookmarked] = useState(false);
+  const [fontSize, setFontSize] = useState<FontSizePreset>('md');
 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -99,6 +110,26 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
   const [audioSpeed, setAudioSpeed] = useState(1.0);
   const [naturalPacing, setNaturalPacing] = useState(true);
   const speechRef = useRef<SpeechEngine | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedSize = window.localStorage.getItem(READER_FONT_KEY);
+      if (savedSize === 'sm' || savedSize === 'md' || savedSize === 'lg') {
+        setFontSize(savedSize);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateFontSize = (next: FontSizePreset) => {
+    setFontSize(next);
+    try {
+      window.localStorage.setItem(READER_FONT_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -109,6 +140,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
     setIsBookmarked(false);
     setIsAudioPaused(false);
     setIsPlayingAudio(false);
+    setShowGist(initialShowGist);
     speechRef.current?.stop();
 
     fetch(`/api/topics/${encodeURIComponent(topicId)}`, { cache: 'no-store' })
@@ -144,7 +176,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
     return () => {
       active = false;
     };
-  }, [topicId]);
+  }, [initialShowGist, topicId]);
 
   useEffect(() => {
     const engine = initSpeechEngine();
@@ -266,6 +298,13 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
     setIsAudioPaused(false);
   };
 
+  const bodyTextClass =
+    fontSize === 'sm'
+      ? 'text-[15px] leading-[1.68]'
+      : fontSize === 'lg'
+        ? 'text-[18px] leading-[1.82]'
+        : 'text-[16.5px] leading-[1.76]';
+
   const renderBodyContent = (content: string, sectionHeading: string) => {
     const blocks = content
       .split(/\n{2,}/)
@@ -276,58 +315,51 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
       <div className="space-y-5">
         {sectionHeading && (
           <div className="flex items-center gap-3 pt-1">
-            <span
-              className={`h-6 w-1 shrink-0 rounded-full ${
-                isDarkMode ? 'bg-[#38BDF8]' : 'bg-[#0284C7]'
-              }`}
-            />
-            <h2
-              className={`font-heading text-[21px] font-bold tracking-tight leading-snug ${
-                isDarkMode ? 'text-[#F8FAFC]' : 'text-[#121722]'
-              }`}
-            >
+            <span className="h-6 w-1 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
+            <h2 className="font-heading text-[21px] font-bold leading-snug tracking-tight text-[var(--text-primary)]">
               {sectionHeading}
             </h2>
           </div>
         )}
 
         {blocks.map((block, idx) => {
-          // 1. SVG Diagram block
+          // 1a. Structured labeled diagram block (for Nursing, Anatomy, Engineering schematics)
+          if (/^```diagram/i.test(block)) {
+            const raw = block.replace(/^```diagram\s*/i, '').replace(/```$/g, '').trim();
+            const parsed = parseStructuredDiagram(raw);
+            if (parsed) {
+              return <StructuredDiagramCard key={idx} data={parsed} />;
+            }
+          }
+
+          // 1b. Pathway / Process Flow Diagram block
+          if (/^```flow/i.test(block)) {
+            const raw = block.replace(/^```flow\s*/i, '').replace(/```$/g, '').trim();
+            const parsed = parseFlowDiagram(raw);
+            if (parsed) {
+              return <FlowDiagramCard key={idx} data={parsed} />;
+            }
+          }
+
+          // 1c. Safe Sanitized Vector SVG Diagram block
           if (/^```svg/i.test(block)) {
             const svgContent = block.replace(/^```svg\s*/i, '').replace(/```$/g, '').trim();
+            return <SvgDiagramCard key={idx} rawSvg={svgContent} />;
+          }
+
+          // 1d. Standalone Markdown Image Diagram: ![alt](url "caption")
+          const imgMatch = block.match(/^!\[([^\]]*)\]\(([^\s")]+)(?:\s+"([^"]*)")?\)$/);
+          if (imgMatch && isSafeDiagramUrl(imgMatch[2])) {
             return (
-              <div
+              <StructuredDiagramCard
                 key={idx}
-                className={`rounded-2xl border p-4 ${
-                  isDarkMode
-                    ? 'border-[#1E2534] bg-[#121722]'
-                    : 'border-[#E2E8F0] bg-white'
-                }`}
-              >
-                <div className="mb-2 flex items-center justify-between">
-                  <span
-                    className={`text-[11px] font-bold uppercase tracking-wider ${
-                      isDarkMode ? 'text-[#A1A8B3]' : 'text-[#475569]'
-                    }`}
-                  >
-                    Illustrated Diagram
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setZoomSvg(svgContent)}
-                    className={`inline-flex items-center gap-1 text-xs font-bold ${
-                      isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-                    }`}
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" strokeWidth={2} />
-                    Tap to zoom
-                  </button>
-                </div>
-                <div
-                  className="flex justify-center overflow-x-auto py-2"
-                  dangerouslySetInnerHTML={{ __html: svgContent }}
-                />
-              </div>
+                data={{
+                  title: imgMatch[1].trim() || 'Study Diagram',
+                  image: imgMatch[2].trim(),
+                  caption: imgMatch[3]?.trim(),
+                  paperBack: false,
+                }}
+              />
             );
           }
 
@@ -344,38 +376,17 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             return (
               <div
                 key={idx}
-                className={`flex items-stretch gap-3.5 rounded-2xl border p-4 ${
-                  isDarkMode
-                    ? 'border-[#1E2534] bg-[rgba(56,189,248,0.14)]'
-                    : 'border-[#38BDF8] bg-[rgba(2,132,199,0.10)]'
-                }`}
+                className="flex items-stretch gap-3.5 rounded-2xl border border-[var(--accent-cyan)]/35 bg-[var(--accent-cyan-tint)] p-4"
               >
-                <div className="flex shrink-0 items-center pt-0.5">
-                  <Lightbulb
-                    className={`h-5 w-5 ${
-                      isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-                    }`}
-                    strokeWidth={2}
-                  />
+                <div className="flex shrink-0 items-start pt-0.5">
+                  <Lightbulb className="h-5 w-5 text-[var(--accent-cyan)]" strokeWidth={2} />
                 </div>
-                <div
-                  className={`w-[1.5px] shrink-0 rounded-full ${
-                    isDarkMode ? 'bg-[#38BDF8]/60' : 'bg-[#0284C7]/70'
-                  }`}
-                />
+                <div className="w-[1.5px] shrink-0 rounded-full bg-[var(--accent-cyan)]/50" />
                 <div className="min-w-0 flex-1">
-                  <p
-                    className={`font-heading text-sm font-bold ${
-                      isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-                    }`}
-                  >
+                  <p className="font-heading text-sm font-bold text-[var(--accent-cyan)]">
                     {titleLabel}
                   </p>
-                  <p
-                    className={`mt-1 text-[14.5px] leading-relaxed ${
-                      isDarkMode ? 'text-[#E2E8F0]' : 'text-[#19202E]'
-                    }`}
-                  >
+                  <p className={`mt-1 text-[var(--text-primary)] ${bodyTextClass}`}>
                     {renderInlineText(bodyText)}
                   </p>
                 </div>
@@ -400,31 +411,17 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             return (
               <div
                 key={idx}
-                className={`flex items-start gap-3.5 rounded-2xl border p-4 ${
-                  isDarkMode
-                    ? 'border-[#1E2534] bg-[rgba(167,139,250,0.14)]'
-                    : 'border-[#ECD7A4] bg-[#F6E9C9]'
-                }`}
+                className="flex items-start gap-3.5 rounded-2xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] p-4"
               >
                 <BarChart2
-                  className={`mt-1 h-5 w-5 shrink-0 ${
-                    isDarkMode ? 'text-[#A78BFA]' : 'text-[#A78BFA]'
-                  }`}
+                  className="mt-1 h-5 w-5 shrink-0 text-[var(--accent-violet)]"
                   strokeWidth={2.2}
                 />
                 <div className="min-w-0 flex-1">
-                  <p
-                    className={`font-heading text-sm font-bold ${
-                      isDarkMode ? 'text-[#A78BFA]' : 'text-[#A78BFA]'
-                    }`}
-                  >
+                  <p className="font-heading text-sm font-bold text-[var(--accent-violet)]">
                     {titleLabel}
                   </p>
-                  <p
-                    className={`mt-1 text-[14.5px] leading-relaxed ${
-                      isDarkMode ? 'text-[#E2E8F0]' : 'text-[#19202E]'
-                    }`}
-                  >
+                  <p className={`mt-1 text-[var(--text-primary)] ${bodyTextClass}`}>
                     {renderInlineText(bodyText)}
                   </p>
                 </div>
@@ -438,32 +435,18 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             return (
               <div
                 key={idx}
-                className={`rounded-2xl border p-4 ${
-                  isDarkMode
-                    ? 'border-[#1E2534] bg-[#121722]'
-                    : 'border-[#E2E8F0] bg-white'
-                }`}
+                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
               >
-                <p
-                  className={`font-heading text-xs font-bold uppercase tracking-wider ${
-                    isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-                  }`}
-                >
+                <p className="font-heading text-xs font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
                   Examples
                 </p>
                 <ul className="mt-2.5 space-y-2">
                   {lines.map((line, lineIdx) => (
                     <li
                       key={lineIdx}
-                      className={`flex items-start gap-2.5 text-[15px] leading-relaxed ${
-                        isDarkMode ? 'text-[#E2E8F0]' : 'text-[#19202E]'
-                      }`}
+                      className={`flex items-start gap-2.5 text-[var(--text-primary)] ${bodyTextClass}`}
                     >
-                      <span
-                        className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${
-                          isDarkMode ? 'bg-[#38BDF8]' : 'bg-[#0284C7]'
-                        }`}
-                      />
+                      <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
                       <span>{renderInlineText(line.replace(/^\s*(?:[-*]|\d+\.)\s*/, ''))}</span>
                     </li>
                   ))}
@@ -477,16 +460,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             const text = block.replace(/^#{2,3}\s+/, '');
             return (
               <div key={idx} className="flex items-center gap-3 pt-2">
-                <span
-                  className={`h-5 w-1 shrink-0 rounded-full ${
-                    isDarkMode ? 'bg-[#38BDF8]' : 'bg-[#0284C7]'
-                  }`}
-                />
-                <h3
-                  className={`font-heading text-lg font-bold tracking-tight ${
-                    isDarkMode ? 'text-[#F8FAFC]' : 'text-[#121722]'
-                  }`}
-                >
+                <span className="h-5 w-1 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
+                <h3 className="font-heading text-lg font-bold tracking-tight text-[var(--text-primary)]">
                   {text}
                 </h3>
               </div>
@@ -501,15 +476,9 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                 {items.map((item, itemIdx) => (
                   <li
                     key={itemIdx}
-                    className={`flex items-start gap-2.5 text-[16px] leading-[1.7] ${
-                      isDarkMode ? 'text-[#E2E8F0]' : 'text-[#19202E]'
-                    }`}
+                    className={`flex items-start gap-2.5 text-[var(--text-primary)] ${bodyTextClass}`}
                   >
-                    <span
-                      className={`mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full ${
-                        isDarkMode ? 'bg-[#38BDF8]' : 'bg-[#0284C7]'
-                      }`}
-                    />
+                    <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
                     <span>{renderInlineText(item.replace(/^\s*(?:[-*]|\d+\.)\s*/, ''))}</span>
                   </li>
                 ))}
@@ -519,12 +488,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
           // 7. Standard Editorial Paragraph
           return (
-            <p
-              key={idx}
-              className={`text-[16px] font-normal leading-[1.72] ${
-                isDarkMode ? 'text-[#E2E8F0]' : 'text-[#19202E]'
-              }`}
-            >
+            <p key={idx} className={`font-normal text-[var(--text-primary)] ${bodyTextClass}`}>
               {renderInlineText(block)}
             </p>
           );
@@ -535,28 +499,11 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
   if (loading) {
     return (
-      <div
-        data-theme={isDarkMode ? 'dark' : 'light'}
-        className={`min-h-screen px-5 py-10 ${
-          isDarkMode ? 'bg-[#000000] text-[#A1A8B3]' : 'bg-[#F4F6F9] text-[#475569]'
-        }`}
-      >
-        <div className="mx-auto max-w-[40rem] space-y-4">
-          <div
-            className={`h-9 w-24 animate-pulse rounded-full ${
-              isDarkMode ? 'bg-[#19202E]' : 'bg-[#E9EEF5]'
-            }`}
-          />
-          <div
-            className={`h-10 w-3/4 animate-pulse rounded-xl ${
-              isDarkMode ? 'bg-[#19202E]' : 'bg-[#E9EEF5]'
-            }`}
-          />
-          <div
-            className={`h-40 w-full animate-pulse rounded-2xl ${
-              isDarkMode ? 'bg-[#121722]' : 'bg-white'
-            }`}
-          />
+      <div className="min-h-screen bg-[var(--bg-canvas)] px-5 py-10 text-[var(--text-secondary)]">
+        <div className="mx-auto max-w-[42rem] space-y-4">
+          <div className="h-9 w-24 animate-pulse rounded-full bg-[var(--bg-surface-sub)]" />
+          <div className="h-10 w-3/4 animate-pulse rounded-xl bg-[var(--bg-surface-sub)]" />
+          <div className="h-44 w-full animate-pulse rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]" />
         </div>
       </div>
     );
@@ -564,18 +511,13 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
   if (error || !topic) {
     return (
-      <div
-        data-theme={isDarkMode ? 'dark' : 'light'}
-        className={`min-h-screen px-5 py-10 ${
-          isDarkMode ? 'bg-[#000000] text-[#F8FAFC]' : 'bg-[#F4F6F9] text-[#121722]'
-        }`}
-      >
-        <div className="mx-auto max-w-[40rem] rounded-2xl border border-rose-500/30 p-6">
+      <div className="min-h-screen bg-[var(--bg-canvas)] px-5 py-10 text-[var(--text-primary)]">
+        <div className="mx-auto max-w-[42rem] rounded-2xl border border-rose-500/35 bg-[var(--bg-surface)] p-6">
           <p className="text-sm font-medium text-rose-500">{error || 'Topic unavailable.'}</p>
           <button
             type="button"
             onClick={onBack}
-            className="mt-4 rounded-xl bg-[#0284C7] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#0369A1]"
+            className="jotta-btn-cyan mt-4 rounded-xl px-4 py-2 text-xs font-extrabold"
           >
             Back to Topics
           </button>
@@ -586,55 +528,41 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
   if (topic.locked) {
     return (
-      <div
-        data-theme={isDarkMode ? 'dark' : 'light'}
-        className={`min-h-screen px-5 py-10 ${
-          isDarkMode ? 'bg-[#000000] text-[#F8FAFC]' : 'bg-[#F4F6F9] text-[#121722]'
-        }`}
-      >
-        <div className="mx-auto max-w-[40rem] space-y-4">
+      <div className="min-h-screen bg-[var(--bg-canvas)] px-5 py-10 text-[var(--text-primary)]">
+        <div className="mx-auto max-w-[42rem] space-y-4">
           <button
             type="button"
             onClick={onBack}
-            className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold ${
-              isDarkMode ? 'bg-[#19202E] text-[#F8FAFC]' : 'bg-[#E9EEF5] text-[#121722]'
-            }`}
+            className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)]"
           >
             <ChevronLeft className="h-4 w-4" strokeWidth={2} />
             Back
           </button>
           {topic.lockReason === 'DEVICE_LOCKED' ? (
             <DeviceLockCard
-              isDarkMode={isDarkMode}
               movesUsed={topic.movesUsed ?? 0}
               movesRemaining={topic.movesRemaining ?? 0}
               onMoved={() => window.location.reload()}
             />
           ) : (
-          <div
-            className={`rounded-3xl border p-6 ${
-              isDarkMode ? 'border-[#1E2534] bg-[#121722]' : 'border-[#E2E8F0] bg-white'
-            }`}
-          >
-            <p className="text-xs font-bold uppercase tracking-wider text-[#38BDF8]">
-              {topic.course.code}
-            </p>
-            <h1 className="mt-2 font-heading text-2xl font-bold">{topic.title}</h1>
-            <p
-              className={`mt-2 text-sm ${
-                isDarkMode ? 'text-[#A1A8B3]' : 'text-[#475569]'
-              }`}
-            >
-              This topic requires an active Semester Pass.
-            </p>
-            <button
-              type="button"
-              onClick={() => router.push('/?tab=pass')}
-              className="mt-5 rounded-xl bg-[#0284C7] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#0369A1]"
-            >
-              View Semester Pass
-            </button>
-          </div>
+            <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
+                {topic.course.code}
+              </p>
+              <h1 className="mt-2 font-heading text-2xl font-bold text-[var(--text-primary)]">
+                {topic.title}
+              </h1>
+              <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                This topic requires an active Semester Pass.
+              </p>
+              <button
+                type="button"
+                onClick={() => router.push('/?tab=pass')}
+                className="jotta-btn-cyan mt-5 rounded-xl px-5 py-3 text-sm font-extrabold"
+              >
+                View Semester Pass
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -644,19 +572,10 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
   const progressPercent = totalPages > 0 ? ((currentPageIndex + 1) / totalPages) * 100 : 0;
 
   return (
-    <div
-      data-theme={isDarkMode ? 'dark' : 'light'}
-      className={`min-h-screen w-full pb-36 transition-colors ${
-        isDarkMode ? 'bg-[#000000] text-[#F8FAFC]' : 'bg-[#F4F6F9] text-[#121722]'
-      }`}
-    >
-      {/* Top Bar */}
-      <header
-        className={`sticky top-0 z-30 border-b ${
-          isDarkMode ? 'border-[#1E2534] bg-[#0B0E14]' : 'border-[#E2E8F0] bg-[#F4F6F9]'
-        }`}
-      >
-        <div className="mx-auto grid max-w-[40rem] grid-cols-[1fr_auto_1fr] items-center px-5 py-3.5">
+    <div className="min-h-screen w-full bg-[var(--bg-canvas)] pb-36 text-[var(--text-primary)] transition-colors">
+      {/* Clean Sticky Reader Header */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="mx-auto grid max-w-[42rem] grid-cols-[1fr_auto_1fr] items-center px-4 py-3">
           <button
             type="button"
             onClick={() => {
@@ -664,22 +583,12 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               onBack();
             }}
             aria-label="Back to course topics"
-            className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
-              isDarkMode
-                ? 'bg-[#19202E] text-[#F8FAFC] hover:bg-[#1E2534]'
-                : 'bg-[#E9EEF5] text-[#121722] hover:bg-[#E2E8F0]'
-            }`}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-primary)]"
           >
-            <ChevronLeft className="h-5 w-5" strokeWidth={2} />
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.2} />
           </button>
 
-          <span
-            className={`justify-self-center rounded-full px-4 py-1.5 font-heading text-xs font-bold tracking-wide ${
-              isDarkMode
-                ? 'border border-[#1E2534] bg-[rgba(56,189,248,0.14)] text-[#38BDF8]'
-                : 'bg-[rgba(2,132,199,0.10)] text-[#0284C7]'
-            }`}
-          >
+          <span className="justify-self-center rounded-full border border-[var(--accent-cyan)]/30 bg-[var(--accent-cyan-tint)] px-3.5 py-1 font-heading text-xs font-extrabold tracking-wide text-[var(--accent-cyan)]">
             {topic.course.code}
           </span>
 
@@ -688,19 +597,11 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               type="button"
               onClick={toggleBookmark}
               aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark lesson'}
-              className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
-                isDarkMode
-                  ? 'bg-[#19202E] text-[#F8FAFC] hover:bg-[#1E2534]'
-                  : 'bg-[#E9EEF5] text-[#121722] hover:bg-[#E2E8F0]'
-              }`}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-primary)]"
             >
               <Bookmark
                 className={`h-4 w-4 ${
-                  isBookmarked
-                    ? isDarkMode
-                      ? 'fill-[#38BDF8] text-[#38BDF8]'
-                      : 'fill-[#0284C7] text-[#0284C7]'
-                    : ''
+                  isBookmarked ? 'fill-[var(--accent-cyan)] text-[var(--accent-cyan)]' : ''
                 }`}
                 strokeWidth={2}
               />
@@ -709,122 +610,78 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               type="button"
               onClick={() => setShowMenu(true)}
               aria-label="Reader options"
-              className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
-                isDarkMode
-                  ? 'bg-[#19202E] text-[#F8FAFC] hover:bg-[#1E2534]'
-                  : 'bg-[#E9EEF5] text-[#121722] hover:bg-[#E2E8F0]'
-              }`}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-primary)]"
             >
               <MoreHorizontal className="h-4 w-4" strokeWidth={2} />
             </button>
           </div>
         </div>
+        {/* Crisp slim reading progress indicator */}
+        <div className="h-[2.5px] w-full bg-[var(--bg-surface-sub)]">
+          <div
+            className="h-full origin-left bg-[var(--accent-cyan)] transition-transform duration-200"
+            style={{ transform: `scaleX(${Math.max(0.03, progressPercent / 100)})` }}
+          />
+        </div>
       </header>
 
-      {/* Main Content Container */}
-      <main className="mx-auto max-w-[40rem] px-5 pt-2">
-        {/* Hero Title + Subtitle + Progress */}
+      {/* Main Editorial Container */}
+      <main className="mx-auto max-w-[42rem] px-5 pt-5">
+        {/* Hero Title + Subtitle */}
         <div className="mb-6">
-          <h1
-            className={`font-heading text-[28px] font-extrabold leading-[1.16] tracking-tight sm:text-[32px] ${
-              isDarkMode ? 'text-[#F8FAFC]' : 'text-[#121722]'
-            }`}
-          >
+          <h1 className="font-heading text-[26px] font-extrabold leading-[1.18] tracking-tight text-[var(--text-primary)] sm:text-[31px]">
             {topic.title}
           </h1>
           {subtitle && (
-            <p
-              className={`mt-2.5 text-[15px] leading-relaxed ${
-                isDarkMode ? 'text-[#A1A8B3]' : 'text-[#475569]'
-              }`}
-            >
+            <p className="mt-2.5 text-[15px] leading-relaxed text-[var(--text-secondary)]">
               {subtitle}
             </p>
           )}
 
-          <div
-            className={`mt-4 flex items-center gap-2 text-xs font-semibold ${
-              isDarkMode ? 'text-[#A1A8B3]' : 'text-[#475569]'
-            }`}
-          >
-            <BookOpen className="h-4 w-4 shrink-0" strokeWidth={2} />
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+            <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-cyan)]" strokeWidth={2} />
             <span className="tabular-nums">
               Page {currentPageIndex + 1} of {totalPages}
             </span>
-            <span>•</span>
+            <span>·</span>
             <span className="tabular-nums">~{readingMinutes} min read</span>
-          </div>
-
-          <div
-            className={`mt-2.5 h-1.5 w-full overflow-hidden rounded-full ${
-              isDarkMode ? 'bg-[#1E2534]' : 'bg-[#E2E8F0]'
-            }`}
-          >
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                isDarkMode ? 'bg-[#38BDF8]' : 'bg-[#0284C7]'
-              }`}
-              style={{ width: `${progressPercent}%` }}
-            />
+            {topic.verifiedBy && (
+              <>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 text-[var(--accent-cyan)]">
+                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={2} />
+                  Verified
+                </span>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Cover Page (Page 1) */}
+        {/* Cover Page */}
         {currentPage?.type === 'cover' && (
           <section className="space-y-4 pt-1">
-            <div
-              className={`rounded-2xl border p-5 ${
-                isDarkMode
-                  ? 'border-[#1E2534] bg-[#121722]'
-                  : 'border-[#E2E8F0] bg-white'
-              }`}
-            >
-              <span
-                className={`inline-block rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wider ${
-                  isDarkMode
-                    ? 'border border-[#1E2534] bg-[rgba(56,189,248,0.14)] text-[#38BDF8]'
-                    : 'bg-[rgba(2,132,199,0.10)] text-[#0284C7]'
-                }`}
-              >
+            <div className="jotta-sheen-surface rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+              <span className="inline-block rounded-full bg-[var(--accent-cyan-tint)] px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
                 {topic.chapter}
               </span>
-
-              {topic.verifiedBy && (
-                <p
-                  className={`mt-3 inline-flex items-center gap-1.5 text-xs font-semibold ${
-                    isDarkMode ? 'text-[#A78BFA]' : 'text-[#0284C7]'
-                  }`}
-                >
-                  <ShieldCheck className="h-4 w-4" strokeWidth={2} />
-                  Verified Note ({topic.verifiedBy})
-                </p>
-              )}
 
               <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <button
                   type="button"
-                  onClick={() => setShowGist(true)}
-                  className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-xs font-bold transition-colors ${
-                    isDarkMode
-                      ? 'border-[#1E2534] bg-[rgba(167,139,250,0.14)] text-[#A78BFA]'
-                      : 'border-[#ECD7A4] bg-[#F6E9C9] text-[#7C3AED]'
-                  }`}
+                  onClick={handleNext}
+                  disabled={totalPages <= 1}
+                  className="jotta-btn-cyan flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-extrabold disabled:opacity-40"
                 >
-                  <Zap className="h-4 w-4" strokeWidth={2} />
-                  60-Second Gist
+                  Start Reading
+                  <ChevronRight className="h-4 w-4" strokeWidth={2.2} />
                 </button>
                 <button
                   type="button"
-                  onClick={handleNext}
-                  disabled={totalPages <= 1}
-                  className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-bold transition-opacity disabled:opacity-40 ${
-                    isDarkMode
-                      ? 'bg-[#38BDF8] text-[#04131E]'
-                      : 'bg-[#0284C7] text-white'
-                  }`}
+                  onClick={() => setShowGist(true)}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--accent-violet-tint)] px-4 py-3 text-xs font-bold text-[var(--accent-violet)]"
                 >
-                  Start Lesson
-                  <ChevronRight className="h-4 w-4" strokeWidth={2.2} />
+                  <Zap className="h-4 w-4" strokeWidth={2} />
+                  60-Second Gist
                 </button>
               </div>
             </div>
@@ -838,78 +695,70 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
         {/* Practice Quiz Page */}
         {currentPage?.type === 'quiz' && currentPage.quiz && (
-          <QuizPage questions={currentPage.quiz} isDarkMode={isDarkMode} />
+          <QuizPage questions={currentPage.quiz} />
         )}
 
         {/* Sources Page */}
         {currentPage?.type === 'sources' && currentPage.sources && (
           <section className="space-y-4">
             <div className="flex items-center gap-3">
-              <span
-                className={`h-6 w-1 rounded-full ${
-                  isDarkMode ? 'bg-[#38BDF8]' : 'bg-[#0284C7]'
-                }`}
-              />
-              <h2 className="font-heading text-xl font-bold">Academic Sources</h2>
+              <span className="h-6 w-1 rounded-full bg-[var(--accent-cyan)]" />
+              <h2 className="font-heading text-xl font-bold text-[var(--text-primary)]">
+                Academic Sources
+              </h2>
             </div>
             <ul className="space-y-2.5">
-              {currentPage.sources.map((url, idx) => (
-                <li
-                  key={idx}
-                  className={`rounded-2xl border p-3.5 text-xs font-mono break-all ${
-                    isDarkMode
-                      ? 'border-[#1E2534] bg-[#121722] text-[#38BDF8]'
-                      : 'border-[#E2E8F0] bg-white text-[#0284C7]'
-                  }`}
-                >
-                  <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
-                    {url}
-                  </a>
-                </li>
-              ))}
+              {currentPage.sources.map((url, idx) =>
+                isSafeDiagramUrl(url) ? (
+                  <li
+                    key={idx}
+                    className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 font-mono text-xs break-all text-[var(--accent-cyan)]"
+                  >
+                    <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
+                      {url}
+                    </a>
+                  </li>
+                ) : null
+              )}
             </ul>
           </section>
         )}
       </main>
 
-      {/* Active Audio Mini-Bar (only visible while listening) */}
+      {/* Active Audio Mini-Bar */}
       {isPlayingAudio && (
-        <div className="fixed bottom-24 inset-x-0 z-30 mx-auto max-w-[26rem] px-4">
-          <div className="keep-dark flex items-center justify-between rounded-full border border-[#1E2534] bg-[#121722] px-4 py-2 text-xs text-white shadow-xl">
+        <div className="fixed inset-x-0 bottom-24 z-30 mx-auto max-w-[26rem] px-4">
+          <div className="flex items-center justify-between rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-xs text-[var(--text-primary)] shadow-lg">
             <span className="flex items-center gap-2 font-semibold">
-              <Volume2 className="h-4 w-4 text-[#38BDF8]" strokeWidth={2} />
+              <Volume2 className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
               Reading aloud ({audioSpeed.toFixed(1)}x)
             </span>
-            <button
-              type="button"
-              onClick={stopAudio}
-              className="font-bold text-[#38BDF8]"
-            >
+            <button type="button" onClick={stopAudio} className="font-bold text-[var(--accent-cyan)]">
               Stop
             </button>
           </div>
         </div>
       )}
 
-      {/* Floating Bottom Pill Dock */}
-      <div className="fixed bottom-4 inset-x-0 z-30 mx-auto max-w-[26rem] px-4">
-        <div className="keep-dark flex items-center justify-between rounded-full border border-[#1E2534] bg-[#121722] px-4 py-2 text-white shadow-2xl">
+      {/* Adaptive Bottom Pill Dock (Light/Dark safe) */}
+      <div className="fixed inset-x-0 bottom-4 z-30 mx-auto max-w-[26rem] px-4">
+        <div className="jotta-sheen-surface flex items-center justify-between rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-[var(--text-primary)] shadow-xl">
           <button
             type="button"
             onClick={() => {
               stopAudio();
-              router.push('/');
+              router.push('/?tab=courses');
             }}
-            className="flex flex-col items-center gap-0.5 px-2 py-1 text-slate-400 transition-colors hover:text-white"
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
             <Home className="h-4 w-4" strokeWidth={2} />
-            <span className="text-[10px] font-semibold">Home</span>
+            <span className="text-[10px] font-semibold">Courses</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowContents(true)}
-            className="flex flex-col items-center gap-0.5 px-2 py-1 text-slate-400 transition-colors hover:text-white"
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
             <List className="h-4 w-4" strokeWidth={2} />
             <span className="text-[10px] font-semibold">Contents</span>
@@ -918,10 +767,10 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
           <button
             type="button"
             onClick={toggleSpeech}
-            className="flex flex-col items-center gap-0.5 px-2 py-1 text-slate-400 transition-colors hover:text-white"
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
             {isPlayingAudio ? (
-              <Pause className="h-4 w-4 text-[#38BDF8]" strokeWidth={2} />
+              <Pause className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
             ) : (
               <Play className="h-4 w-4" strokeWidth={2} />
             )}
@@ -936,7 +785,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               onClick={handlePrev}
               disabled={currentPageIndex === 0}
               aria-label="Previous page"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 transition-colors hover:text-white disabled:opacity-30"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-30"
             >
               <ChevronLeft className="h-5 w-5" strokeWidth={2.2} />
             </button>
@@ -945,11 +794,7 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               onClick={handleNext}
               disabled={currentPageIndex >= totalPages - 1}
               aria-label="Next page"
-              className={`flex h-10 w-10 items-center justify-center rounded-full transition-opacity disabled:opacity-35 ${
-                isDarkMode
-                  ? 'bg-[#38BDF8] text-[#04131E]'
-                  : 'bg-[#0284C7] text-white'
-              }`}
+              className="jotta-btn-cyan flex h-10 w-10 items-center justify-center rounded-full disabled:opacity-35"
             >
               <ChevronRight className="h-5 w-5" strokeWidth={2.5} />
             </button>
@@ -959,25 +804,21 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
       {/* Table of Contents Sheet */}
       {showContents && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65"
+          onClick={() => setShowContents(false)}
+        >
           <div
-            className={`max-h-[75vh] w-full max-w-md overflow-y-auto rounded-t-3xl border-t p-5 space-y-3 ${
-              isDarkMode
-                ? 'border-[#1E2534] bg-[#121722] text-[#F8FAFC]'
-                : 'border-[#E2E8F0] bg-[#F4F6F9] text-[#121722]'
-            }`}
+            className="jotta-slide-up max-h-[75vh] w-full max-w-md space-y-3 overflow-y-auto rounded-t-3xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)]"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className={`flex items-center justify-between border-b pb-3 ${
-                isDarkMode ? 'border-[#1E2534]' : 'border-[#E2E8F0]'
-              }`}
-            >
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
               <h3 className="font-heading text-base font-bold">Lesson Contents</h3>
               <button
                 type="button"
                 onClick={() => setShowContents(false)}
                 aria-label="Close contents"
-                className="p-1"
+                className="p-1 text-[var(--text-secondary)]"
               >
                 <X className="h-5 w-5" strokeWidth={2} />
               </button>
@@ -995,12 +836,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                     }}
                     className={`flex w-full items-center justify-between rounded-xl px-3.5 py-3 text-left text-xs font-bold transition-colors ${
                       active
-                        ? isDarkMode
-                          ? 'bg-[rgba(56,189,248,0.14)] text-[#38BDF8]'
-                          : 'bg-[rgba(2,132,199,0.10)] text-[#0284C7]'
-                        : isDarkMode
-                          ? 'hover:bg-[#19202E]'
-                          : 'hover:bg-[#E9EEF5]'
+                        ? 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-sub)]'
                     }`}
                   >
                     <span className="truncate pr-2">
@@ -1015,30 +852,53 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
         </div>
       )}
 
-      {/* Overflow Menu Sheet (...) */}
+      {/* Reader Settings Sheet */}
       {showMenu && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65"
+          onClick={() => setShowMenu(false)}
+        >
           <div
-            className={`w-full max-w-md rounded-t-3xl border-t p-5 space-y-4 ${
-              isDarkMode
-                ? 'border-[#1E2534] bg-[#121722] text-[#F8FAFC]'
-                : 'border-[#E2E8F0] bg-[#F4F6F9] text-[#121722]'
-            }`}
+            className="jotta-slide-up w-full max-w-md space-y-4 rounded-t-3xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)]"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className={`flex items-center justify-between border-b pb-3 ${
-                isDarkMode ? 'border-[#1E2534]' : 'border-[#E2E8F0]'
-              }`}
-            >
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
               <h3 className="font-heading text-base font-bold">Reader Settings</h3>
               <button
                 type="button"
                 onClick={() => setShowMenu(false)}
                 aria-label="Close reader settings"
-                className="p-1"
+                className="p-1 text-[var(--text-secondary)]"
               >
                 <X className="h-5 w-5" strokeWidth={2} />
               </button>
+            </div>
+
+            {/* Reading Font Size */}
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold">Text Size</span>
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: 'sm', label: 'A-' },
+                    { id: 'md', label: 'A' },
+                    { id: 'lg', label: 'A+' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateFontSize(opt.id)}
+                    className={`min-h-[34px] min-w-[40px] rounded-xl text-xs font-extrabold ${
+                      fontSize === opt.id
+                        ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                        : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Global Light/Dark Toggle */}
@@ -1047,20 +907,16 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               <button
                 type="button"
                 onClick={() => setIsDarkMode((prev) => !prev)}
-                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold ${
-                  isDarkMode
-                    ? 'bg-[#19202E] text-[#F8FAFC]'
-                    : 'bg-[#E9EEF5] text-[#121722]'
-                }`}
+                className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)]"
               >
                 {isDarkMode ? (
                   <>
-                    <Sun className="h-4 w-4 text-violet-400" strokeWidth={2} />
+                    <Sun className="h-4 w-4 text-[var(--accent-violet)]" strokeWidth={2} />
                     Switch to Light
                   </>
                 ) : (
                   <>
-                    <Moon className="h-4 w-4 text-[#0284C7]" strokeWidth={2} />
+                    <Moon className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
                     Switch to Dark
                   </>
                 )}
@@ -1076,12 +932,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                   onClick={() => setNaturalPacing((prev) => !prev)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
                     naturalPacing
-                      ? isDarkMode
-                        ? 'bg-[rgba(56,189,248,0.14)] text-[#38BDF8]'
-                        : 'bg-[rgba(2,132,199,0.10)] text-[#0284C7]'
-                      : isDarkMode
-                        ? 'bg-[#19202E] text-[#A1A8B3]'
-                        : 'bg-[#E9EEF5] text-[#475569]'
+                      ? 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                      : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
                   }`}
                 >
                   Natural Pacing: {naturalPacing ? 'On' : 'Off'}
@@ -1095,12 +947,8 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                     onClick={() => setAudioSpeed(speed)}
                     className={`rounded-xl py-2 text-xs font-bold tabular-nums ${
                       audioSpeed === speed
-                        ? isDarkMode
-                          ? 'bg-[#38BDF8] text-[#04131E]'
-                          : 'bg-[#0284C7] text-white'
-                        : isDarkMode
-                          ? 'bg-[#19202E] text-[#A1A8B3]'
-                          : 'bg-[#E9EEF5] text-[#475569]'
+                        ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                        : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
                     }`}
                   >
                     {speed.toFixed(1)}x
@@ -1109,18 +957,13 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
               </div>
             </div>
 
-            {/* 60-Second Gist */}
             <button
               type="button"
               onClick={() => {
                 setShowMenu(false);
                 setShowGist(true);
               }}
-              className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-xs font-bold ${
-                isDarkMode
-                  ? 'bg-[rgba(167,139,250,0.14)] text-[#A78BFA]'
-                  : 'bg-[#F6E9C9] text-[#7C3AED]'
-              }`}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-violet-tint)] py-3 text-xs font-bold text-[var(--accent-violet)]"
             >
               <Zap className="h-4 w-4" strokeWidth={2} />
               Open 60-Second Gist
@@ -1131,24 +974,16 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
 
       {/* 60-Second Gist Modal */}
       {showGist && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+          onClick={() => setShowGist(false)}
+        >
           <div
-            className={`w-full max-w-md space-y-4 rounded-3xl border p-6 shadow-2xl ${
-              isDarkMode
-                ? 'border-[#1E2534] bg-[#121722] text-[#F8FAFC]'
-                : 'border-[#E2E8F0] bg-[#F4F6F9] text-[#121722]'
-            }`}
+            className="jotta-slide-up w-full max-w-md space-y-4 rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-[var(--text-primary)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className={`flex items-center justify-between border-b pb-3 ${
-                isDarkMode ? 'border-[#1E2534]' : 'border-[#E2E8F0]'
-              }`}
-            >
-              <span
-                className={`flex items-center gap-2 font-heading text-sm font-bold ${
-                  isDarkMode ? 'text-[#A78BFA]' : 'text-[#7C3AED]'
-                }`}
-              >
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
+              <span className="flex items-center gap-2 font-heading text-sm font-bold text-[var(--accent-violet)]">
                 <Zap className="h-4 w-4" strokeWidth={2} />
                 60-Second Gist (Exam Focus)
               </span>
@@ -1156,23 +991,17 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
                 type="button"
                 onClick={() => setShowGist(false)}
                 aria-label="Close gist"
-                className="p-1"
+                className="p-1 text-[var(--text-secondary)]"
               >
                 <X className="h-5 w-5" strokeWidth={2} />
               </button>
             </div>
-            <ul
-              className={`space-y-2.5 text-sm leading-relaxed ${
-                isDarkMode ? 'text-[#E2E8F0]' : 'text-[#19202E]'
-              }`}
-            >
+            <ul className="space-y-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
               {gistPoints.length > 0 ? (
                 gistPoints.map((point, idx) => (
                   <li key={idx} className="flex items-start gap-2">
                     <CheckCircle2
-                      className={`mt-1 h-4 w-4 shrink-0 ${
-                        isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-                      }`}
+                      className="mt-1 h-4 w-4 shrink-0 text-[var(--accent-cyan)]"
                       strokeWidth={2}
                     />
                     <span>{point}</span>
@@ -1185,35 +1014,10 @@ export function BookReader({ topicId, onBack }: BookReaderProps) {
             <button
               type="button"
               onClick={() => setShowGist(false)}
-              className={`w-full rounded-xl py-3 text-xs font-extrabold ${
-                isDarkMode
-                  ? 'bg-[#38BDF8] text-[#04131E]'
-                  : 'bg-[#0284C7] text-white'
-              }`}
+              className="jotta-btn-cyan w-full rounded-xl py-3 text-xs font-extrabold"
             >
               Back to Lesson
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Zoom SVG Modal */}
-      {zoomSvg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
-          <div
-            className={`relative max-h-[85vh] w-full max-w-2xl overflow-auto rounded-3xl p-6 shadow-2xl ${
-              isDarkMode ? 'bg-[#121722]' : 'bg-white'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setZoomSvg(null)}
-              aria-label="Close zoomed diagram"
-              className="absolute right-4 top-4 rounded-full bg-[#19202E] p-2 text-white"
-            >
-              <X className="h-5 w-5" strokeWidth={2} />
-            </button>
-            <div className="flex justify-center py-8" dangerouslySetInnerHTML={{ __html: zoomSvg }} />
           </div>
         </div>
       )}

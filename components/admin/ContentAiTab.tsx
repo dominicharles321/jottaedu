@@ -468,16 +468,78 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           Free Preview
         </label>
 
-        <label className={`mt-4 block text-xs font-semibold ${palette.secondary}`}>
-          Note content
+        <div className="mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={`text-xs font-semibold ${palette.secondary}`}>Note content</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setContent((prev) =>
+                    `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`diagram
+title: Figure 1: Structure & Labels
+discipline: Nursing / Engineering
+image: https://example.com/diagram.png
+paper: true
+caption: Explain what students should observe in this diagram.
+labels:
+- 1 | Main Part | Short explanation of its function | 45,30
+- 2 | Secondary Part | Key exam note about this part | 62,65
+\`\`\``
+                  )
+                }
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+              >
+                + Labeled Diagram
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setContent((prev) =>
+                    `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`flow
+title: Process / Pathway
+discipline: Clinical / Engineering
+direction: vertical
+caption: Step-by-step sequence to memorize for exams.
+- Step 1 | Initial input or patient assessment | cyan
+- Step 2 | Processing, diagnosis, or control action | violet
+- Step 3 | Verified output or intervention | positive
+\`\`\``
+                  )
+                }
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+              >
+                + Flow Diagram
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setContent((prev) =>
+                    `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`svg
+<svg viewBox="0 0 320 120" xmlns="http://www.w3.org/2000/svg">
+  <rect x="20" y="35" width="90" height="50" rx="10" fill="none" stroke="#0284C7" stroke-width="2.5"/>
+  <text x="65" y="64" text-anchor="middle" fill="#0284C7" font-size="13" font-weight="bold">Input</text>
+  <line x1="110" y1="60" x2="195" y2="60" stroke="#7C3AED" stroke-width="2.5"/>
+  <rect x="200" y="35" width="95" height="50" rx="10" fill="none" stroke="#7C3AED" stroke-width="2.5"/>
+  <text x="247" y="64" text-anchor="middle" fill="#7C3AED" font-size="13" font-weight="bold">Output</text>
+</svg>
+\`\`\``
+                  )
+                }
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+              >
+                + Vector SVG
+              </button>
+            </div>
+          </div>
           <textarea
             value={content}
             onChange={(event) => setContent(event.target.value)}
             rows={16}
-            placeholder="Use ## section headings and the reader's supported callout and question formats."
+            placeholder="Use ## section headings, callout rules, quiz questions, or insert detailed diagrams above."
             className={`mt-1.5 w-full resize-y rounded-xl border px-3 py-3 font-mono text-xs leading-relaxed ${palette.input}`}
           />
-        </label>
+        </div>
         <label className={`mt-3 block text-xs font-semibold ${palette.secondary}`}>
           60-second gist
           <textarea

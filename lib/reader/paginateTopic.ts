@@ -36,8 +36,12 @@ function countWords(value: string): number {
   return value.trim().split(/\s+/).filter(Boolean).length;
 }
 
+const DIAGRAM_FENCE_START = /^```(?:svg|diagram|flow)(?:\s|\n|$)/i;
+const MARKDOWN_IMAGE_LINE = /^!\[[^\]]*\]\([^)]+\)\s*$/;
+
 function countBlockWords(value: string): number {
-  if (/^```svg(?:\s|\n|$)/i.test(value.trimStart())) return 0;
+  const trimmed = value.trimStart();
+  if (DIAGRAM_FENCE_START.test(trimmed) || MARKDOWN_IMAGE_LINE.test(trimmed)) return 0;
   return countWords(value);
 }
 

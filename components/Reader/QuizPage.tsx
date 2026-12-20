@@ -6,10 +6,10 @@ import type { QuizItem } from '@/lib/reader/paginateTopic';
 
 interface QuizPageProps {
   questions: QuizItem[];
-  isDarkMode: boolean;
+  isDarkMode?: boolean;
 }
 
-export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
+export function QuizPage({ questions }: QuizPageProps) {
   const [selected, setSelected] = useState<Record<number, number>>({});
 
   const answeredCount = Object.keys(selected).length;
@@ -28,44 +28,20 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span
-            className={`h-6 w-1 rounded-full ${
-              isDarkMode ? 'bg-[#38BDF8]' : 'bg-[#0284C7]'
-            }`}
-          />
-          <h2
-            className={`font-heading text-xl font-bold tracking-tight ${
-              isDarkMode ? 'text-[#F8FAFC]' : 'text-[#121722]'
-            }`}
-          >
+          <span className="h-6 w-1 rounded-full bg-[var(--accent-cyan)]" />
+          <h2 className="font-heading text-xl font-bold tracking-tight text-[var(--text-primary)]">
             Practice Questions
           </h2>
         </div>
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
-            isDarkMode
-              ? 'bg-[#19202E] text-[#38BDF8]'
-              : 'bg-[rgba(2,132,199,0.10)] text-[#0284C7]'
-          }`}
-        >
+        <span className="rounded-full bg-[var(--accent-cyan-tint)] px-3 py-1 text-xs font-bold tabular-nums text-[var(--accent-cyan)]">
           {answeredCount} / {questions.length}
         </span>
       </div>
 
       {allAnswered && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-2xl border p-4 ${
-            isDarkMode
-              ? 'border-[#1E2534] bg-[rgba(56,189,248,0.14)] text-[#F8FAFC]'
-              : 'border-[#38BDF8] bg-[rgba(2,132,199,0.10)] text-[#0F172A]'
-          }`}
-        >
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan-tint)] p-4 text-[var(--text-primary)]">
           <div>
-            <p
-              className={`text-xs font-bold uppercase tracking-wider ${
-                isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-              }`}
-            >
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
               Quiz Complete
             </p>
             <p className="mt-1 font-heading text-lg font-bold tabular-nums">
@@ -75,11 +51,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
           <button
             type="button"
             onClick={() => setSelected({})}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
-              isDarkMode
-                ? 'bg-[#38BDF8] text-[#04131E]'
-                : 'bg-[#0284C7] text-white'
-            }`}
+            className="jotta-btn-cyan inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold"
           >
             <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
             Retry
@@ -95,22 +67,10 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
           return (
             <section
               key={qIndex}
-              className={`rounded-2xl border p-4 sm:p-5 ${
-                isDarkMode
-                  ? 'border-[#1E2534] bg-[#121722]'
-                  : 'border-[#E2E8F0] bg-white'
-              }`}
+              className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5"
             >
-              <p
-                className={`text-[15px] font-semibold leading-relaxed ${
-                  isDarkMode ? 'text-[#F8FAFC]' : 'text-[#121722]'
-                }`}
-              >
-                <span
-                  className={`mr-1.5 font-heading font-bold ${
-                    isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-                  }`}
-                >
+              <p className="text-[15px] font-semibold leading-relaxed text-[var(--text-primary)]">
+                <span className="mr-1.5 font-heading font-bold text-[var(--accent-cyan)]">
                   Q{qIndex + 1}.
                 </span>
                 {item.question}
@@ -122,23 +82,19 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                   const isCorrectOption = item.answer === optIndex;
                   const letter = String.fromCharCode(65 + optIndex);
 
-                  let optionStyle = isDarkMode
-                    ? 'border-[#1E2534] bg-[#19202E] text-[#E2E8F0] hover:border-[#1E2534]'
-                    : 'border-[#E2E8F0] bg-[#F4F6F9] text-[#19202E] hover:border-[#CBD5E1]';
+                  let optionStyle =
+                    'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-primary)] hover:border-[var(--accent-cyan)]/50';
 
                   if (hasPicked) {
                     if (isCorrectOption) {
-                      optionStyle = isDarkMode
-                        ? 'border-[#A78BFA]/50 bg-[rgba(167,139,250,0.14)] text-[#F8FAFC]'
-                        : 'border-[#38BDF8]/40 bg-[rgba(56,189,248,0.14)] text-[#121722]';
+                      optionStyle =
+                        'border-[var(--accent-positive)]/60 bg-[var(--accent-positive-tint)] text-[var(--text-primary)]';
                     } else if (isSelected) {
-                      optionStyle = isDarkMode
-                        ? 'border-[#FF5364]/50 bg-[#2A1519] text-[#F8FAFC]'
-                        : 'border-[#DC2626]/40 bg-[#FEE2E2] text-[#121722]';
+                      optionStyle =
+                        'border-rose-500/60 bg-rose-500/12 text-[var(--text-primary)]';
                     } else {
-                      optionStyle = isDarkMode
-                        ? 'border-[#1E2534] bg-[#121722] text-[#64748B] opacity-65'
-                        : 'border-[#E2E8F0] bg-[#F4F6F9] text-[#64748B] opacity-65';
+                      optionStyle =
+                        'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] opacity-65';
                     }
                   }
 
@@ -151,25 +107,21 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                       className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left text-sm transition-colors ${optionStyle}`}
                     >
                       <span className="flex items-start gap-2.5">
-                        <span className="font-heading text-xs font-bold opacity-75 pt-0.5">
+                        <span className="pt-0.5 font-heading text-xs font-bold opacity-75">
                           {letter}.
                         </span>
                         <span className="leading-snug">{option}</span>
                       </span>
                       {hasPicked && isCorrectOption && (
                         <CheckCircle2
-                          className={`h-4 w-4 shrink-0 ${
-                            isDarkMode ? 'text-[#A78BFA]' : 'text-[#38BDF8]'
-                          }`}
-                          strokeWidth={2}
+                          className="h-4 w-4 shrink-0 text-[var(--accent-positive)]"
+                          strokeWidth={2.2}
                         />
                       )}
                       {hasPicked && isSelected && !isCorrectOption && (
                         <XCircle
-                          className={`h-4 w-4 shrink-0 ${
-                            isDarkMode ? 'text-[#FF5364]' : 'text-[#DC2626]'
-                          }`}
-                          strokeWidth={2}
+                          className="h-4 w-4 shrink-0 text-rose-500"
+                          strokeWidth={2.2}
                         />
                       )}
                     </button>
@@ -182,13 +134,7 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
                   role="status"
                   aria-live="polite"
                   className={`mt-3 text-sm font-bold ${
-                    picked === item.answer
-                      ? isDarkMode
-                        ? 'text-[#A78BFA]'
-                        : 'text-[#0284C7]'
-                      : isDarkMode
-                        ? 'text-[#FF7A88]'
-                        : 'text-[#B91C1C]'
+                    picked === item.answer ? 'text-[var(--accent-positive)]' : 'text-rose-500'
                   }`}
                 >
                   {picked === item.answer ? 'Correct' : 'Incorrect'}
@@ -196,20 +142,8 @@ export function QuizPage({ questions, isDarkMode }: QuizPageProps) {
               )}
 
               {hasPicked && item.why && (
-                <div
-                  className={`mt-3 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                    isDarkMode
-                      ? 'bg-[#19202E] text-[#A1A8B3]'
-                      : 'bg-[#E9EEF5] text-[#475569]'
-                  }`}
-                >
-                  <span
-                    className={`font-bold ${
-                      isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'
-                    }`}
-                  >
-                    Explanation:{' '}
-                  </span>
+                <div className="mt-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <span className="font-bold text-[var(--accent-cyan)]">Explanation: </span>
                   {item.why}
                 </div>
               )}

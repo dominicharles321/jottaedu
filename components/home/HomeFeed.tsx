@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Megaphone,
   MessageCircle,
+  MessageSquarePlus,
   Plus,
   RefreshCw,
   Repeat2,
@@ -82,6 +83,7 @@ interface HomeFeedProps {
   onReportMessage: (messageId: string) => Promise<void>;
   onSearchChange: (value: string) => void;
   onGoToTab: (tab: TabView) => void;
+  onMessageAuthor?: (author: { nickname: string; school: string; level: string }) => void;
 }
 
 function formatUpdateTime(value: string): string {
@@ -163,6 +165,7 @@ export function HomeFeed({
   onOpenReply,
   onEngageUpdate,
   onGoToTab,
+  onMessageAuthor,
 }: HomeFeedProps) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<'post' | 'question' | 'poll'>('post');
@@ -360,13 +363,36 @@ export function HomeFeed({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onYardFilterChange(yardFilter === 'myschool' ? 'all' : 'myschool')}
-              className="inline-flex h-7 shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-cyan)]/50"
-            >
-              {msg.school}
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onMessageAuthor &&
+                !(
+                  currentUser?.profile?.nickname &&
+                  currentUser.profile.nickname.toLowerCase() === msg.nickname.toLowerCase()
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMessageAuthor({
+                        nickname: msg.nickname,
+                        school: msg.school,
+                        level: msg.level,
+                      })
+                    }
+                    aria-label={`Message @${msg.nickname} in The Yard`}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--accent-cyan)]/35 bg-[var(--accent-cyan-tint)] px-2.5 text-[11px] font-bold text-[var(--accent-cyan)] transition-opacity hover:opacity-90"
+                  >
+                    <MessageSquarePlus className="h-3 w-3" strokeWidth={2.2} />
+                    DM
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={() => onYardFilterChange(yardFilter === 'myschool' ? 'all' : 'myschool')}
+                className="inline-flex h-7 shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-cyan)]/50"
+              >
+                {msg.school}
+              </button>
+            </div>
           </div>
         </div>
       </article>

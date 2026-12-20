@@ -262,7 +262,7 @@ textarea {
   }
 }
 .jotta-tab-enter {
-  animation: jotta-tab-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-tab-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Smooth chat thread push & inbox pop transitions */
@@ -277,7 +277,7 @@ textarea {
   }
 }
 .jotta-thread-enter {
-  animation: jotta-thread-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-thread-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes jotta-inbox-enter {
@@ -291,7 +291,7 @@ textarea {
   }
 }
 .jotta-inbox-enter {
-  animation: jotta-inbox-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-inbox-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Smooth message bubble arrival */
@@ -306,7 +306,7 @@ textarea {
   }
 }
 .jotta-msg-in {
-  animation: jotta-msg-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-msg-in 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Smooth Fact or Cap card transition */
@@ -321,7 +321,7 @@ textarea {
   }
 }
 .jotta-card-swap {
-  animation: jotta-card-swap 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-card-swap 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Smooth dropdown popover reveal */
@@ -336,7 +336,7 @@ textarea {
   }
 }
 .jotta-dropdown-in {
-  animation: jotta-dropdown-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-dropdown-in 150ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   transform-origin: top center;
 }
 
@@ -352,7 +352,7 @@ textarea {
   }
 }
 .jotta-slide-up {
-  animation: jotta-slide-up 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-slide-up 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes jotta-fade-in {
@@ -364,7 +364,7 @@ textarea {
   }
 }
 .jotta-fade-in {
-  animation: jotta-fade-in 150ms ease-out both;
+  animation: jotta-fade-in 150ms ease-out backwards;
 }
 
 /* Smooth GPU-composited slide+fade for live rotating Campus Wars ticker */
@@ -379,7 +379,7 @@ textarea {
   }
 }
 .jotta-ticker-in {
-  animation: jotta-ticker-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: jotta-ticker-in 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Hide scrollbars cleanly + silky inertial horizontal scrolling */
@@ -469,10 +469,12 @@ textarea:focus-visible {
 [data-theme='daylight'] [class~='bg-[#0D0E12]'],
 [data-theme='daylight'] [class~='bg-[#14161B]'],
 [data-theme='daylight'] [class~='bg-[#12151C]'],
+[data-theme='daylight'] [class~='bg-[#121722]'],
 [data-theme='daylight'] [class~='bg-[#131C19]'],
 [data-theme='light'] [class~='bg-[#0D0E12]'],
 [data-theme='light'] [class~='bg-[#14161B]'],
 [data-theme='light'] [class~='bg-[#12151C]'],
+[data-theme='light'] [class~='bg-[#121722]'],
 [data-theme='light'] [class~='bg-[#131C19]'] {
   background-color: var(--bg-surface);
 }
@@ -480,19 +482,23 @@ textarea:focus-visible {
 [data-theme='daylight'] [class~='bg-[#000000]'],
 [data-theme='daylight'] [class~='bg-[#090A0D]'],
 [data-theme='daylight'] [class~='bg-[#0B0D11]'],
+[data-theme='daylight'] [class~='bg-[#0B0E14]'],
 [data-theme='daylight'] [class~='bg-[#0C1210]'],
 [data-theme='light'] [class~='bg-[#000000]'],
 [data-theme='light'] [class~='bg-[#090A0D]'],
 [data-theme='light'] [class~='bg-[#0B0D11]'],
+[data-theme='light'] [class~='bg-[#0B0E14]'],
 [data-theme='light'] [class~='bg-[#0C1210]'] {
   background-color: var(--bg-canvas);
 }
 
 [data-theme='daylight'] [class~='bg-[#16181D]'],
 [data-theme='daylight'] [class~='bg-[#1D2028]'],
+[data-theme='daylight'] [class~='bg-[#19202E]'],
 [data-theme='daylight'] [class~='bg-[#1B2723]'],
 [data-theme='light'] [class~='bg-[#16181D]'],
 [data-theme='light'] [class~='bg-[#1D2028]'],
+[data-theme='light'] [class~='bg-[#19202E]'],
 [data-theme='light'] [class~='bg-[#1B2723]'] {
   background-color: var(--bg-surface-sub);
 }
