@@ -68,6 +68,7 @@ export interface CurrentUserProfile {
   department: string;
   level: 'L100' | 'L200' | 'L300' | 'L400';
   schoolLocked?: boolean;
+  levelLocked?: boolean;
   isFoundingMember: boolean;
   streakDays: number;
   carryoverShield: number;

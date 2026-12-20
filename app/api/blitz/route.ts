@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
 
@@ -76,8 +78,19 @@ export async function POST(req: Request) {
     }
     if (!alreadyPlayed && isCorrect) {
       state.correctIds.push(cardId);
+      const session = await getServerSession(authOptions);
+      let targetSchoolShort = schoolShort;
+      if (session?.user?.id) {
+        const profile = await db.profile.findUnique({
+          where: { userId: session.user.id },
+          select: { school: { select: { shortName: true } } },
+        });
+        if (profile?.school?.shortName) {
+          targetSchoolShort = profile.school.shortName;
+        }
+      }
       const schoolUpdate = await db.school.updateMany({
-        where: { shortName: schoolShort, isActive: true },
+        where: { shortName: targetSchoolShort, isActive: true },
         data: { points: { increment: 15 } },
       });
       if (schoolUpdate.count > 0) pointsAwarded = 15;

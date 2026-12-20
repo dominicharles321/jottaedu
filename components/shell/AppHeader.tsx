@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, ChevronDown, Moon, School as SchoolIcon, Sun, UserRound } from 'lucide-react';
+import { Bell, Check, ChevronDown, Lock, Moon, School as SchoolIcon, Sun, UserRound } from 'lucide-react';
 import type { CurrentUser, School } from './types';
 
 interface AppHeaderProps {
@@ -109,15 +109,15 @@ export function AppHeader({
 
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-      {/* Row 1: Compact Wordmark + XP Pill | Theme Dropdown */}
-      <div className="flex h-[50px] w-full items-center justify-between gap-2 px-3.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex shrink-0 items-center gap-2">
+      {/* Row 1: Compact Wordmark + XP Pill | Sign in + Theme Dropdown */}
+      <div className="flex h-[50px] w-full items-center justify-between gap-1.5 px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <span
               className="jotta-ring-cyan h-2.5 w-2.5 rounded-full bg-[var(--accent-cyan)]"
               aria-hidden="true"
             />
-            <span className="font-heading text-[18.5px] font-extrabold leading-none tracking-[-0.025em] text-[var(--text-primary)]">
+            <span className="font-heading text-[18px] font-extrabold leading-none tracking-[-0.025em] text-[var(--text-primary)]">
               Jotta
             </span>
           </div>
@@ -132,45 +132,58 @@ export function AppHeader({
                   ? `${displayXp} XP — Open profile`
                   : 'Sign in to earn XP'
             }
-            className={`inline-flex h-7 shrink-0 items-center rounded-full border px-2.5 text-[11.5px] font-semibold leading-none tabular-nums transition-opacity hover:opacity-90 ${
+            className={`inline-flex h-7 max-w-[120px] shrink items-center truncate rounded-full border px-2 text-[11px] font-semibold leading-none tabular-nums transition-opacity hover:opacity-90 ${
+              !isSignedIn && headerPillText ? 'hidden min-[400px]:inline-flex' : ''
+            } ${
               headerPillTone === 'violet'
                 ? 'border-[var(--accent-violet)]/60 bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
                 : 'border-[var(--accent-cyan)]/75 bg-[var(--accent-cyan-tint)] font-heading font-bold text-[var(--accent-cyan)]'
             }`}
           >
-            {headerPillText ?? `${displayXp.toLocaleString()} XP`}
+            <span className="truncate">{headerPillText ?? `${displayXp.toLocaleString()} XP`}</span>
           </button>
         </div>
 
-        {/* Right: Theme dropdown pill */}
-        <div ref={menuRef} className="relative shrink-0">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((open) => !open)}
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
-            aria-label={`Appearance: ${isDarkMode ? 'Midnight' : 'Daylight'}`}
-            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[12.5px] font-semibold transition-colors"
-            style={{
-              backgroundColor: 'var(--dropdown-bar-bg)',
-              color: 'var(--dropdown-bar-fg)',
-              borderColor: isDarkMode ? 'var(--border-hairline)' : 'var(--accent-cyan)',
-            }}
-          >
-            <span className="whitespace-nowrap">{isDarkMode ? 'Midnight' : 'Daylight'}</span>
-            {unreadNotifications > 0 && (
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-[var(--accent-cyan)]"
-                aria-hidden="true"
+        {/* Right: Visible Sign in / Sign up button (for guests) + Theme dropdown pill */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!isSignedIn && (
+            <button
+              type="button"
+              onClick={onOpenSignIn}
+              className="jotta-btn-cyan inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-full px-3 font-heading text-[12px] font-extrabold leading-none tracking-[-0.01em] whitespace-nowrap transition-opacity hover:opacity-95 active:scale-[0.98]"
+            >
+              Sign in
+            </button>
+          )}
+
+          <div ref={menuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((open) => !open)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              aria-label={`Appearance: ${isDarkMode ? 'Midnight' : 'Daylight'}`}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-[12px] border-[1.5px] px-2.5 text-[12px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--dropdown-bar-bg)',
+                color: 'var(--dropdown-bar-fg)',
+                borderColor: isDarkMode ? 'var(--border-hairline)' : 'var(--accent-cyan)',
+              }}
+            >
+              <span className="whitespace-nowrap">{isDarkMode ? 'Midnight' : 'Daylight'}</span>
+              {unreadNotifications > 0 && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--accent-cyan)]"
+                  aria-hidden="true"
+                />
+              )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 opacity-80 transition-transform duration-150 ${
+                  menuOpen ? 'rotate-180' : ''
+                }`}
+                strokeWidth={2.2}
               />
-            )}
-            <ChevronDown
-              className={`h-3.5 w-3.5 shrink-0 opacity-80 transition-transform duration-150 ${
-                menuOpen ? 'rotate-180' : ''
-              }`}
-              strokeWidth={2.2}
-            />
-          </button>
+            </button>
 
           {menuOpen && (
             <div
@@ -223,7 +236,10 @@ export function AppHeader({
                   <SchoolIcon className="h-3.5 w-3.5" strokeWidth={2} />
                   Campus
                 </span>
-                <span className="font-bold text-[var(--accent-violet)]">{selectedSchool.short}</span>
+                <span className="inline-flex items-center gap-1 font-bold text-[var(--accent-violet)]">
+                  {currentUser?.profile && <Lock className="h-3 w-3" strokeWidth={2.2} />}
+                  {selectedSchool.short}
+                </span>
               </button>
 
               <button
@@ -257,10 +273,11 @@ export function AppHeader({
                 className="flex min-h-[40px] w-full items-center gap-2 px-3.5 text-left text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-sub)] hover:text-[var(--text-primary)]"
               >
                 <UserRound className="h-3.5 w-3.5" strokeWidth={2} />
-                {isSignedIn ? 'Profile & Stats' : 'Sign In'}
+                {isSignedIn ? 'Profile & Stats' : 'Sign in / Sign up'}
               </button>
             </div>
           )}
+          </div>
         </div>
       </div>
 

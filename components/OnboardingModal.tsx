@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, Lock } from 'lucide-react';
 
 interface OnboardingSchool {
   id: string;
@@ -22,11 +22,14 @@ const levels = [
   { value: 'L400', label: '400L' },
 ] as const;
 
+type LevelValue = (typeof levels)[number]['value'];
+
 export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingModalProps) {
   const [schoolId, setSchoolId] = useState('');
   const [department, setDepartment] = useState('');
-  const [level, setLevel] = useState<(typeof levels)[number]['value']>('L100');
+  const [level, setLevel] = useState<LevelValue | ''>('');
   const [nickname, setNickname] = useState('');
+  const [confirmedPermanent, setConfirmedPermanent] = useState(false);
   const [nicknameState, setNicknameState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -64,9 +67,23 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
       : 'border-[#E2E8F0] bg-white text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0284C7] focus:ring-[#0284C7]/20'
   }`;
 
+  const selectedSchoolObj = schools.find((s) => s.id === schoolId) ?? null;
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting) return;
+    if (!schoolId) {
+      setError('Choose your university first.');
+      return;
+    }
+    if (!level) {
+      setError('Select your academic level first.');
+      return;
+    }
+    if (!confirmedPermanent) {
+      setError('Please confirm that your school and academic level are permanent.');
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
@@ -104,12 +121,18 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
           Get started with Jotta
         </h1>
         <p className={`mt-2 text-sm leading-6 ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
-          Add your campus and course details to join your student community.
+          Set your university and level once to unlock your campus spaces and courses.
         </p>
 
         <form className="mt-5 space-y-4" onSubmit={submit}>
           <label className="block text-xs font-semibold">
-            School
+            <span className="inline-flex items-center gap-1.5">
+              School
+              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${isDarkMode ? 'bg-[#A78BFA]/15 text-[#A78BFA]' : 'bg-[#7C3AED]/10 text-[#7C3AED]'}`}>
+                <Lock className="h-2.5 w-2.5" strokeWidth={2.4} />
+                Permanent
+              </span>
+            </span>
             <select className={fieldClass} value={schoolId} onChange={(event) => setSchoolId(event.target.value)} required>
               <option value="">Choose your school</option>
               {schools.map((school) => (
@@ -117,7 +140,7 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
               ))}
             </select>
             <span className={`mt-1 block text-[11px] font-normal ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
-              Cannot be changed after sign-up to keep campus spaces verified.
+              Locked permanently once you finish sign-up.
             </span>
           </label>
 
@@ -134,15 +157,50 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
             />
           </label>
 
-          <label className="block text-xs font-semibold">
-            Academic level
-            <select className={fieldClass} value={level} onChange={(event) => setLevel(event.target.value as (typeof levels)[number]['value'])} required>
-              {levels.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </select>
+          <div>
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="inline-flex items-center gap-1.5">
+                Academic level
+                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${isDarkMode ? 'bg-[#A78BFA]/15 text-[#A78BFA]' : 'bg-[#7C3AED]/10 text-[#7C3AED]'}`}>
+                  <Lock className="h-2.5 w-2.5" strokeWidth={2.4} />
+                  Permanent
+                </span>
+              </span>
+              {level && (
+                <span className={`font-bold tabular-nums ${isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'}`}>
+                  {level.replace(/^L/, '')}L selected
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5 grid grid-cols-4 gap-2" role="radiogroup" aria-label="Academic level">
+              {levels.map((item) => {
+                const active = level === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setLevel(item.value)}
+                    className={`min-h-[44px] rounded-xl border text-xs font-extrabold tabular-nums transition-colors ${
+                      active
+                        ? isDarkMode
+                          ? 'border-[#38BDF8] bg-[#38BDF8] text-[#04131E]'
+                          : 'border-[#0284C7] bg-[#0284C7] text-white'
+                        : isDarkMode
+                          ? 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] hover:border-[#38BDF8]/50'
+                          : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#0284C7]/50'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
             <span className={`mt-1 block text-[11px] font-normal ${isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]'}`}>
-              You can update your level up to twice per month.
+              Cannot be changed after sign-up — not in your profile or courses.
             </span>
-          </label>
+          </div>
 
           <label className="block text-xs font-semibold">
             Nickname
@@ -179,17 +237,44 @@ export function OnboardingModal({ schools, isDarkMode, onComplete }: OnboardingM
             </span>
           </label>
 
+          <label
+            className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs leading-relaxed ${
+              isDarkMode
+                ? 'border-[#A78BFA]/35 bg-[#A78BFA]/10 text-[#E2E8F0]'
+                : 'border-[#7C3AED]/30 bg-[#7C3AED]/5 text-[#0F172A]'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={confirmedPermanent}
+              onChange={(event) => setConfirmedPermanent(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#38BDF8]"
+              required
+            />
+            <span>
+              I confirm{' '}
+              <strong>
+                {selectedSchoolObj ? selectedSchoolObj.short : 'my school'}
+              </strong>{' '}
+              and{' '}
+              <strong>
+                {level ? `${level.replace(/^L/, '')}L` : 'my academic level'}
+              </strong>{' '}
+              are correct. I understand neither can be changed anywhere in Jotta after sign-up.
+            </span>
+          </label>
+
           {error && <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-500" role="alert">{error}</p>}
 
           <button
-            className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl py-3 font-heading text-sm font-extrabold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 ${
               isDarkMode ? 'bg-[#38BDF8] text-[#04131E]' : 'bg-[#0284C7] text-white'
             }`}
-            disabled={submitting || !schoolId || nicknameState === 'taken'}
+            disabled={submitting || !schoolId || !level || !confirmedPermanent || nicknameState === 'taken'}
             type="submit"
           >
             {submitting && <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />}
-            {submitting ? 'Saving profile…' : 'Continue'}
+            {submitting ? 'Saving & locking profile…' : 'Confirm & Continue'}
           </button>
         </form>
       </section>

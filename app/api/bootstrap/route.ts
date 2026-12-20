@@ -5,7 +5,7 @@ import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
-import { computeLevelChangesRemaining, isMissingSchemaError } from '@/lib/security';
+import { isMissingSchemaError } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
@@ -471,14 +471,12 @@ export async function GET() {
                   department: signedInUser.profile.department,
                   level: signedInUser.profile.level,
                   schoolLocked: true,
+                  levelLocked: true,
                   isFoundingMember: signedInUser.profile.isFoundingMember,
                   streakDays: signedInUser.profile.streakDays,
                   carryoverShield: signedInUser.profile.carryoverShield,
                   totalPoints: signedInUser.profile.totalPoints,
-                  levelChangesRemaining: computeLevelChangesRemaining(
-                    signedInUser.profile.levelChangePeriodKey,
-                    signedInUser.profile.levelChangeCount
-                  ),
+                  levelChangesRemaining: 0,
                   lastSeenAt: signedInUser.profile.lastSeenAt,
                 }
               : null,

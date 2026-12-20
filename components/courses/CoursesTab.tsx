@@ -8,6 +8,8 @@ import type { Course } from '@/components/shell/types';
 interface CoursesTabProps {
   courses: Course[];
   level: '100' | '200' | '300' | '400';
+  levelLocked?: boolean;
+  lockedSchoolShort?: string;
   searchQuery: string;
   onLevelChange: (level: '100' | '200' | '300' | '400') => void;
   onSearchChange: (value: string) => void;
@@ -18,6 +20,8 @@ const BOOKMARKS_KEY = 'jotta-bookmarked-courses-v1';
 export function CoursesTab({
   courses,
   level,
+  levelLocked = false,
+  lockedSchoolShort,
   searchQuery,
   onLevelChange,
   onSearchChange,
@@ -74,26 +78,47 @@ export function CoursesTab({
         />
       </div>
 
-      {/* 100L–400L Academic Level Pills */}
-      <div className="grid grid-cols-4 gap-1.5">
-        {(['100', '200', '300', '400'] as const).map((lvl) => {
-          const active = level === lvl;
-          return (
-            <button
-              key={lvl}
-              type="button"
-              onClick={() => onLevelChange(lvl)}
-              className={`min-h-[40px] rounded-xl text-xs font-extrabold tabular-nums transition-colors ${
-                active
-                  ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                  : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-              }`}
-            >
-              {lvl}L
-            </button>
-          );
-        })}
-      </div>
+      {/* Academic Level — permanently locked for signed-in students */}
+      {levelLocked ? (
+        <div className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]">
+              <Lock className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate font-heading text-xs font-extrabold tabular-nums text-[var(--text-primary)]">
+                {lockedSchoolShort ? `${lockedSchoolShort} · ` : ''}{level}L Courses
+              </p>
+              <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                Locked to your sign-up school &amp; level
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 rounded-full bg-[var(--accent-violet-tint)] px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-[var(--accent-violet)]">
+            Locked
+          </span>
+        </div>
+      ) : (
+        <div className="grid grid-cols-4 gap-1.5">
+          {(['100', '200', '300', '400'] as const).map((lvl) => {
+            const active = level === lvl;
+            return (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => onLevelChange(lvl)}
+                className={`min-h-[40px] rounded-xl text-xs font-extrabold tabular-nums transition-colors ${
+                  active
+                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {lvl}L
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Quick Cram Filters */}
       <div className="flex items-center gap-2">
@@ -156,7 +181,9 @@ export function CoursesTab({
               No matching courses
             </p>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Switch level or clear the active filter to browse more notes.
+              {levelLocked
+                ? 'Clear the search or active filter to see all courses for your level.'
+                : 'Switch level or clear the active filter to browse more notes.'}
             </p>
           </div>
         ) : (

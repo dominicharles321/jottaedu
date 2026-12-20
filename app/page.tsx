@@ -781,6 +781,7 @@ export default function HomePage() {
       }
 
       const pointsAwarded = result.pointsAwarded ?? 0;
+      const targetSchoolShort = currentUser?.profile?.schoolShort ?? selectedSchool.short;
       const updatedPlayedIds = result.playedIds ?? [...playedIds, card.id];
       const updatedCorrectIds = result.correctIds ?? correctIds;
       setPlayedIds(updatedPlayedIds);
@@ -791,13 +792,13 @@ export default function HomePage() {
         setUserPoints((pts) => pts + pointsAwarded);
         setSchools((current) =>
           current.map((school) =>
-            school.short === selectedSchool.short
+            school.short === targetSchoolShort
               ? { ...school, points: school.points + pointsAwarded }
               : school
           )
         );
         setSelectedSchool((current) =>
-          current.short === selectedSchool.short
+          current.short === targetSchoolShort
             ? { ...current, points: current.points + pointsAwarded }
             : current
         );
@@ -1199,7 +1200,9 @@ export default function HomePage() {
               ? yardUnreadCount > 0
                 ? `The Yard · ${yardUnreadCount} new`
                 : 'The Yard'
-              : undefined
+              : activeTab === 'blitz'
+                ? 'Fact or Cap'
+                : undefined
           }
           headerPillTone={activeTab === 'yard' ? 'violet' : 'cyan'}
           onOpenSchoolPicker={() => setShowSchoolModal(true)}
@@ -1266,7 +1269,10 @@ export default function HomePage() {
               cgpaLabel={cgpaLabel}
               onFeedTabChange={setFeedTab}
               onYardFilterChange={setYardFilter}
-              onLevelChange={setLevel}
+              onLevelChange={(nextLevel) => {
+                if (currentUser?.profile) return;
+                setLevel(nextLevel);
+              }}
               onRefresh={handleRefreshFeed}
               onChatInputChange={setChatInput}
               onSendChat={(event) => void handleSendChat(event)}
@@ -1354,8 +1360,13 @@ export default function HomePage() {
             <CoursesTab
               courses={filteredCourses}
               level={level}
+              levelLocked={Boolean(currentUser?.profile)}
+              lockedSchoolShort={currentUser?.profile?.schoolShort}
               searchQuery={searchQuery}
-              onLevelChange={setLevel}
+              onLevelChange={(nextLevel) => {
+                if (currentUser?.profile) return;
+                setLevel(nextLevel);
+              }}
               onSearchChange={setSearchQuery}
             />
           )}
@@ -1466,30 +1477,48 @@ export default function HomePage() {
             </div>
 
             <div className="space-y-2">
-              {schools.map((sch) => (
-                <button
-                  key={sch.id}
-                  onClick={() => {
-                    setSelectedSchool(sch);
-                    setShowSchoolModal(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-xl border p-3 text-left transition-colors ${
-                    selectedSchool.id === sch.id
-                      ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]'
-                  }`}
-                >
-                  <div>
-                    <span className="block font-heading text-xs font-extrabold text-[var(--text-primary)]">
-                      {sch.short}
+              {schools.map((sch) => {
+                const lockedSchoolId = currentUser?.profile?.schoolId ?? null;
+                const isLockedAccount = Boolean(lockedSchoolId);
+                const isUserSchool = isLockedAccount && sch.id === lockedSchoolId;
+                const isDisabled = isLockedAccount && !isUserSchool;
+                return (
+                  <button
+                    key={sch.id}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      if (isLockedAccount) {
+                        setShowSchoolModal(false);
+                        return;
+                      }
+                      setSelectedSchool(sch);
+                      setShowSchoolModal(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl border p-3 text-left transition-colors ${
+                      selectedSchool.id === sch.id
+                        ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]'
+                    } ${isDisabled ? 'cursor-not-allowed opacity-45' : ''}`}
+                  >
+                    <div className="min-w-0 pr-2">
+                      <span className="flex items-center gap-1.5 font-heading text-xs font-extrabold text-[var(--text-primary)]">
+                        {sch.short}
+                        {isUserSchool && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-violet)]">
+                            <Lock className="h-2.5 w-2.5" strokeWidth={2.4} />
+                            Locked
+                          </span>
+                        )}
+                      </span>
+                      <span className="block truncate text-xs text-[var(--text-secondary)]">{sch.name}</span>
+                    </div>
+                    <span className="shrink-0 text-xs font-bold tabular-nums text-[var(--accent-violet)]">
+                      {sch.points.toLocaleString()} pts
                     </span>
-                    <span className="text-xs text-[var(--text-secondary)]">{sch.name}</span>
-                  </div>
-                  <span className="text-xs font-bold tabular-nums text-[var(--accent-violet)]">
-                    {sch.points.toLocaleString()} pts
-                  </span>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

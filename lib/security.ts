@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 
-export const MAX_LEVEL_CHANGES_PER_MONTH = 2;
+export const MAX_LEVEL_CHANGES_PER_MONTH = 0;
 
 export const ALLOWED_LEVELS = ['L100', 'L200', 'L300', 'L400'] as const;
 export type AcademicLevelCode = (typeof ALLOWED_LEVELS)[number];
@@ -23,15 +23,11 @@ export function getCurrentMonthPeriodKey(date: Date = new Date()): string {
 }
 
 export function computeLevelChangesRemaining(
-  levelChangePeriodKey: string | null | undefined,
-  levelChangeCount: number | null | undefined,
-  now: Date = new Date()
+  _levelChangePeriodKey?: string | null,
+  _levelChangeCount?: number | null,
+  _now: Date = new Date()
 ): number {
-  const currentPeriod = getCurrentMonthPeriodKey(now);
-  if (levelChangePeriodKey !== currentPeriod) {
-    return MAX_LEVEL_CHANGES_PER_MONTH;
-  }
-  return Math.max(0, MAX_LEVEL_CHANGES_PER_MONTH - Number(levelChangeCount ?? 0));
+  return 0;
 }
 
 export function formatLevelLabel(level: string): string {

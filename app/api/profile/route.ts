@@ -3,14 +3,9 @@ import { getServerSession } from 'next-auth';
 import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import {
-  ALLOWED_LEVELS,
-  MAX_LEVEL_CHANGES_PER_MONTH,
   checkAndRecordRateLimit,
-  computeLevelChangesRemaining,
-  getCurrentMonthPeriodKey,
   hasDisallowedLinkOrPhone,
   sanitizePlainText,
-  type AcademicLevelCode,
 } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
@@ -40,9 +35,6 @@ export async function GET() {
             streakDays: true,
             carryoverShield: true,
             totalPoints: true,
-            lastLevelChangeAt: true,
-            levelChangePeriodKey: true,
-            levelChangeCount: true,
             lastSeenAt: true,
           },
         },
@@ -71,17 +63,12 @@ export async function GET() {
         schoolShort: user.profile.school.shortName,
         schoolFullName: user.profile.school.fullName,
         schoolLocked: true,
+        levelLocked: true,
         isFoundingMember: user.profile.isFoundingMember,
         streakDays: user.profile.streakDays,
         carryoverShield: user.profile.carryoverShield,
         totalPoints: user.profile.totalPoints,
-        levelChangesRemaining: computeLevelChangesRemaining(
-          user.profile.levelChangePeriodKey,
-          user.profile.levelChangeCount,
-          now
-        ),
-        maxLevelChangesPerMonth: MAX_LEVEL_CHANGES_PER_MONTH,
-        lastLevelChangeAt: user.profile.lastLevelChangeAt,
+        levelChangesRemaining: 0,
         lastSeenAt: now.toISOString(),
         isAdmin: isAuthorizedAdminEmail(user.email),
       },
@@ -123,7 +110,15 @@ export async function PATCH(request: Request) {
     // Explicitly block any attempt to change school after sign-up
     if ('schoolId' in input && input.schoolId !== existing.schoolId) {
       return NextResponse.json(
-        { error: 'Your university is locked after sign-up and cannot be changed.' },
+        { error: 'Your university is permanently locked after sign-up and cannot be changed.' },
+        { status: 403 }
+      );
+    }
+
+    // Explicitly block any attempt to change academic level after sign-up
+    if ('level' in input && input.level !== existing.level) {
+      return NextResponse.json(
+        { error: 'Your academic level is permanently locked after sign-up and cannot be changed.' },
         { status: 403 }
       );
     }
@@ -154,32 +149,6 @@ export async function PATCH(request: Request) {
       patchData.bio = cleanBio;
     }
 
-    if ('level' in input && input.level !== existing.level) {
-      const requestedLevel = typeof input.level === 'string' ? input.level : '';
-      if (!ALLOWED_LEVELS.some((lv) => lv === requestedLevel)) {
-        return NextResponse.json({ error: 'Choose a valid academic level.' }, { status: 400 });
-      }
-
-      const now = new Date();
-      const currentPeriod = getCurrentMonthPeriodKey(now);
-      const isSamePeriod = existing.levelChangePeriodKey === currentPeriod;
-      const usedCount = isSamePeriod ? existing.levelChangeCount : 0;
-
-      if (usedCount >= MAX_LEVEL_CHANGES_PER_MONTH) {
-        return NextResponse.json(
-          {
-            error: `You can only update your level ${MAX_LEVEL_CHANGES_PER_MONTH} times per month. Try again next month.`,
-          },
-          { status: 429 }
-        );
-      }
-
-      patchData.level = requestedLevel as AcademicLevelCode;
-      patchData.levelChangePeriodKey = currentPeriod;
-      patchData.levelChangeCount = usedCount + 1;
-      patchData.lastLevelChangeAt = now;
-    }
-
     const updated = await db.profile.update({
       where: { userId },
       data: patchData,
@@ -196,16 +165,12 @@ export async function PATCH(request: Request) {
         schoolShort: updated.school.shortName,
         schoolFullName: updated.school.fullName,
         schoolLocked: true,
+        levelLocked: true,
         isFoundingMember: updated.isFoundingMember,
         streakDays: updated.streakDays,
         carryoverShield: updated.carryoverShield,
         totalPoints: updated.totalPoints,
-        levelChangesRemaining: computeLevelChangesRemaining(
-          updated.levelChangePeriodKey,
-          updated.levelChangeCount
-        ),
-        maxLevelChangesPerMonth: MAX_LEVEL_CHANGES_PER_MONTH,
-        lastLevelChangeAt: updated.lastLevelChangeAt,
+        levelChangesRemaining: 0,
         isAdmin: isAuthorizedAdminEmail(session?.user?.email),
       },
     });

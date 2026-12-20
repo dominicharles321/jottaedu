@@ -40,16 +40,19 @@ export function SignInPromptSheet({ open, reason, onClose }: SignInPromptSheetPr
         </div>
 
         <h2 id="signin-prompt-title" className="mt-3 font-heading text-lg font-extrabold">
-          Sign in to continue
+          Sign in or sign up
         </h2>
         <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
           {reason ||
-            'Guests can browse public campus discussions read-only. Sign in with Google to post, reply, vote, or share notes.'}
+            'Guests can browse public campus discussions read-only. Sign in or create your Jotta account with Google to post, reply, vote, or access your courses.'}
         </p>
 
-        <div className="mt-4 flex items-start gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2.5 text-xs text-[var(--text-secondary)]">
+        <div className="mt-4 flex items-start gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-violet)]" strokeWidth={2} />
-          <span>Your university is locked once at registration to keep campus rooms safe.</span>
+          <span>
+            Choose carefully at sign-up: both your <strong className="text-[var(--text-primary)]">school</strong> and{' '}
+            <strong className="text-[var(--text-primary)]">academic level</strong> are permanently locked and cannot be changed anywhere in Jotta.
+          </span>
         </div>
 
         <div className="mt-5 flex flex-col gap-2">

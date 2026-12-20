@@ -30,13 +30,6 @@ interface ProfileSheetProps {
   onGoToPass: () => void;
 }
 
-const LEVELS = [
-  { value: 'L100', label: '100L' },
-  { value: 'L200', label: '200L' },
-  { value: 'L300', label: '300L' },
-  { value: 'L400', label: '400L' },
-] as const;
-
 export function ProfileSheet({
   open,
   isDarkMode,
@@ -48,10 +41,6 @@ export function ProfileSheet({
 }: ProfileSheetProps) {
   const profile = currentUser?.profile ?? null;
   const [bio, setBio] = useState(profile?.bio ?? '');
-  const [level, setLevel] = useState<'L100' | 'L200' | 'L300' | 'L400'>(profile?.level ?? 'L100');
-  const [levelChangesRemaining, setLevelChangesRemaining] = useState<number>(
-    profile?.levelChangesRemaining ?? 2
-  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
@@ -59,8 +48,6 @@ export function ProfileSheet({
   useEffect(() => {
     if (!open || !profile) return;
     setBio(profile.bio ?? '');
-    setLevel(profile.level);
-    setLevelChangesRemaining(profile.levelChangesRemaining ?? 2);
     setError('');
     setSavedMsg('');
   }, [open, profile]);
@@ -68,8 +55,7 @@ export function ProfileSheet({
   if (!open || !currentUser || !profile) return null;
 
   const initials = profile.nickname.slice(0, 2).toUpperCase();
-  const hasLevelChange = level !== profile.level;
-  const hasChanges = bio.trim() !== (profile.bio ?? '').trim() || hasLevelChange;
+  const hasChanges = bio.trim() !== (profile.bio ?? '').trim();
 
   const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -81,18 +67,16 @@ export function ProfileSheet({
       const response = await fetch('/api/profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bio, level }),
+        body: JSON.stringify({ bio }),
       });
       const result = (await response.json()) as {
-        profile?: { bio: string; level: 'L100' | 'L200' | 'L300' | 'L400'; levelChangesRemaining: number };
+        profile?: { bio: string };
         error?: string;
       };
       if (!response.ok || !result.profile) {
         throw new Error(result.error ?? 'Could not save profile changes.');
       }
       setBio(result.profile.bio);
-      setLevel(result.profile.level);
-      setLevelChangesRemaining(result.profile.levelChangesRemaining);
       setSavedMsg('Profile updated.');
       onProfileUpdated();
     } catch (cause) {
@@ -181,31 +165,31 @@ export function ProfileSheet({
 
             <div>
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[var(--text-secondary)]">Academic Level</span>
-                <span className="font-semibold tabular-nums text-[var(--accent-violet)]">
-                  {levelChangesRemaining} of 2 edits left this month
+                <span className="font-semibold text-[var(--text-secondary)]">School &amp; Level</span>
+                <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent-violet)]">
+                  <Lock className="h-3 w-3" strokeWidth={2.2} />
+                  Locked after sign-up
                 </span>
               </div>
-              <div className="mt-1.5 grid grid-cols-4 gap-1.5">
-                {LEVELS.map((item) => {
-                  const active = level === item.value;
-                  const disabled = levelChangesRemaining <= 0 && item.value !== profile.level;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => setLevel(item.value)}
-                      className={`min-h-[40px] rounded-xl border text-xs font-bold tabular-nums transition-colors disabled:opacity-45 ${
-                        active
-                          ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                <div className="flex min-h-[46px] items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-medium text-[var(--text-muted)]">University</span>
+                    <span className="block truncate font-heading text-xs font-extrabold text-[var(--text-primary)]">
+                      {profile.schoolShort}
+                    </span>
+                  </div>
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={2} />
+                </div>
+                <div className="flex min-h-[46px] items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-medium text-[var(--text-muted)]">Level</span>
+                    <span className="block truncate font-heading text-xs font-extrabold tabular-nums text-[var(--text-primary)]">
+                      {profile.level.replace(/^L/, '')}L
+                    </span>
+                  </div>
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={2} />
+                </div>
               </div>
             </div>
 
