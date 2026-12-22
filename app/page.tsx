@@ -358,7 +358,7 @@ export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabView>('home');
   const [feedTab, setFeedTab] = useState<'foryou' | 'updates' | 'yard'>('foryou');
   const { isDarkMode, setIsDarkMode } = useAppTheme();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const [selectedSchool, setSelectedSchool] = useState<School>(SCHOOLS[0]);
   const [schools, setSchools] = useState<School[]>(SCHOOLS);
   const [showSchoolModal, setShowSchoolModal] = useState(false);
@@ -630,7 +630,44 @@ export default function HomePage() {
     return () => window.clearTimeout(timer);
   }, [nextResetIso]);
 
+  // Hydrate immediately from last known client snapshot so returning from Courses/Yard feels instant
   useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('jotta-bootstrap-cache-v1');
+      if (!raw) return;
+      const cached = JSON.parse(raw) as {
+        currentUser?: BootstrapData['currentUser'];
+        schools?: School[];
+        courses?: Course[];
+        selectedSchoolId?: string;
+        savedAt?: number;
+      };
+      if (cached.currentUser) {
+        setCurrentUser((prev) => prev ?? cached.currentUser ?? null);
+        const profile = cached.currentUser.profile;
+        if (profile) {
+          setLevel(profile.level.replace(/^L/, '') as '100' | '200' | '300' | '400');
+          setStreakDays(profile.streakDays);
+          setShieldPercent(profile.carryoverShield);
+          setUserPoints(profile.totalPoints);
+        }
+      }
+      if (Array.isArray(cached.schools) && cached.schools.length > 0) {
+        setSchools(cached.schools);
+        const match = cached.schools.find((s) => s.id === cached.selectedSchoolId);
+        if (match) setSelectedSchool(match);
+      }
+      if (Array.isArray(cached.courses) && cached.courses.length > 0) {
+        setCourses(cached.courses);
+      }
+    } catch {
+      // ignore malformed cache
+    }
+  }, []);
+
+  useEffect(() => {
+    // Wait until NextAuth finishes resolving the session cookie so we don't fetch /api/bootstrap twice
+    if (sessionStatus === 'loading') return;
     let active = true;
 
     const loadBootstrap = async () => {
@@ -762,6 +799,39 @@ export default function HomePage() {
         setUpdatesDbReady(data.updatesDbReady !== false);
         setCommunityPreviews(Array.isArray(data.communityPreviews) ? data.communityPreviews : []);
         setBootstrapWarning('');
+        try {
+          const cachedCourses =
+            data.courses.length > 0
+              ? data.courses.map((course) => ({
+                  id: course.id,
+                  code: course.code,
+                  title: course.title,
+                  description: course.description,
+                  level: course.level.replace(/^L/, ''),
+                  scope: course.isNational
+                    ? 'All Schools'
+                    : [course.schoolShort, course.department].filter(Boolean).join(' · ') || 'School Course',
+                  meta: `${course.topicCount} ${course.topicCount === 1 ? 'Topic' : 'Topics'} • Quizzes`,
+                  isFree: course.topics.some((topic) => topic.isFreePreview),
+                  topicCount: course.topicCount,
+                  isNational: course.isNational,
+                  schoolShort: course.schoolShort ?? null,
+                  department: course.department ?? '',
+                }))
+              : [];
+          window.localStorage.setItem(
+            'jotta-bootstrap-cache-v1',
+            JSON.stringify({
+              currentUser: data.currentUser,
+              schools: nextSchools,
+              courses: cachedCourses,
+              selectedSchoolId: data.currentUser?.profile?.schoolId ?? nextSchools[0]?.id,
+              savedAt: Date.now(),
+            })
+          );
+        } catch {
+          // Storage quota full — ignore gracefully
+        }
       } catch (error) {
         console.error('Could not load live app data:', error);
         if (active) setBootstrapWarning('Live data could not load; showing the saved demo content.');
@@ -777,7 +847,7 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [bootstrapRevision, session?.user?.id]);
+  }, [bootstrapRevision, sessionStatus, session?.user?.id]);
 
   const handleRefreshFeed = () => {
     if (isRefreshing) return;
@@ -1438,8 +1508,9 @@ export default function HomePage() {
           selectedSchool={selectedSchool}
           sortedSchools={sortedSchools}
           currentUser={currentUser}
-          isSignedIn={Boolean(session?.user)}
-          sessionEmail={session?.user?.email}
+          isSignedIn={Boolean(session?.user || currentUser)}
+          authLoading={sessionStatus === 'loading' && !currentUser}
+          sessionEmail={session?.user?.email ?? currentUser?.email}
           streakDays={streakDays}
           userPoints={userPoints}
           unreadNotifications={unreadNotifications}
@@ -1630,7 +1701,7 @@ export default function HomePage() {
           {activeTab === 'pass' && (
             <PassPanel
               isDarkMode={isDarkMode}
-              isSignedIn={Boolean(session?.user)}
+              isSignedIn={Boolean(session?.user || currentUser)}
               foundingSeatsLeft={foundingSeatsLeft}
               passStatus={currentUser?.passStatus ?? null}
               refreshKey={bootstrapRevision}

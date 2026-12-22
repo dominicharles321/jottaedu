@@ -23,6 +23,14 @@ import {
   parseMicroCheck,
   type MicroCheckData,
 } from './ActiveLearningBlocks';
+import { renderInlineText } from '@/lib/reader/inlineText';
+import {
+  MathExpression,
+  isOrphanedSvgFragment,
+  splitLessonBlocks,
+} from '@/lib/reader/mathText';
+
+export { renderInlineText };
 
 export type LessonLens = 'all' | 'simple' | 'academic' | 'exam';
 
@@ -36,37 +44,6 @@ export function detectAvailableLenses(content: string): {
     hasAcademic: /(?:^|\n)\s*academic\s*:/im.test(content),
     hasExam: /(?:^|\n)\s*exam\s+lens\s*:/im.test(content),
   };
-}
-
-export function renderInlineText(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
-  return parts.map((part, index) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={index} className="font-semibold text-[var(--text-primary)]">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code
-          key={index}
-          className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-1.5 py-0.5 font-mono text-[0.88em] text-[var(--accent-cyan)]"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-      return (
-        <em key={index} className="italic">
-          {part.slice(1, -1)}
-        </em>
-      );
-    }
-    return <React.Fragment key={index}>{part}</React.Fragment>;
-  });
 }
 
 interface LessonBlocksProps {
@@ -92,10 +69,7 @@ export function LessonBlocks({
   onAskAboutText,
   onMicroCheckResult,
 }: LessonBlocksProps) {
-  const blocks = content
-    .split(/\n{2,}/)
-    .map((b) => b.trim())
-    .filter(Boolean);
+  const blocks = splitLessonBlocks(content);
 
   return (
     <div className="space-y-5">
@@ -139,7 +113,26 @@ export function LessonBlocks({
         // 1c. Safe Sanitized Vector SVG Diagram block
         if (/^```svg/i.test(block)) {
           const svgContent = block.replace(/^```svg\s*/i, '').replace(/```$/g, '').trim();
-          return <SvgDiagramCard key={idx} rawSvg={svgContent} />;
+          return <SvgDiagramCard key={idx} rawSvg={svgContent} previewOnly={previewOnly} />;
+        }
+
+        // 1c-2. Drop stray orphaned SVG fragments from older corrupted notes so raw XML never shows to students
+        if (isOrphanedSvgFragment(block)) {
+          if (!previewOnly) return null;
+          return (
+            <div
+              key={idx}
+              className="rounded-2xl border border-dashed border-amber-500/45 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300"
+            >
+              Stray SVG markup detected. Wrap the entire diagram inside a single <code>```svg ... ```</code> block with valid <code>&lt;svg&gt;...&lt;/svg&gt;</code> tags.
+            </div>
+          );
+        }
+
+        // 1c-3. Textbook Display Math block ($$ ... $$)
+        if (/^\$\$[\s\S]+\$\$$/.test(block.trim())) {
+          const latex = block.trim().slice(2, -2).trim();
+          return <MathExpression key={idx} latex={latex} display />;
         }
 
         // 1d. Inline active-recall Micro-Check block

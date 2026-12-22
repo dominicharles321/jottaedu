@@ -147,8 +147,24 @@ const ALLOWED_SVG_ATTRS = new Set([
 export function sanitizeSvgMarkup(rawSvg: string): string {
   if (typeof window === 'undefined' || !rawSvg.trim()) return '';
   try {
+    // Extract just the <svg>...</svg> block in case stray markdown fences/text slipped in
+    const match = rawSvg.match(/<svg\b[\s\S]*?<\/svg>/i);
+    let candidate = (match ? match[0] : rawSvg.trim()).replace(/```$/g, '').trim();
+    if (!/^<svg\b/i.test(candidate)) return '';
+
+    // Ensure XML namespace exists before strict image/svg+xml parsing
+    if (!/\bxmlns\s*=/i.test(candidate.slice(0, candidate.indexOf('>') + 1))) {
+      candidate = candidate.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+
+    // Escape bare '&' (e.g. "Supply & Demand") outside valid XML entities so parsererror won't fire
+    candidate = candidate.replace(
+      /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g,
+      '&amp;'
+    );
+
     const parser = new DOMParser();
-    const doc = parser.parseFromString(rawSvg, 'image/svg+xml');
+    const doc = parser.parseFromString(candidate, 'image/svg+xml');
     const svg = doc.querySelector('svg');
     if (!svg || doc.querySelector('parsererror')) return '';
 
@@ -566,15 +582,25 @@ export function DiagramZoomModal({
   );
 }
 
-export function SvgDiagramCard({ rawSvg, caption }: { rawSvg: string; caption?: string }) {
+export function SvgDiagramCard({
+  rawSvg,
+  caption,
+  previewOnly = false,
+}: {
+  rawSvg: string;
+  caption?: string;
+  previewOnly?: boolean;
+}) {
   const [zoomOpen, setZoomOpen] = useState(false);
   const [paperBack, setPaperBack] = useState(false);
   const safeSvg = useMemo(() => sanitizeSvgMarkup(rawSvg), [rawSvg]);
 
   if (!safeSvg) {
+    // Only show diagnostic editor warnings inside Admin Live Preview — never to students
+    if (!previewOnly) return null;
     return (
-      <div className="rounded-2xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-xs text-[var(--text-secondary)]">
-        Diagram preview unavailable. Check the SVG markup in the admin editor.
+      <div className="rounded-2xl border border-dashed border-amber-500/45 bg-amber-500/10 p-4 text-xs text-amber-700 dark:text-amber-300">
+        Diagram preview unavailable. Check that this SVG starts with <code>&lt;svg&gt;</code>, ends with <code>&lt;/svg&gt;</code>, and has valid XML tags.
       </div>
     );
   }

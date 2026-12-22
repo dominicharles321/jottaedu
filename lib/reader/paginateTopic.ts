@@ -59,6 +59,7 @@ function sectionBlocks(value: string): string[] {
   const blocks: string[] = [];
   let current: string[] = [];
   let fence: string[] | null = null;
+  let displayMath: string[] | null = null;
   let list: string[] | null = null;
 
   const flushCurrent = () => {
@@ -83,10 +84,31 @@ function sectionBlocks(value: string): string[] {
       continue;
     }
 
+    if (displayMath) {
+      displayMath.push(line);
+      if (line.trim().endsWith('$$')) {
+        blocks.push(displayMath.join('\n'));
+        displayMath = null;
+      }
+      continue;
+    }
+
     if (/^\s*```/.test(line)) {
       flushList();
       flushCurrent();
       fence = [line];
+      continue;
+    }
+
+    const trimmedLine = line.trim();
+    if (trimmedLine.startsWith('$$')) {
+      flushList();
+      flushCurrent();
+      if (trimmedLine.length > 4 && trimmedLine.endsWith('$$')) {
+        blocks.push(trimmedLine);
+      } else {
+        displayMath = [line];
+      }
       continue;
     }
 
@@ -162,6 +184,7 @@ function sectionBlocks(value: string): string[] {
   }
 
   if (fence) blocks.push(fence.join('\n'));
+  if (displayMath) blocks.push(displayMath.join('\n'));
   flushList();
   flushCurrent();
 

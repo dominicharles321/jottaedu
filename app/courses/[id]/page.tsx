@@ -115,11 +115,45 @@ export default function CoursePage() {
 
   useEffect(() => {
     let active = true;
+    let hadCachedCourse = false;
     setSelectedTopicId(null);
     setOpenGistOnLoad(false);
     setLockedTopic(null);
-    setLoading(true);
     setError('');
+
+    const cacheKey = `jotta-course-cache:${courseId}`;
+    try {
+      const cachedRaw = window.localStorage.getItem(cacheKey);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as CourseDetails;
+        if (cached && cached.id === courseId && Array.isArray(cached.topics)) {
+          hadCachedCourse = true;
+          setCourse(cached);
+          setLoading(false);
+          if (requestedTopicId) {
+            const match = cached.topics.find((t) => t.id === requestedTopicId);
+            if (match && (match.isFreePreview || cached.hasActivePass)) {
+              setSelectedTopicId(match.id);
+            }
+          } else if (requestedMode === 'gist' && cached.topics.length > 0) {
+            const firstReadable = cached.topics.find(
+              (topic) => topic.isFreePreview || cached.hasActivePass
+            );
+            if (firstReadable) {
+              setOpenGistOnLoad(true);
+              setSelectedTopicId(firstReadable.id);
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore malformed cache
+    }
+
+    if (!hadCachedCourse) {
+      setLoading(true);
+    }
+
     fetch(`/api/courses/${encodeURIComponent(courseId)}`, { cache: 'no-store' })
       .then(async (response) => {
         const result: unknown = await response.json();
@@ -135,27 +169,36 @@ export default function CoursePage() {
       .then((result) => {
         if (!active) return;
         setCourse(result);
-        // Honor ?topic=<id> shortcut from Pick Up Where You Left Off card
-        if (requestedTopicId) {
-          const match = result.topics.find((t) => t.id === requestedTopicId);
-          if (match && (match.isFreePreview || result.hasActivePass)) {
-            setSelectedTopicId(match.id);
-            return;
-          }
+        try {
+          window.localStorage.setItem(cacheKey, JSON.stringify(result));
+        } catch {
+          // ignore storage quota
         }
-        // Honor ?mode=gist shortcut from Courses tab
-        if (requestedMode === 'gist' && result.topics.length > 0) {
-          const firstReadable = result.topics.find(
-            (topic) => topic.isFreePreview || result.hasActivePass
-          );
-          if (firstReadable) {
-            setOpenGistOnLoad(true);
-            setSelectedTopicId(firstReadable.id);
+        if (!hadCachedCourse) {
+          // Honor ?topic=<id> shortcut from Pick Up Where You Left Off card
+          if (requestedTopicId) {
+            const match = result.topics.find((t) => t.id === requestedTopicId);
+            if (match && (match.isFreePreview || result.hasActivePass)) {
+              setSelectedTopicId(match.id);
+              return;
+            }
+          }
+          // Honor ?mode=gist shortcut from Courses tab
+          if (requestedMode === 'gist' && result.topics.length > 0) {
+            const firstReadable = result.topics.find(
+              (topic) => topic.isFreePreview || result.hasActivePass
+            );
+            if (firstReadable) {
+              setOpenGistOnLoad(true);
+              setSelectedTopicId(firstReadable.id);
+            }
           }
         }
       })
       .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : 'Could not load this course.');
+        if (active && !hadCachedCourse) {
+          setError(cause instanceof Error ? cause.message : 'Could not load this course.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);

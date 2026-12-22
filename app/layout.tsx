@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Inter, Plus_Jakarta_Sans, Poppins } from 'next/font/google';
 import { AuthProvider } from '@/components/AuthProvider';
 import { ThemeProvider } from '@/components/ThemeProvider';
+import 'katex/dist/katex.min.css';
 import './globals.css';
 
 const plusJakartaSans = Plus_Jakarta_Sans({

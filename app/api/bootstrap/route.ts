@@ -13,7 +13,6 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
     const dayKey = getJottaDayKey();
     const cookieStore = cookies();
     const voterKey = cookieStore.get('jotta_voter')?.value;
@@ -46,7 +45,10 @@ export async function GET() {
       }
     }
 
-    const caps = await getSchemaCapabilities();
+    const [session, caps] = await Promise.all([
+      getServerSession(authOptions),
+      getSchemaCapabilities(),
+    ]);
 
     const [
       schools,
@@ -77,7 +79,7 @@ export async function GET() {
           const rows = await db.yardMessage.findMany({
             where: { isDeleted: false, topicId: null, parentId: null },
             orderBy: { createdAt: 'desc' },
-            take: 40,
+            take: 25,
             select: {
               id: true,
               schoolShort: true,
@@ -129,7 +131,7 @@ export async function GET() {
           const rows = await db.yardMessage.findMany({
             where: { isDeleted: false, topicId: null, parentId: null },
             orderBy: { createdAt: 'desc' },
-            take: 40,
+            take: 25,
             select: {
               id: true,
               schoolShort: true,
@@ -180,7 +182,7 @@ export async function GET() {
           const rows = await db.yardMessage.findMany({
             where: { isDeleted: false, topicId: null, parentId: null },
             orderBy: { createdAt: 'desc' },
-            take: 40,
+            take: 25,
             select: {
               id: true,
               schoolShort: true,
@@ -336,21 +338,37 @@ export async function GET() {
     ]);
 
     const viewerKey = session?.user?.id ?? (voterKey && voterKey.length <= 128 ? voterKey : null);
+    const courseMetaKeys = courses.map((c) => `course_meta:${c.id}`);
+
+    // Run poll votes, yard post metadata, and course department metadata in parallel
+    const [pollVoteResult, postMetaMap, courseMetaRows] = await Promise.all([
+      poll
+        ? Promise.all([
+            db.pollVote.groupBy({
+              by: ['optionIndex'],
+              where: { pollId: poll.id },
+              _count: { optionIndex: true },
+            }),
+            session?.user?.id
+              ? db.pollVote.findUnique({
+                  where: { pollId_voterKey: { pollId: poll.id, voterKey: session.user.id } },
+                  select: { optionIndex: true },
+                })
+              : Promise.resolve(null),
+          ])
+        : Promise.resolve(null),
+      loadPostMetaMap(
+        messages.rows.map((m) => m.id),
+        viewerKey
+      ),
+      courseMetaKeys.length
+        ? db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
+        : Promise.resolve([]),
+    ]);
+
     let pollWithVotes = null;
-    if (poll) {
-      const [realVotes, userVoteRecord] = await Promise.all([
-        db.pollVote.groupBy({
-          by: ['optionIndex'],
-          where: { pollId: poll.id },
-          _count: { optionIndex: true },
-        }),
-        session?.user?.id
-          ? db.pollVote.findUnique({
-              where: { pollId_voterKey: { pollId: poll.id, voterKey: session.user.id } },
-              select: { optionIndex: true },
-            })
-          : Promise.resolve(null),
-      ]);
+    if (poll && pollVoteResult) {
+      const [realVotes, userVoteRecord] = pollVoteResult;
       const rawOptions = poll.options as Array<{ label: string; baseVotes?: number }>;
       const mergedOptions = rawOptions.map((opt, idx) => {
         const extra = realVotes.find((v) => v.optionIndex === idx)?._count.optionIndex ?? 0;
@@ -397,15 +415,6 @@ export async function GET() {
         }))
       : [];
 
-    const postMetaMap = await loadPostMetaMap(
-      messages.rows.map((m) => m.id),
-      viewerKey
-    );
-
-    const courseMetaKeys = courses.map((c) => `course_meta:${c.id}`);
-    const courseMetaRows = courseMetaKeys.length
-      ? await db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
-      : [];
     const courseDeptMap = new Map<string, string>();
     for (const row of courseMetaRows) {
       const id = row.key.replace(/^course_meta:/, '');

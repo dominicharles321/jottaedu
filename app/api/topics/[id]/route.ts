@@ -11,22 +11,25 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const topic = await db.topic.findFirst({
-      where: { id: params.id, status: 'PUBLISHED' },
-      select: {
-        id: true,
-        title: true,
-        chapter: true,
-        order: true,
-        isFreePreview: true,
-        verifiedBy: true,
-        sizeBytes: true,
-        content: true,
-        gistSummary: true,
-        sources: true,
-        course: { select: { code: true, title: true } },
-      },
-    });
+    const [topic, session] = await Promise.all([
+      db.topic.findFirst({
+        where: { id: params.id, status: 'PUBLISHED' },
+        select: {
+          id: true,
+          title: true,
+          chapter: true,
+          order: true,
+          isFreePreview: true,
+          verifiedBy: true,
+          sizeBytes: true,
+          content: true,
+          gistSummary: true,
+          sources: true,
+          course: { select: { code: true, title: true } },
+        },
+      }),
+      getServerSession(authOptions),
+    ]);
 
     if (!topic) {
       return NextResponse.json({ error: 'Topic not found.' }, { status: 404 });
@@ -44,7 +47,6 @@ export async function GET(
       verifiedBy: topic.verifiedBy,
       course: topic.course,
     };
-    const session = await getServerSession(authOptions);
     const accessCheck = session?.user?.id
       ? await checkUserAccessAndDevice(session.user.id)
       : { hasActivePass: false as const, status: 'NO_PASS' as const };

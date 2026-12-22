@@ -257,6 +257,11 @@ export function ProfileSheet({
             <button
               type="button"
               onClick={() => {
+                try {
+                  window.localStorage.removeItem('jotta-bootstrap-cache-v1');
+                } catch {
+                  // ignore
+                }
                 onClose();
                 void signOut();
               }}

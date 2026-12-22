@@ -234,8 +234,15 @@ Synthesize the clearest definitions, missing nuances, worked examples, and class
 
 AUTOMATIC DETAILED COLOUR DIAGRAM CHECK:
 Decide automatically whether a textbook-style colour diagram helps a student grasp this topic faster (e.g., anatomy/organ structures, botanical/cell diagrams, chemical apparatus or bonding, physics forces/circuits/optics, engineering free-body/block diagrams, economics supply-demand curves, mathematical graphs, computing architectures, or biological cycles).
-- If YES, AUTOMATICALLY include a rich, detailed, multi-color labeled \`\`\`svg block right after the opening visual summary (inside the first or second main section). Use viewBox="0 0 600 340", a crisp soft rounded background (#F8FAFC with subtle #CBD5E1 border), multiple clear educational colours (#0284C7 cyan/blue, #7C3AED violet, #059669 emerald, #D97706 amber, #DC2626 rose), clean shapes/paths/arrows/axes, legible text labels (font-size 12–14, font-family="sans-serif"), leader lines, and a concise title + legend. NO external URLs, NO <script>, NO event handlers.
+- If YES, AUTOMATICALLY include a rich, detailed, multi-color labeled \`\`\`svg block right after the opening visual summary (inside the first or second main section). Use viewBox="0 0 600 340", a crisp soft rounded background (#F8FAFC with subtle #CBD5E1 border), multiple clear educational colours (#0284C7 cyan/blue, #7C3AED violet, #059669 emerald, #D97706 amber, #DC2626 rose), clean shapes/paths/arrows/axes, legible text labels (font-size 12–14, font-family="sans-serif"), leader lines, and a concise title + legend.
+- CRITICAL SVG VALIDITY RULES: Wrap the entire diagram inside a single \`\`\`svg ... \`\`\` fence. Do NOT put blank lines inside the SVG. Always include xmlns="http://www.w3.org/2000/svg". Always escape ampersands as &amp; inside <text>. Always close every tag and end with </svg> before closing \`\`\`. NO external URLs, NO <script>, NO event handlers.
 - Always keep the \`\`\`flow diagram block as well for the step-by-step mental model.
+
+TEXTBOOK EQUATIONS (LaTeX / KaTeX):
+- Write mathematical, physics, chemistry, and engineering equations in real textbook notation using LaTeX — NEVER backtick code like \`1/x^2 = x^(-2)\` or \`A = [[a, b], [c, d]]\`.
+- Use inline math with single dollar signs: e.g. $\\frac{d}{dx}(x^n) = nx^{n-1}$ or $\\frac{1}{x^2} = x^{-2}$.
+- Use display math on its own lines with double dollar signs for standalone equations, multi-step derivations, fractions, integrals, and matrices:
+$$A^{-1} = \\frac{1}{\\det(A)} \\begin{bmatrix} d & -b \\\\ -c & a \\end{bmatrix}$$
 
 STRICT ACCURACY RULES:
 - Never invent university syllabuses, fake citations, fake case names, fake statutes, or fake textbook page numbers.

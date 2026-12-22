@@ -11,39 +11,42 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const course = await db.course.findUnique({
-      where: { id: params.id },
-      select: {
-        id: true,
-        code: true,
-        title: true,
-        description: true,
-        level: true,
-        isNational: true,
-        school: { select: { id: true, shortName: true, fullName: true } },
-        topics: {
-          where: { status: 'PUBLISHED' },
-          orderBy: { order: 'asc' },
-          select: {
-            id: true,
-            chapter: true,
-            title: true,
-            order: true,
-            isFreePreview: true,
-            verifiedBy: true,
-            sizeBytes: true,
+    const [course, metaRow, session] = await Promise.all([
+      db.course.findUnique({
+        where: { id: params.id },
+        select: {
+          id: true,
+          code: true,
+          title: true,
+          description: true,
+          level: true,
+          isNational: true,
+          school: { select: { id: true, shortName: true, fullName: true } },
+          topics: {
+            where: { status: 'PUBLISHED' },
+            orderBy: { order: 'asc' },
+            select: {
+              id: true,
+              chapter: true,
+              title: true,
+              order: true,
+              isFreePreview: true,
+              verifiedBy: true,
+              sizeBytes: true,
+            },
           },
         },
-      },
-    });
+      }),
+      db.systemSetting.findUnique({
+        where: { key: `course_meta:${params.id}` },
+      }),
+      getServerSession(authOptions),
+    ]);
 
     if (!course) {
       return NextResponse.json({ error: 'Course not found.' }, { status: 404 });
     }
 
-    const metaRow = await db.systemSetting.findUnique({
-      where: { key: `course_meta:${course.id}` },
-    });
     const department =
       metaRow?.value && typeof metaRow.value === 'object' && !Array.isArray(metaRow.value)
         ? typeof (metaRow.value as Record<string, unknown>).department === 'string'
@@ -51,7 +54,6 @@ export async function GET(
           : ''
         : '';
 
-    const session = await getServerSession(authOptions);
     const accessCheck = session?.user?.id
       ? await checkUserAccessAndDevice(session.user.id)
       : { hasActivePass: false as const, status: 'NO_PASS' as const };

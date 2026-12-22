@@ -10,6 +10,7 @@ interface AppHeaderProps {
   sortedSchools?: School[];
   currentUser: CurrentUser | null;
   isSignedIn: boolean;
+  authLoading?: boolean;
   sessionEmail?: string | null;
   streakDays?: number;
   userPoints?: number;
@@ -36,6 +37,7 @@ export function AppHeader({
   sortedSchools = [],
   currentUser,
   isSignedIn,
+  authLoading = false,
   userPoints = 1280,
   unreadNotifications = 0,
   showCampusWarsTicker = true,
@@ -85,7 +87,7 @@ export function AppHeader({
       if (timer !== undefined) window.clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [showCampusWarsTicker, tickerSchools.length, tickerIdx]);
+  }, [showCampusWarsTicker, tickerSchools.length]);
 
   // Close theme/account menu on outside click
   useEffect(() => {
@@ -109,18 +111,27 @@ export function AppHeader({
 
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] jotta-sheen-surface">
-      {/* Row 1: Compact Wordmark + XP Pill | Sign in + Theme Dropdown */}
+      {/* Row 1: Tappable Jotta Brand (opens Profile) + XP Pill | Sign in + Theme Dropdown */}
       <div className="flex h-[50px] w-full items-center justify-between gap-1.5 px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={isSignedIn ? onOpenProfile : onOpenSignIn}
+            aria-label={isSignedIn ? 'Jotta — Open your profile' : 'Jotta — Sign in'}
+            className="jotta-press flex shrink-0 items-center gap-1.5 rounded-full py-1 pr-1.5 text-left transition-opacity hover:opacity-90"
+          >
             <span
-              className="jotta-ring-cyan h-2.5 w-2.5 rounded-full bg-[var(--accent-cyan)]"
+              className="jotta-ring-cyan flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent-cyan)] text-[10px] font-extrabold text-[var(--accent-cyan-fg)]"
               aria-hidden="true"
-            />
+            >
+              {isSignedIn && currentUser?.profile?.nickname
+                ? currentUser.profile.nickname.charAt(0).toUpperCase()
+                : 'J'}
+            </span>
             <span className="font-heading text-[18px] font-extrabold leading-none tracking-[-0.025em] text-[var(--text-primary)]">
               Jotta
             </span>
-          </div>
+          </button>
 
           <button
             type="button"
@@ -144,9 +155,9 @@ export function AppHeader({
           </button>
         </div>
 
-        {/* Right: Visible Sign in / Sign up button (for guests) + Theme dropdown pill */}
+        {/* Right: Visible Sign in / Sign up button (only once confirmed signed out) + Theme dropdown pill */}
         <div className="flex shrink-0 items-center gap-1.5">
-          {!isSignedIn && (
+          {!isSignedIn && !authLoading && (
             <button
               type="button"
               onClick={onOpenSignIn}

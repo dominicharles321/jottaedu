@@ -143,9 +143,8 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    let showedCached = false;
     setError('');
-    setTopic(null);
     setIsOfflineCopy(false);
     setCurrentPageIndex(0);
     setIsBookmarked(false);
@@ -175,6 +174,27 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       }
     };
 
+    // Instant stale-while-revalidate: open cached copy in 0ms while refreshing silently
+    try {
+      const cachedRaw = window.localStorage.getItem(`${OFFLINE_TOPIC_PREFIX}${topicId}`);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as TopicPayload;
+        if (cached && !cached.locked && cached.content) {
+          showedCached = true;
+          setTopic(cached);
+          setLoading(false);
+          loadBookmarks();
+        }
+      }
+    } catch {
+      // ignore malformed cache
+    }
+
+    if (!showedCached) {
+      setLoading(true);
+      setTopic(null);
+    }
+
     fetch(`/api/topics/${encodeURIComponent(topicId)}`, { cache: 'no-store' })
       .then(async (response) => {
         const data = (await response.json()) as TopicPayload & { error?: string };
@@ -198,20 +218,9 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       })
       .catch((cause: unknown) => {
         if (!active) return;
-        try {
-          const cachedRaw = window.localStorage.getItem(`${OFFLINE_TOPIC_PREFIX}${topicId}`);
-          if (cachedRaw) {
-            const cached = JSON.parse(cachedRaw) as TopicPayload;
-            if (cached && !cached.locked && cached.content) {
-              setTopic(cached);
-              setIsOfflineCopy(true);
-              setError('');
-              loadBookmarks();
-              return;
-            }
-          }
-        } catch {
-          // ignore malformed cache
+        if (showedCached) {
+          setIsOfflineCopy(true);
+          return;
         }
         setError(cause instanceof Error ? cause.message : 'Could not load topic.');
       })
