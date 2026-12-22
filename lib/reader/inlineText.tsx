@@ -17,9 +17,10 @@ function isLikelyInlineMath(inner: string): boolean {
  * and common plain-text math expressions cleanly across all Reader screens.
  */
 export function renderInlineText(text: string): React.ReactNode[] {
+  const normalized = text.replace(/\\\*(?!\s)([^*\n]+?)(?<!\s)\\\*/g, '*$1*');
   const pattern =
-    /(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|\b(?:d\/d[a-zA-Z]\([^)]+\)\s*=\s*[^.,;\n]+))/g;
-  const parts = text.split(pattern);
+    /(\$\$[\s\S]+?\$\$|\$(?!\s)(?!\d[\d,]*(?:\.\d+)?(?:\s+[a-zA-Z]|$))[^$\n]+?(?<!\s)\$|\*\*\*[^*\n]+?\*\*\*|\*\*(?!\s)(?:[^*\n]|\*(?!\*))+?(?<!\s)\*\*|`[^`\n]+`|\*(?!\s)[^*\n]+?(?<!\s)\*|\b(?:d\/d[a-zA-Z]\([^)]+\)\s*=\s*[^.,;\n]+))/g;
+  const parts = normalized.split(pattern);
 
   return parts.map((part, index) => {
     if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
@@ -34,10 +35,18 @@ export function renderInlineText(text: string): React.ReactNode[] {
       return <React.Fragment key={index}>{part}</React.Fragment>;
     }
 
+    if (part.startsWith('***') && part.endsWith('***') && part.length > 6) {
+      return (
+        <strong key={index} className="font-semibold italic text-[var(--text-primary)]">
+          {part.slice(3, -3)}
+        </strong>
+      );
+    }
+
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={index} className="font-semibold text-[var(--text-primary)]">
-          {part.slice(2, -2)}
+          {renderInlineText(part.slice(2, -2))}
         </strong>
       );
     }
@@ -102,6 +111,7 @@ export function stripMarkdownForSpeech(text: string): string {
     .replace(/\\[a-zA-Z]+/g, ' ')
     .replace(/[{}]/g, '')
     .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')

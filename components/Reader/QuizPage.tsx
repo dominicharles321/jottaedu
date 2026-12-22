@@ -9,9 +9,10 @@ interface QuizPageProps {
   questions: QuizItem[];
   isDarkMode?: boolean;
   onAnswer?: (qIndex: number, item: QuizItem, isCorrect: boolean) => void;
+  onScoreChange?: (score: number, totalItems: number, allAnswered: boolean) => void;
 }
 
-export function QuizPage({ questions, onAnswer }: QuizPageProps) {
+export function QuizPage({ questions, onAnswer, onScoreChange }: QuizPageProps) {
   const [selected, setSelected] = useState<Record<number, number>>({});
 
   const answeredCount = Object.keys(selected).length;
@@ -23,10 +24,19 @@ export function QuizPage({ questions, onAnswer }: QuizPageProps) {
 
   const handleSelect = (qIndex: number, optIndex: number) => {
     if (selected[qIndex] !== undefined) return;
-    setSelected((prev) => ({ ...prev, [qIndex]: optIndex }));
+    const nextSelected = { ...selected, [qIndex]: optIndex };
+    setSelected(nextSelected);
     const item = questions[qIndex];
     if (item && onAnswer) {
       onAnswer(qIndex, item, optIndex === item.answer);
+    }
+    if (onScoreChange && questions.length > 0) {
+      const nextCorrect = questions.reduce(
+        (sum, q, idx) => (nextSelected[idx] === q.answer ? sum + 1 : sum),
+        0
+      );
+      const nextAllAnswered = Object.keys(nextSelected).length === questions.length;
+      onScoreChange(nextCorrect, questions.length, nextAllAnswered);
     }
   };
 

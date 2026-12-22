@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
 import { BLITZ_POINTS_PER_CORRECT } from '@/lib/blitzConstants';
+import { computeShieldDelta, computeStreakUpdate, XP_REWARDS } from '@/lib/gamification';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +34,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid answer.' }, { status: 400 });
     }
 
-    const card = await db.blitzCard.findUnique({ where: { id: cardId } });
+    const [card, session] = await Promise.all([
+      db.blitzCard.findUnique({ where: { id: cardId } }),
+      getServerSession(authOptions),
+    ]);
     if (!card || !card.isActive) {
       return NextResponse.json({ error: 'Card not found' }, { status: 404 });
     }
@@ -71,30 +75,101 @@ export async function POST(req: Request) {
       }
     }
 
+    const userId = session?.user?.id ?? null;
+    let alreadyPlayedInDb = false;
+    if (userId) {
+      const existingAttempt = await db.blitzAttempt
+        .findUnique({
+          where: { userId_cardId_dayKey: { userId, cardId, dayKey } },
+          select: { id: true },
+        })
+        .catch(() => null);
+      alreadyPlayedInDb = Boolean(existingAttempt);
+    }
+
     const isCorrect = pickedFact === card.isFact;
+    const alreadyPlayed = alreadyPlayedInDb || state.playedIds.includes(cardId);
     let pointsAwarded = 0;
-    const alreadyPlayed = state.playedIds.includes(cardId);
-    if (!alreadyPlayed) {
+    let userStats: { totalPoints: number; streakDays: number; carryoverShield: number } | null = null;
+
+    if (!state.playedIds.includes(cardId)) {
       state.playedIds.push(cardId);
     }
-    if (!alreadyPlayed && isCorrect) {
+    if (isCorrect && !state.correctIds.includes(cardId)) {
       state.correctIds.push(cardId);
-      const session = await getServerSession(authOptions);
-      let targetSchoolShort = schoolShort;
-      if (session?.user?.id) {
-        const profile = await db.profile.findUnique({
-          where: { userId: session.user.id },
-          select: { school: { select: { shortName: true } } },
+    }
+
+    if (!alreadyPlayed) {
+      const profile = userId
+        ? await db.profile.findUnique({
+            where: { userId },
+            select: {
+              school: { select: { shortName: true } },
+              totalPoints: true,
+              streakDays: true,
+              carryoverShield: true,
+              lastActiveDayKey: true,
+            },
+          })
+        : null;
+
+      if (isCorrect) {
+        const targetSchoolShort = profile?.school?.shortName || schoolShort;
+        const schoolUpdate = await db.school.updateMany({
+          where: { shortName: targetSchoolShort, isActive: true },
+          data: { points: { increment: BLITZ_POINTS_PER_CORRECT } },
         });
-        if (profile?.school?.shortName) {
-          targetSchoolShort = profile.school.shortName;
+        if (schoolUpdate.count > 0) pointsAwarded = BLITZ_POINTS_PER_CORRECT;
+      }
+
+      if (userId) {
+        const userPointsDelta = isCorrect
+          ? XP_REWARDS.BLITZ_CORRECT
+          : XP_REWARDS.BLITZ_PARTICIPATION;
+        await db.blitzAttempt
+          .create({
+            data: {
+              userId,
+              cardId,
+              dayKey,
+              pickedFact,
+              isCorrect,
+              pointsAwarded: userPointsDelta,
+            },
+          })
+          .catch(() => null);
+
+        if (profile) {
+          const streak = computeStreakUpdate({
+            lastActiveDayKey: profile.lastActiveDayKey,
+            currentStreakDays: profile.streakDays,
+            todayDayKey: dayKey,
+          });
+          const nextShield = isCorrect
+            ? computeShieldDelta(profile.carryoverShield, 2)
+            : profile.carryoverShield;
+
+          const updated = await db.profile
+            .update({
+              where: { userId },
+              data: {
+                totalPoints: { increment: userPointsDelta },
+                ...(streak.changed
+                  ? { streakDays: streak.streakDays, lastActiveDayKey: streak.lastActiveDayKey }
+                  : {}),
+                ...(nextShield !== profile.carryoverShield ? { carryoverShield: nextShield } : {}),
+              },
+              select: { totalPoints: true, streakDays: true, carryoverShield: true },
+            })
+            .catch(() => null);
+
+          userStats = updated ?? {
+            totalPoints: profile.totalPoints + userPointsDelta,
+            streakDays: streak.streakDays,
+            carryoverShield: nextShield,
+          };
         }
       }
-      const schoolUpdate = await db.school.updateMany({
-        where: { shortName: targetSchoolShort, isActive: true },
-        data: { points: { increment: BLITZ_POINTS_PER_CORRECT } },
-      });
-      if (schoolUpdate.count > 0) pointsAwarded = BLITZ_POINTS_PER_CORRECT;
     }
 
     const res = NextResponse.json({
@@ -104,6 +179,7 @@ export async function POST(req: Request) {
       alreadyPlayed,
       playedIds: state.playedIds,
       correctIds: state.correctIds,
+      userStats,
     });
     res.cookies.set('jotta_blitz', JSON.stringify(state), {
       httpOnly: true,

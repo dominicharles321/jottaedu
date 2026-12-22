@@ -6,6 +6,7 @@ export interface SchemaCapabilities {
   hasCampusUpdateTable: boolean;
   hasConversationTable: boolean;
   hasProfileExtendedColumns: boolean;
+  hasCourseDepartmentColumn: boolean;
 }
 
 const ALL_TRUE: SchemaCapabilities = {
@@ -14,6 +15,7 @@ const ALL_TRUE: SchemaCapabilities = {
   hasCampusUpdateTable: true,
   hasConversationTable: true,
   hasProfileExtendedColumns: true,
+  hasCourseDepartmentColumn: true,
 };
 
 let cachedCapabilities: SchemaCapabilities | null = null;
@@ -66,6 +68,7 @@ export async function getSchemaCapabilities(): Promise<SchemaCapabilities> {
             AND (
               (table_name = 'YardMessage' AND column_name IN ('imageUrl', 'tag', 'mediaId'))
               OR (table_name = 'Profile' AND column_name IN ('bio', 'levelChangePeriodKey', 'levelChangeCount', 'lastSeenAt'))
+              OR (table_name = 'Course' AND column_name = 'department')
             )
         `,
       ]);
@@ -76,6 +79,9 @@ export async function getSchemaCapabilities(): Promise<SchemaCapabilities> {
       );
       const profileCols = new Set(
         columns.filter((c) => c.table_name === 'Profile').map((c) => c.column_name)
+      );
+      const courseCols = new Set(
+        columns.filter((c) => c.table_name === 'Course').map((c) => c.column_name)
       );
 
       const caps: SchemaCapabilities = {
@@ -89,6 +95,7 @@ export async function getSchemaCapabilities(): Promise<SchemaCapabilities> {
           profileCols.has('levelChangePeriodKey') &&
           profileCols.has('levelChangeCount') &&
           profileCols.has('lastSeenAt'),
+        hasCourseDepartmentColumn: courseCols.has('department'),
       };
 
       cachedCapabilities = caps;
@@ -102,6 +109,7 @@ export async function getSchemaCapabilities(): Promise<SchemaCapabilities> {
         hasCampusUpdateTable: false,
         hasConversationTable: false,
         hasProfileExtendedColumns: false,
+        hasCourseDepartmentColumn: false,
       };
       cachedCapabilities = fallback;
       cacheExpiresAt = Date.now() + 15_000;

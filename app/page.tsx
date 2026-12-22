@@ -47,6 +47,7 @@ import { CoursesTab } from '@/components/courses/CoursesTab';
 import { CgpaCalculator, readStoredCgpaLabel } from '@/components/cgpa/CgpaCalculator';
 import { AssignmentScannerModal } from '@/components/home/AssignmentScannerModal';
 import { formatRelativeTime } from '@/lib/yardMedia';
+import { filterCoursesForStudent } from '@/lib/courseFilter';
 import { AppHeader } from '@/components/shell/AppHeader';
 import { BottomNav } from '@/components/shell/BottomNav';
 import { NotificationsDrawer, type NotificationItem } from '@/components/shell/NotificationsDrawer';
@@ -418,6 +419,7 @@ export default function HomePage() {
   const [courses, setCourses] = useState<Course[]>(COURSES);
   const [level, setLevel] = useState<'100' | '200' | '300' | '400'>('100');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAllCourses, setShowAllCourses] = useState(false);
 
   // Assignment Coach
   const [coachText, setCoachText] = useState('');
@@ -471,11 +473,12 @@ export default function HomePage() {
 
   useEffect(() => {
     void fetchNotifications();
+    if (!currentUser?.id) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchNotifications();
       }
-    }, 30_000);
+    }, 45_000);
     return () => window.clearInterval(timer);
   }, [currentUser?.id, fetchNotifications]);
 
@@ -490,6 +493,7 @@ export default function HomePage() {
       setYardUnreadCount(0);
       return;
     }
+    if (activeTab === 'yard') return;
     let active = true;
     const syncUnread = async () => {
       try {
@@ -508,12 +512,12 @@ export default function HomePage() {
       if (document.visibilityState === 'visible') {
         void syncUnread();
       }
-    }, 30_000);
+    }, 45_000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [currentUser]);
+  }, [activeTab, currentUser]);
 
   useEffect(() => {
     if (!showCoachModal || !currentUser) return;
@@ -606,7 +610,8 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get('tab');
     if (
       requestedTab === 'pass' ||
       requestedTab === 'courses' ||
@@ -616,6 +621,31 @@ export default function HomePage() {
     ) {
       setActiveTab(requestedTab);
     }
+    const refCode = params.get('ref')?.trim().replace(/^@/, '') ?? '';
+    if (/^[a-zA-Z0-9_]{3,20}$/.test(refCode)) {
+      try {
+        window.localStorage.setItem('jotta-referral-code', refCode);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleStatsUpdate = (event: Event) => {
+      const custom = event as CustomEvent<{
+        totalPoints?: number;
+        streakDays?: number;
+        carryoverShield?: number;
+      }>;
+      const stats = custom.detail;
+      if (!stats) return;
+      if (typeof stats.totalPoints === 'number') setUserPoints(stats.totalPoints);
+      if (typeof stats.streakDays === 'number') setStreakDays(stats.streakDays);
+      if (typeof stats.carryoverShield === 'number') setShieldPercent(stats.carryoverShield);
+    };
+    window.addEventListener('jotta-stats-updated', handleStatsUpdate);
+    return () => window.removeEventListener('jotta-stats-updated', handleStatsUpdate);
   }, []);
 
   useEffect(() => {
@@ -943,6 +973,7 @@ export default function HomePage() {
         alreadyPlayed?: boolean;
         playedIds?: string[];
         correctIds?: string[];
+        userStats?: { totalPoints: number; streakDays: number; carryoverShield: number } | null;
         error?: string;
       };
       if (!response.ok || typeof result.correct !== 'boolean' || typeof result.msg !== 'string') {
@@ -956,9 +987,14 @@ export default function HomePage() {
       setPlayedIds(updatedPlayedIds);
       setCorrectIds(updatedCorrectIds);
       setBlitzResult({ correct: result.correct, msg: result.msg });
+      if (result.userStats) {
+        setUserPoints(result.userStats.totalPoints);
+        setStreakDays(result.userStats.streakDays);
+        setShieldPercent(result.userStats.carryoverShield);
+      } else if (!result.alreadyPlayed) {
+        if (result.correct) setShieldPercent((p) => Math.min(100, p + 2));
+      }
       if (pointsAwarded > 0) {
-        setShieldPercent((p) => Math.min(100, p + 12));
-        setUserPoints((pts) => pts + pointsAwarded);
         setSchools((current) =>
           current.map((school) =>
             school.short === targetSchoolShort
@@ -1466,14 +1502,19 @@ export default function HomePage() {
 
   const sortedSchools = [...schools].sort((a, b) => b.points - a.points);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredCourses = courses.filter(
-    (c) =>
-      c.level === level &&
-      (!normalizedQuery ||
-        `${c.code} ${c.title} ${c.description}`.toLowerCase().includes(normalizedQuery))
-  );
-  const homeQuickCourses = courses.filter((c) => c.level === level).slice(0, 5);
+  const filteredCourses = filterCoursesForStudent(courses, {
+    level,
+    schoolShort: currentUser?.profile?.schoolShort ?? selectedSchool.short,
+    department: currentUser?.profile?.department,
+    searchQuery,
+    showAllCourses: currentUser?.profile ? showAllCourses : true,
+  });
+  const homeQuickCourses = filterCoursesForStudent(courses, {
+    level,
+    schoolShort: currentUser?.profile?.schoolShort ?? selectedSchool.short,
+    department: currentUser?.profile?.department,
+    showAllCourses: currentUser?.profile ? showAllCourses : true,
+  }).slice(0, 5);
   const schoolCampusUpdates = campusUpdates.filter(
     (item) =>
       item.schoolShort === selectedSchool.short || item.schoolShort === 'ALL'
@@ -1688,6 +1729,10 @@ export default function HomePage() {
               level={level}
               levelLocked={Boolean(currentUser?.profile)}
               lockedSchoolShort={currentUser?.profile?.schoolShort}
+              hasStudentProfile={Boolean(currentUser?.profile)}
+              studentDepartment={currentUser?.profile?.department}
+              showAllCourses={showAllCourses}
+              onToggleShowAllCourses={setShowAllCourses}
               searchQuery={searchQuery}
               onLevelChange={(nextLevel) => {
                 if (currentUser?.profile) return;

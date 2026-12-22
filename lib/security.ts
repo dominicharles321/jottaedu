@@ -76,6 +76,13 @@ export async function checkAndRecordRateLimit(
     await db.rateLimitEvent.create({
       data: { userId, action },
     });
+    // Opportunistically prune stale rate-limit records (~5% of writes) to prevent unbounded table growth.
+    if (Math.random() < 0.05) {
+      const pruneBefore = new Date(Date.now() - Math.max(windowMs * 2, 2 * 60 * 60 * 1000));
+      void db.rateLimitEvent
+        .deleteMany({ where: { createdAt: { lt: pruneBefore } } })
+        .catch(() => null);
+    }
     return { allowed: true, remaining: Math.max(0, maxAllowed - recentCount - 1) };
   } catch (error) {
     if (isMissingSchemaError(error)) {

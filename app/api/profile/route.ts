@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
+import { authOptions, resolveIsAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 import {
@@ -62,7 +62,7 @@ export async function GET() {
           totalPoints: user.profile.totalPoints,
           levelChangesRemaining: 0,
           lastSeenAt: null,
-          isAdmin: isAuthorizedAdminEmail(user.email),
+          isAdmin: await resolveIsAdminEmail(user.email),
         },
       });
     }
@@ -120,7 +120,7 @@ export async function GET() {
         totalPoints: user.profile.totalPoints,
         levelChangesRemaining: 0,
         lastSeenAt: now.toISOString(),
-        isAdmin: isAuthorizedAdminEmail(user.email),
+        isAdmin: await resolveIsAdminEmail(user.email),
       },
     });
   } catch (error) {
@@ -224,7 +224,7 @@ export async function PATCH(request: Request) {
           carryoverShield: existing.carryoverShield,
           totalPoints: existing.totalPoints,
           levelChangesRemaining: 0,
-          isAdmin: isAuthorizedAdminEmail(session?.user?.email),
+          isAdmin: await resolveIsAdminEmail(session?.user?.email),
         },
         note: 'Bio editing will be persisted once the latest database migration is applied.',
       });
@@ -266,7 +266,7 @@ export async function PATCH(request: Request) {
         carryoverShield: updated.carryoverShield,
         totalPoints: updated.totalPoints,
         levelChangesRemaining: 0,
-        isAdmin: isAuthorizedAdminEmail(session?.user?.email),
+        isAdmin: await resolveIsAdminEmail(session?.user?.email),
       },
     });
   } catch (error) {

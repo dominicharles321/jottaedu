@@ -4,6 +4,11 @@ import { Prisma } from '@prisma/client';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import {
+  buildDepartmentList,
+  DEPARTMENTS_SETTING_KEY,
+  resolveCuratedDepartment,
+} from '@/lib/departments';
 import { getSchemaCapabilities, invalidateSchemaCapabilitiesCache } from '@/lib/schemaReady';
 import { isMissingSchemaError, sanitizePlainText } from '@/lib/security';
 
@@ -101,13 +106,14 @@ export async function POST(request: Request) {
 
   const body = input as Record<string, unknown>;
   const schoolId = typeof body.schoolId === 'string' ? body.schoolId.trim() : '';
-  const department = typeof body.department === 'string' ? sanitizePlainText(body.department, 80) : '';
+  const rawDepartment = typeof body.department === 'string' ? sanitizePlainText(body.department, 80) : '';
   const level = typeof body.level === 'string' ? body.level : '';
   const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
+  const rawReferralCode = typeof body.referralCode === 'string' ? body.referralCode.trim().toLowerCase() : '';
 
   if (!schoolId) return NextResponse.json({ error: 'Choose your school.' }, { status: 400 });
-  if (department.length < 2 || department.length > 80) {
-    return NextResponse.json({ error: 'Department must be between 2 and 80 characters.' }, { status: 400 });
+  if (rawDepartment.length < 2 || rawDepartment.length > 80) {
+    return NextResponse.json({ error: 'Choose a valid department from the list.' }, { status: 400 });
   }
   if (!ACADEMIC_LEVELS.some((value) => value === level)) {
     return NextResponse.json({ error: 'Choose a valid academic level.' }, { status: 400 });
@@ -120,18 +126,37 @@ export async function POST(request: Request) {
   }
 
   try {
-    const [school, profileForNickname, userProfile, caps] = await Promise.all([
-      db.school.findFirst({ where: { id: schoolId, isActive: true }, select: { id: true } }),
-      db.profile.findUnique({
-        where: { nicknameLower: nickname.toLowerCase() },
-        select: { id: true },
-      }),
-      db.profile.findUnique({
-        where: { userId: session.user.id },
-        select: { id: true },
-      }),
-      getSchemaCapabilities(),
-    ]);
+    const [school, profileForNickname, userProfile, caps, deptSetting, inviterProfile] =
+      await Promise.all([
+        db.school.findFirst({ where: { id: schoolId, isActive: true }, select: { id: true } }),
+        db.profile.findUnique({
+          where: { nicknameLower: nickname.toLowerCase() },
+          select: { id: true },
+        }),
+        db.profile.findUnique({
+          where: { userId: session.user.id },
+          select: { id: true },
+        }),
+        getSchemaCapabilities(),
+        db.systemSetting.findUnique({ where: { key: DEPARTMENTS_SETTING_KEY } }).catch(() => null),
+        NICKNAME_PATTERN.test(rawReferralCode) && rawReferralCode !== nickname.toLowerCase()
+          ? db.profile
+              .findUnique({
+                where: { nicknameLower: rawReferralCode },
+                select: { userId: true },
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+    const curatedDepartments = buildDepartmentList(deptSetting?.value);
+    const canonicalDepartment = resolveCuratedDepartment(rawDepartment, curatedDepartments);
+    if (!canonicalDepartment) {
+      return NextResponse.json(
+        { error: 'Select your department from the curated dropdown list.' },
+        { status: 400 }
+      );
+    }
 
     if (!school) return NextResponse.json({ error: 'Choose an active school.' }, { status: 400 });
     if (profileForNickname) {
@@ -146,11 +171,10 @@ export async function POST(request: Request) {
 
     let profile: { id: string; nickname: string };
     if (!caps.hasProfileExtendedColumns) {
-      // Live DB has not applied additive Profile columns yet; insert strictly into base columns.
       profile = await createProfileBaseColumns({
         userId: session.user.id,
         schoolId,
-        department,
+        department: canonicalDepartment,
         level: levelValue,
         nickname,
         nicknameLower,
@@ -161,7 +185,7 @@ export async function POST(request: Request) {
           data: {
             userId: session.user.id,
             schoolId,
-            department,
+            department: canonicalDepartment,
             level: levelValue,
             nickname,
             nicknameLower,
@@ -174,12 +198,24 @@ export async function POST(request: Request) {
         profile = await createProfileBaseColumns({
           userId: session.user.id,
           schoolId,
-          department,
+          department: canonicalDepartment,
           level: levelValue,
           nickname,
           nicknameLower,
         });
       }
+    }
+
+    // Record valid referral without blocking onboarding if already referred or DB constrained
+    if (inviterProfile && inviterProfile.userId !== session.user.id) {
+      await db.referral
+        .create({
+          data: {
+            inviterId: inviterProfile.userId,
+            friendId: session.user.id,
+          },
+        })
+        .catch(() => null);
     }
 
     return NextResponse.json({ profile }, { status: 201 });

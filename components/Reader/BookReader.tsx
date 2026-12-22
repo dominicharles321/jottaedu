@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import {
   BarChart2,
   Bookmark,
@@ -9,6 +10,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Flag,
   GraduationCap,
   Home,
   List,
@@ -76,6 +78,7 @@ const WEAK_SPOTS_KEY = 'jotta-weak-spots-v1';
 
 export function BookReader({ topicId, courseId, initialShowGist = false, onBack }: BookReaderProps) {
   const router = useRouter();
+  const { data: session } = useSession();
   const { isDarkMode } = useAppTheme();
 
   const [topic, setTopic] = useState<TopicPayload | null>(null);
@@ -95,6 +98,14 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   const [activeLens, setActiveLens] = useState<LessonLens>('all');
   const [showAsk, setShowAsk] = useState(false);
   const [askPrompt, setAskPrompt] = useState<string | undefined>(undefined);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportReason, setReportReason] = useState<
+    'WRONG_FACT' | 'TYPO' | 'CONFUSING' | 'WRONG_QUIZ' | 'OTHER'
+  >('WRONG_FACT');
+  const [reportNote, setReportNote] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportError, setReportError] = useState('');
+  const [reportSuccess, setReportSuccess] = useState(false);
 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -336,18 +347,71 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       // ignore storage errors
     }
 
+    const syncStatsSnapshot = (
+      userStats?: { totalPoints: number; streakDays: number; carryoverShield: number } | null
+    ) => {
+      if (!userStats) return;
+      try {
+        const raw = window.localStorage.getItem('jotta-bootstrap-cache-v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            currentUser?: { profile?: { totalPoints?: number; streakDays?: number; carryoverShield?: number } | null } | null;
+          };
+          if (parsed?.currentUser?.profile) {
+            parsed.currentUser.profile.totalPoints = userStats.totalPoints;
+            parsed.currentUser.profile.streakDays = userStats.streakDays;
+            parsed.currentUser.profile.carryoverShield = userStats.carryoverShield;
+            window.localStorage.setItem('jotta-bootstrap-cache-v1', JSON.stringify(parsed));
+          }
+        }
+        window.dispatchEvent(new CustomEvent('jotta-stats-updated', { detail: userStats }));
+      } catch {
+        // ignore storage/event errors
+      }
+    };
+
+    if (!session?.user) return;
+
     const timer = window.setTimeout(() => {
       void fetch('/api/courses/progress', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'reading', lastRead: lastReadPayload }),
-      }).catch(() => {
-        // ignore offline / unauth
-      });
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { userStats?: { totalPoints: number; streakDays: number; carryoverShield: number } | null } | null) => {
+          syncStatsSnapshot(data?.userStats);
+        })
+        .catch(() => {
+          // ignore offline / unauth
+        });
     }, 650);
 
     return () => window.clearTimeout(timer);
-  }, [courseId, currentPageIndex, topic, totalPages]);
+  }, [courseId, currentPageIndex, session?.user, topic, totalPages]);
+
+  const publishStatsUpdate = (
+    userStats?: { totalPoints: number; streakDays: number; carryoverShield: number } | null
+  ) => {
+    if (!userStats) return;
+    try {
+      const raw = window.localStorage.getItem('jotta-bootstrap-cache-v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          currentUser?: { profile?: { totalPoints?: number; streakDays?: number; carryoverShield?: number } | null } | null;
+        };
+        if (parsed?.currentUser?.profile) {
+          parsed.currentUser.profile.totalPoints = userStats.totalPoints;
+          parsed.currentUser.profile.streakDays = userStats.streakDays;
+          parsed.currentUser.profile.carryoverShield = userStats.carryoverShield;
+          window.localStorage.setItem('jotta-bootstrap-cache-v1', JSON.stringify(parsed));
+        }
+      }
+      window.dispatchEvent(new CustomEvent('jotta-stats-updated', { detail: userStats }));
+    } catch {
+      // ignore storage/event errors
+    }
+  };
 
   const recordWeakSpot = (payload: {
     id: string;
@@ -413,6 +477,8 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       // ignore storage errors
     }
 
+    if (!session?.user) return;
+
     void fetch('/api/courses/progress', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -428,9 +494,64 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
         why: payload.why,
         correct: payload.correct,
       }),
-    }).catch(() => {
-      // ignore offline / unauth
-    });
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { userStats?: { totalPoints: number; streakDays: number; carryoverShield: number } | null } | null) => {
+        publishStatsUpdate(data?.userStats);
+      })
+      .catch(() => {
+        // ignore offline / unauth
+      });
+  };
+
+  const recordQuizScore = (score: number, totalItems: number) => {
+    if (!topic || !session?.user) return;
+    void fetch('/api/courses/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'quizScore',
+        topicId: topic.id,
+        score,
+        totalItems,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { userStats?: { totalPoints: number; streakDays: number; carryoverShield: number } | null } | null) => {
+        publishStatsUpdate(data?.userStats);
+      })
+      .catch(() => {
+        // ignore offline / unauth
+      });
+  };
+
+  const submitMistakeReport = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!topic || reportSubmitting) return;
+    setReportSubmitting(true);
+    setReportError('');
+    try {
+      const res = await fetch('/api/topics/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topicId: topic.id,
+          pageIndex: currentPageIndex,
+          reason: reportReason,
+          note: reportNote.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? 'Could not submit report.');
+      }
+      setReportSuccess(true);
+      setReportNote('');
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : 'Could not submit report.');
+    } finally {
+      setReportSubmitting(false);
+    }
   };
 
   const pingConfusionRadar = () => {
@@ -767,7 +888,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
           </h1>
           {subtitle && (
             <p className="mt-2.5 text-[15px] leading-relaxed text-[var(--text-secondary)]">
-              {subtitle}
+              {renderInlineText(subtitle)}
             </p>
           )}
 
@@ -899,6 +1020,11 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
                 why: item.why ?? '',
                 correct: isCorrect,
               });
+            }}
+            onScoreChange={(score, totalItems, allAnswered) => {
+              if (allAnswered || score > 0) {
+                recordQuizScore(score, totalItems);
+              }
             }}
           />
         )}
@@ -1201,17 +1327,32 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowMenu(false);
-                setShowGist(true);
-              }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-violet-tint)] py-3 text-xs font-bold text-[var(--accent-violet)]"
-            >
-              <Zap className="h-4 w-4" strokeWidth={2} />
-              Open 60-Second Gist
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMenu(false);
+                  setShowGist(true);
+                }}
+                className="flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-violet-tint)] py-3 text-xs font-bold text-[var(--accent-violet)]"
+              >
+                <Zap className="h-4 w-4" strokeWidth={2} />
+                60-Second Gist
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMenu(false);
+                  setReportError('');
+                  setReportSuccess(false);
+                  setShowReportModal(true);
+                }}
+                className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] py-3 text-xs font-bold text-[var(--text-primary)]"
+              >
+                <Flag className="h-4 w-4 text-rose-500" strokeWidth={2} />
+                Report Mistake
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1279,6 +1420,109 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
           setAskPrompt(undefined);
         }}
       />
+
+      {/* Student Mistake Report Modal */}
+      {showReportModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-3 sm:items-center"
+          onClick={() => setShowReportModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Report a mistake"
+        >
+          <div
+            className="jotta-slide-up w-full max-w-md space-y-4 rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
+              <div className="flex items-center gap-2">
+                <Flag className="h-4 w-4 text-rose-500" strokeWidth={2.2} />
+                <h3 className="font-heading text-base font-bold">Report a Mistake</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReportModal(false)}
+                aria-label="Close report modal"
+                className="p-1 text-[var(--text-secondary)]"
+              >
+                <X className="h-5 w-5" strokeWidth={2} />
+              </button>
+            </div>
+
+            {reportSuccess ? (
+              <div className="space-y-3 py-2 text-center">
+                <CheckCircle2 className="mx-auto h-9 w-9 text-[var(--accent-positive)]" />
+                <p className="font-heading text-sm font-bold">Report sent to Jotta editors</p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Thanks for catching that on page {currentPageIndex + 1}. Our team reviews every report.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowReportModal(false)}
+                  className="jotta-btn-cyan w-full rounded-xl py-2.5 text-xs font-extrabold"
+                >
+                  Back to Lesson
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={submitMistakeReport} className="space-y-3">
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Spotted an error in <strong className="text-[var(--text-primary)]">{topic.title}</strong> (Page {currentPageIndex + 1})?
+                </p>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'WRONG_FACT', label: 'Wrong fact' },
+                      { id: 'WRONG_QUIZ', label: 'Wrong quiz answer' },
+                      { id: 'TYPO', label: 'Typo / formatting' },
+                      { id: 'CONFUSING', label: 'Confusing note' },
+                      { id: 'OTHER', label: 'Other issue' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setReportReason(item.id)}
+                      className={`rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors ${
+                        reportReason === item.id
+                          ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  rows={3}
+                  maxLength={600}
+                  value={reportNote}
+                  onChange={(e) => setReportNote(e.target.value)}
+                  placeholder="Optional details (e.g. Q2 says B is right, should be C)…"
+                  className="w-full resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+
+                {reportError && (
+                  <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-500">
+                    {reportError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={reportSubmitting}
+                  className="jotta-btn-cyan flex w-full items-center justify-center gap-2 rounded-xl py-3 text-xs font-extrabold disabled:opacity-50"
+                >
+                  {reportSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                  {reportSubmitting ? 'Sending report…' : 'Submit Report'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

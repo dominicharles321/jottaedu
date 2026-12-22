@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { AcademicLevel, ContentStatus, Prisma, SubjectType } from '@prisma/client';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { db } from '@/lib/db';
+import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,10 +27,23 @@ export async function GET() {
   }
 
   try {
+    const caps = await getSchemaCapabilities();
     const [courses, schools] = await Promise.all([
       db.course.findMany({
         orderBy: [{ code: 'asc' }],
-        include: {
+        select: {
+          id: true,
+          code: true,
+          title: true,
+          description: true,
+          level: true,
+          subjectType: true,
+          isNational: true,
+          schoolId: true,
+          specialInstructions: true,
+          ...(caps.hasCourseDepartmentColumn ? { department: true } : {}),
+          createdAt: true,
+          updatedAt: true,
           school: { select: { id: true, shortName: true, fullName: true } },
           topics: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] },
         },
@@ -71,17 +85,21 @@ export async function GET() {
 
     return NextResponse.json({
       schools: schools.map((s) => ({ id: s.id, shortName: s.shortName, name: s.fullName })),
-      courses: courses.map((course) => ({
-        ...course,
-        school: course.school
-          ? { id: course.school.id, shortName: course.school.shortName, name: course.school.fullName }
-          : null,
-        department: metaMap.get(course.id)?.department ?? '',
-        topics: course.topics.map((t) => ({
-          ...t,
-          confusionCount: confusionMap.get(t.id) ?? 0,
-        })),
-      })),
+      courses: courses.map((course) => {
+        const directDept =
+          'department' in course && typeof course.department === 'string' ? course.department : '';
+        return {
+          ...course,
+          school: course.school
+            ? { id: course.school.id, shortName: course.school.shortName, name: course.school.fullName }
+            : null,
+          department: directDept || metaMap.get(course.id)?.department || '',
+          topics: course.topics.map((t) => ({
+            ...t,
+            confusionCount: confusionMap.get(t.id) ?? 0,
+          })),
+        };
+      }),
     });
   } catch (error) {
     console.error('Admin content lookup failed:', error);
@@ -123,6 +141,7 @@ export async function POST(request: Request) {
 
     const department = optionalString(input.department ?? '', 120) ?? '';
     try {
+      const caps = await getSchemaCapabilities();
       const isNational = typeof input.isNational === 'boolean' ? input.isNational : !schoolId;
       const course = await db.course.create({
         data: {
@@ -134,8 +153,20 @@ export async function POST(request: Request) {
           subjectType: subjectType as SubjectType,
           isNational,
           schoolId: isNational ? null : schoolId,
+          ...(caps.hasCourseDepartmentColumn ? { department } : {}),
         },
-        include: {
+        select: {
+          id: true,
+          code: true,
+          title: true,
+          description: true,
+          level: true,
+          subjectType: true,
+          isNational: true,
+          schoolId: true,
+          specialInstructions: true,
+          createdAt: true,
+          updatedAt: true,
           school: { select: { id: true, shortName: true, fullName: true } },
           topics: true,
         },
@@ -283,9 +314,11 @@ export async function PATCH(request: Request) {
     }
 
     try {
+      const caps = await getSchemaCapabilities();
       const courseData: Prisma.CourseUpdateInput = {
         isNational,
         school: isNational || !rawSchoolId ? { disconnect: true } : { connect: { id: rawSchoolId } },
+        ...(caps.hasCourseDepartmentColumn ? { department } : {}),
       };
       if (typeof level !== 'undefined') courseData.level = level as AcademicLevel;
       if (typeof description === 'string') courseData.description = description;
@@ -294,7 +327,18 @@ export async function PATCH(request: Request) {
       const updated = await db.course.update({
         where: { id: courseId },
         data: courseData,
-        include: {
+        select: {
+          id: true,
+          code: true,
+          title: true,
+          description: true,
+          level: true,
+          subjectType: true,
+          isNational: true,
+          schoolId: true,
+          specialInstructions: true,
+          createdAt: true,
+          updatedAt: true,
           school: { select: { id: true, shortName: true, fullName: true } },
           topics: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] },
         },

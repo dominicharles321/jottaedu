@@ -12,6 +12,7 @@ export interface GenerateAiOptions {
   systemInstruction?: string;
   thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
   responseFormat?: Interactions.TextResponseFormat;
+  timeoutMs?: number;
 }
 
 export type AiServiceErrorCode =
@@ -158,7 +159,12 @@ export async function generateAiAnswer(
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
 
-      const interaction = await ai.interactions.create({
+      const timeoutMs =
+        typeof options?.timeoutMs === 'number' && options.timeoutMs > 0
+          ? options.timeoutMs
+          : 25_000;
+
+      const createPromise = ai.interactions.create({
         model: GEMINI_MODEL,
         input,
         ...(options?.systemInstruction ? { system_instruction: options.systemInstruction } : {}),
@@ -167,6 +173,24 @@ export async function generateAiAnswer(
           : {}),
         ...(options?.responseFormat ? { response_format: options.responseFormat } : {}),
         store: false,
+      });
+
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const interaction = await Promise.race([
+        createPromise,
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            reject(
+              new AiServiceError(
+                'UPSTREAM_ERROR',
+                'The AI took too long to respond. Please try again in a moment.',
+                504
+              )
+            );
+          }, timeoutMs);
+        }),
+      ]).finally(() => {
+        if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       });
 
       const text = interaction.output_text?.trim() ?? '';

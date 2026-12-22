@@ -114,7 +114,7 @@ Rules:
     const groqKey = getValidGroqKey();
     if (groqKey) {
       try {
-        const groq = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
+        const groq = new Groq({ apiKey: groqKey, timeout: 5_500, maxRetries: 0 });
         const completion = await groq.chat.completions.create({
           model: 'llama-3.3-70b-versatile',
           temperature: 0.35,
@@ -136,6 +136,7 @@ Rules:
     const reply = await generateAiAnswer(fullPrompt, undefined, {
       systemInstruction,
       thinkingLevel: 'low',
+      timeoutMs: 7_500,
     });
     return NextResponse.json({ reply, provider: 'GEMINI' });
   } catch (error) {

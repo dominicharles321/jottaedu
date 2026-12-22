@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { Prisma, type ReportStatus } from '@prisma/client';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
-import { SOLE_ADMIN_EMAIL, isAuthorizedAdminEmail } from '@/lib/auth';
+import { SOLE_ADMIN_EMAIL, invalidateAdminAllowlistCache } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
 import { isMissingSchemaError } from '@/lib/security';
@@ -326,12 +326,6 @@ export async function POST(request: Request) {
     if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) {
       return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400 });
     }
-    if (!isAuthorizedAdminEmail(email)) {
-      return NextResponse.json(
-        { error: `Admin access is restricted to ${SOLE_ADMIN_EMAIL}.` },
-        { status: 400 }
-      );
-    }
 
     try {
       const record = await db.$transaction(async (transaction) => {
@@ -347,6 +341,7 @@ export async function POST(request: Request) {
         return allowlisted;
       });
 
+      invalidateAdminAllowlistCache();
       await logAdminAction(admin.email, 'ADMIN_ADDED', email);
       return NextResponse.json({ admin: record }, { status: 201 });
     } catch (error) {
@@ -605,11 +600,18 @@ export async function DELETE(request: Request) {
     if (!email || !EMAIL_PATTERN.test(email)) {
       return NextResponse.json({ error: 'Provide a valid admin email to remove.' }, { status: 400 });
     }
-    if (email === admin.email.trim().toLowerCase()) {
-      return NextResponse.json({ error: 'You cannot remove your own admin email.' }, { status: 400 });
+    if (email === SOLE_ADMIN_EMAIL || email === admin.email.trim().toLowerCase()) {
+      return NextResponse.json({ error: 'Primary or current admin email cannot be removed.' }, { status: 400 });
     }
     try {
-      await db.adminAllowlist.delete({ where: { email } });
+      await db.$transaction(async (transaction) => {
+        await transaction.adminAllowlist.delete({ where: { email } });
+        await transaction.user.updateMany({
+          where: { email },
+          data: { role: 'STUDENT' },
+        });
+      });
+      invalidateAdminAllowlistCache();
       await logAdminAction(admin.email, 'ADMIN_REMOVED', email);
       return NextResponse.json({ success: true, email });
     } catch (error) {

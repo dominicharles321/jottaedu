@@ -23,6 +23,10 @@ interface CoursesTabProps {
   level: '100' | '200' | '300' | '400';
   levelLocked?: boolean;
   lockedSchoolShort?: string;
+  hasStudentProfile?: boolean;
+  studentDepartment?: string;
+  showAllCourses?: boolean;
+  onToggleShowAllCourses?: (showAll: boolean) => void;
   searchQuery: string;
   onLevelChange: (level: '100' | '200' | '300' | '400') => void;
   onSearchChange: (value: string) => void;
@@ -63,6 +67,10 @@ export function CoursesTab({
   level,
   levelLocked = false,
   lockedSchoolShort,
+  hasStudentProfile = false,
+  studentDepartment = '',
+  showAllCourses = false,
+  onToggleShowAllCourses,
   searchQuery,
   onLevelChange,
   onSearchChange,
@@ -358,29 +366,61 @@ export function CoursesTab({
             </span>
           )}
 
-          <div className="flex shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'saved', label: `Saved${bookmarkedIds.length > 0 ? ` (${bookmarkedIds.length})` : ''}` },
-              ] as const
-            ).map((item) => {
-              const active = filter === item.id;
-              return (
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {hasStudentProfile && onToggleShowAllCourses && (
+              <div
+                className="flex shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5"
+                title={studentDepartment ? `Filter by ${studentDepartment}` : 'Filter by department'}
+              >
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setFilter(item.id)}
-                  className={`min-h-[28px] rounded-full px-3 text-[11px] font-bold transition-colors ${
-                    active
-                      ? 'bg-[var(--bg-surface-sub)] text-[var(--text-primary)]'
+                  onClick={() => onToggleShowAllCourses(false)}
+                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-bold transition-colors ${
+                    !showAllCourses
+                      ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
                       : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  {item.label}
+                  My Dept
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  onClick={() => onToggleShowAllCourses(true)}
+                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-bold transition-colors ${
+                    showAllCourses
+                      ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  All Jotta
+                </button>
+              </div>
+            )}
+
+            <div className="flex shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'saved', label: `Saved${bookmarkedIds.length > 0 ? ` (${bookmarkedIds.length})` : ''}` },
+                ] as const
+              ).map((item) => {
+                const active = filter === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilter(item.id)}
+                    className={`min-h-[28px] rounded-full px-3 text-[11px] font-bold transition-colors ${
+                      active
+                        ? 'bg-[var(--bg-surface-sub)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

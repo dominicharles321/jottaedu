@@ -355,7 +355,7 @@ export function LessonBlocks({
             <div key={idx} className="flex items-center gap-3 pt-2">
               <span className="h-5 w-1 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
               <h3 className="font-heading text-lg font-bold tracking-tight text-[var(--text-primary)]">
-                {text}
+                {renderInlineText(text)}
               </h3>
             </div>
           );

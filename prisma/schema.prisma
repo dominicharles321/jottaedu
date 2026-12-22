@@ -213,6 +213,9 @@ model Payment {
   rejectionReason String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
+
+  @@index([userId, status, createdAt])
+  @@index([status, createdAt])
 }
 
 model FoundingOfferSeat {
@@ -246,10 +249,13 @@ model Course {
   isNational          Boolean       @default(true)
   schoolId            String?
   school              School?       @relation(fields: [schoolId], references: [id])
+  department          String        @default("")
   specialInstructions String?
   topics              Topic[]
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
+
+  @@index([level, isNational, schoolId])
 }
 
 model Topic {
@@ -275,6 +281,8 @@ model Topic {
   mistakeReports MistakeReport[]
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
+
+  @@index([courseId, status, order])
 }
 
 model TopicVersion {
@@ -542,6 +550,8 @@ model MistakeReport {
   user       User         @relation(fields: [reportedBy], references: [id], onDelete: Cascade)
   status     ReportStatus @default(PENDING)
   createdAt  DateTime     @default(now())
+
+  @@index([status, createdAt])
 }
 
 model SystemSetting {

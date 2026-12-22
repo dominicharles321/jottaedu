@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
+import { authOptions, resolveIsAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { AiServiceError, generateTtsAudio } from '@/lib/ai/aiService';
 import { checkAndRecordRateLimit } from '@/lib/security';
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const isAdmin = Boolean(email && isAuthorizedAdminEmail(email));
+    const isAdmin = Boolean(email && (await resolveIsAdminEmail(email)));
 
     if (userId && !isAdmin) {
       try {

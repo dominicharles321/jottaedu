@@ -294,7 +294,7 @@ export function YardTab({
       if (document.visibilityState === 'visible') {
         void fetchConversations(true);
       }
-    }, 15_000);
+    }, 20_000);
     return () => window.clearInterval(timer);
   }, [currentUser, fetchConversations, onUnreadChange]);
 
@@ -453,15 +453,15 @@ export function YardTab({
   }, [onMessagesSynced, tagFilter]);
 
   useEffect(() => {
-    if (filterTab !== 'trending') return;
+    if (filterTab !== 'trending' || activeThreadId) return;
     void fetchTrending();
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchTrending();
       }
-    }, 8000);
+    }, 20_000);
     return () => window.clearInterval(timer);
-  }, [fetchTrending, filterTab]);
+  }, [activeThreadId, fetchTrending, filterTab]);
 
   const openThread = (id: string) => {
     hasVisitedThreadRef.current = true;

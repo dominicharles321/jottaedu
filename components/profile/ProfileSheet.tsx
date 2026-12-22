@@ -6,7 +6,10 @@ import { signOut } from 'next-auth/react';
 import {
   AlertCircle,
   Calculator,
+  Check,
   CheckCircle2,
+  Copy,
+  Gift,
   LoaderCircle,
   Lock,
   LogOut,
@@ -44,12 +47,14 @@ export function ProfileSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
+  const [copiedRef, setCopiedRef] = useState(false);
 
   useEffect(() => {
     if (!open || !profile) return;
     setBio(profile.bio ?? '');
     setError('');
     setSavedMsg('');
+    setCopiedRef(false);
   }, [open, profile]);
 
   if (!open || !currentUser || !profile) return null;
@@ -215,6 +220,42 @@ export function ProfileSheet({
               Save Changes
             </button>
           </form>
+
+          <div className="rounded-2xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] p-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-violet)]">
+                  <Gift className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  Invite &amp; Earn +7 Free Days
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Share your code <strong className="text-[var(--text-primary)]">@{profile.nickname}</strong>. When a friend joins &amp; unlocks their first Pass, you get +7 days &amp; +100 XP.
+                </p>
+              </div>
+            </div>
+            <div className="mt-2.5 flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11.5px] font-semibold text-[var(--text-primary)]">
+                {typeof window !== 'undefined' ? `${window.location.origin}/?ref=${profile.nickname}` : `/?ref=${profile.nickname}`}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  const link =
+                    typeof window !== 'undefined'
+                      ? `${window.location.origin}/?ref=${encodeURIComponent(profile.nickname)}`
+                      : `/?ref=${encodeURIComponent(profile.nickname)}`;
+                  void navigator.clipboard?.writeText(link).then(() => {
+                    setCopiedRef(true);
+                    window.setTimeout(() => setCopiedRef(false), 2000);
+                  }).catch(() => null);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold text-[var(--accent-cyan)] border border-[var(--border-hairline)]"
+              >
+                {copiedRef ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedRef ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          </div>
 
           <div className="space-y-1 border-t border-[var(--border-hairline)] pt-3">
             <button

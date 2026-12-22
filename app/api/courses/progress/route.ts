@@ -2,6 +2,13 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import {
+  computeQuizAward,
+  computeShieldDelta,
+  computeStreakUpdate,
+  XP_REWARDS,
+} from '@/lib/gamification';
+import { getJottaDayKey } from '@/lib/jottaDay';
 
 export const dynamic = 'force-dynamic';
 
@@ -90,9 +97,67 @@ function sanitizeState(raw: unknown): StudyState {
 }
 
 function nextIntervalMs(streak: number): number {
-  if (streak <= 0) return 24 * 60 * 60 * 1000; // 1 day
-  if (streak === 1) return 3 * 24 * 60 * 60 * 1000; // 3 days
-  return 7 * 24 * 60 * 60 * 1000; // 7 days
+  if (streak <= 0) return 24 * 60 * 60 * 1000;
+  if (streak === 1) return 3 * 24 * 60 * 60 * 1000;
+  return 7 * 24 * 60 * 60 * 1000;
+}
+
+async function applyStudentReward(
+  userId: string,
+  pointsDelta: number,
+  shieldDelta: number
+): Promise<{ totalPoints: number; streakDays: number; carryoverShield: number } | null> {
+  const profile = await db.profile
+    .findUnique({
+      where: { userId },
+      select: {
+        totalPoints: true,
+        streakDays: true,
+        carryoverShield: true,
+        lastActiveDayKey: true,
+      },
+    })
+    .catch(() => null);
+  if (!profile) return null;
+
+  const todayKey = getJottaDayKey();
+  const streak = computeStreakUpdate({
+    lastActiveDayKey: profile.lastActiveDayKey,
+    currentStreakDays: profile.streakDays,
+    todayDayKey: todayKey,
+  });
+  const nextShield = computeShieldDelta(profile.carryoverShield, shieldDelta);
+  const safePoints = Math.max(0, Math.floor(pointsDelta));
+
+  if (safePoints === 0 && !streak.changed && nextShield === profile.carryoverShield) {
+    return {
+      totalPoints: profile.totalPoints,
+      streakDays: profile.streakDays,
+      carryoverShield: profile.carryoverShield,
+    };
+  }
+
+  const updated = await db.profile
+    .update({
+      where: { userId },
+      data: {
+        ...(safePoints > 0 ? { totalPoints: { increment: safePoints } } : {}),
+        ...(streak.changed
+          ? { streakDays: streak.streakDays, lastActiveDayKey: streak.lastActiveDayKey }
+          : {}),
+        ...(nextShield !== profile.carryoverShield ? { carryoverShield: nextShield } : {}),
+      },
+      select: { totalPoints: true, streakDays: true, carryoverShield: true },
+    })
+    .catch(() => null);
+
+  return (
+    updated ?? {
+      totalPoints: profile.totalPoints + safePoints,
+      streakDays: streak.streakDays,
+      carryoverShield: nextShield,
+    }
+  );
 }
 
 export async function GET() {
@@ -163,6 +228,9 @@ export async function POST(request: Request) {
     const state = sanitizeState(existing?.value);
     const action = typeof body.action === 'string' ? body.action : '';
 
+    let pointsAwarded = 0;
+    let shieldDelta = 0;
+
     if (action === 'reading' && body.lastRead && typeof body.lastRead === 'object') {
       const lr = body.lastRead as Record<string, unknown>;
       if (typeof lr.courseId === 'string' && typeof lr.topicId === 'string') {
@@ -180,6 +248,8 @@ export async function POST(request: Request) {
         };
         if (lr.completed === true && !state.completedTopics.includes(state.lastRead.topicId)) {
           state.completedTopics = [...state.completedTopics, state.lastRead.topicId].slice(-300);
+          pointsAwarded = XP_REWARDS.TOPIC_COMPLETE;
+          shieldDelta = 2;
         }
       }
     } else if (action === 'bookmark') {
@@ -198,6 +268,8 @@ export async function POST(request: Request) {
       if (isCorrect) {
         if (idx >= 0) {
           const nextStreak = state.weakSpots[idx].streak + 1;
+          pointsAwarded = 5;
+          shieldDelta = 1;
           if (nextStreak >= 3) {
             state.weakSpots.splice(idx, 1);
           } else {
@@ -226,7 +298,7 @@ export async function POST(request: Request) {
             why: typeof body.why === 'string' ? body.why.slice(0, 360) : '',
             misses: idx >= 0 ? state.weakSpots[idx].misses + 1 : 1,
             streak: 0,
-            nextReviewAt: new Date(Date.now() + 1000 * 60 * 60 * 4).toISOString(), // due soon (4h) or shown in queue
+            nextReviewAt: new Date(Date.now() + 1000 * 60 * 60 * 4).toISOString(),
           };
           if (idx >= 0) {
             state.weakSpots[idx] = entry;
@@ -235,6 +307,48 @@ export async function POST(request: Request) {
           }
         }
       }
+    } else if (action === 'quizScore') {
+      const topicId = typeof body.topicId === 'string' ? body.topicId.trim().slice(0, 80) : '';
+      const rawScore = Number(body.score);
+      const rawTotal = Number(body.totalItems);
+      if (!topicId || !Number.isFinite(rawScore) || !Number.isFinite(rawTotal) || rawTotal <= 0) {
+        return NextResponse.json({ error: 'Invalid quiz score payload.' }, { status: 400 });
+      }
+      const totalItems = Math.max(1, Math.min(100, Math.floor(rawTotal)));
+      const score = Math.max(0, Math.min(totalItems, Math.floor(rawScore)));
+
+      const existingScore = await db.quizScore
+        .findUnique({ where: { userId_topicId: { userId, topicId } } })
+        .catch(() => null);
+
+      const award = computeQuizAward({
+        previousBestScore: existingScore?.totalScore ?? 0,
+        newScore: score,
+        totalItems,
+      });
+
+      await db.quizScore
+        .upsert({
+          where: { userId_topicId: { userId, topicId } },
+          create: {
+            userId,
+            topicId,
+            lastScore: score,
+            totalScore: award.nextBestScore,
+            totalItems,
+            tries: 1,
+          },
+          update: {
+            lastScore: score,
+            totalScore: award.nextBestScore,
+            totalItems,
+            tries: { increment: 1 },
+          },
+        })
+        .catch(() => null);
+
+      pointsAwarded = award.pointsToAward;
+      shieldDelta = award.shieldDelta;
     } else {
       return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 });
     }
@@ -245,7 +359,13 @@ export async function POST(request: Request) {
       create: { key, value: JSON.parse(JSON.stringify(state)) },
     });
 
-    return NextResponse.json({ ok: true, state });
+    const userStats = await applyStudentReward(
+      userId,
+      pointsAwarded,
+      shieldDelta
+    );
+
+    return NextResponse.json({ ok: true, state, pointsAwarded, userStats });
   } catch (error) {
     console.error('Study progress POST error:', error);
     return NextResponse.json({ error: 'Could not save study progress.' }, { status: 500 });

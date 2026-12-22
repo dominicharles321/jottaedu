@@ -31,10 +31,22 @@ export function OnboardingModal({ schools, onComplete }: OnboardingModalProps) {
   const [departments, setDepartments] = useState<string[]>([]);
   const [level, setLevel] = useState<LevelValue | ''>('');
   const [nickname, setNickname] = useState('');
+  const [referralCode, setReferralCode] = useState('');
   const [confirmedPermanent, setConfirmedPermanent] = useState(false);
   const [nicknameState, setNicknameState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedRef = window.localStorage.getItem('jotta-referral-code')?.trim().replace(/^@/, '') ?? '';
+      if (/^[a-zA-Z0-9_]{3,20}$/.test(savedRef)) {
+        setReferralCode(savedRef);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -103,13 +115,25 @@ export function OnboardingModal({ schools, onComplete }: OnboardingModalProps) {
     setError('');
     setSubmitting(true);
     try {
+      const cleanReferral = referralCode.trim().replace(/^@/, '');
       const response = await fetch('/api/onboarding', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ schoolId, department: department.trim(), level, nickname: nickname.trim() }),
+        body: JSON.stringify({
+          schoolId,
+          department: department.trim(),
+          level,
+          nickname: nickname.trim(),
+          ...(cleanReferral ? { referralCode: cleanReferral } : {}),
+        }),
       });
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error ?? 'Could not save your profile.');
+      try {
+        window.localStorage.removeItem('jotta-referral-code');
+      } catch {
+        // ignore storage errors
+      }
       onComplete();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save your profile.');
@@ -272,6 +296,17 @@ export function OnboardingModal({ schools, onComplete }: OnboardingModalProps) {
                     ? 'That nickname is already taken.'
                     : '3–20 letters, numbers, or underscores.'}
             </span>
+          </label>
+
+          <label className="block text-xs font-semibold text-[var(--text-primary)]">
+            Friend referral nickname <span className="font-normal text-[var(--text-muted)]">(optional)</span>
+            <input
+              className={fieldClass}
+              value={referralCode}
+              onChange={(event) => setReferralCode(event.target.value)}
+              maxLength={21}
+              placeholder="e.g. tobi_greatife"
+            />
           </label>
 
           <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] p-3 text-xs leading-relaxed text-[var(--text-primary)]">

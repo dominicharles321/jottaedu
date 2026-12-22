@@ -117,7 +117,7 @@ No markdown fences, no emoji.`;
     const groqKey = getValidGroqKey();
     if (groqKey) {
       try {
-        const groq = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
+        const groq = new Groq({ apiKey: groqKey, timeout: 5_500, maxRetries: 0 });
         const completion = await groq.chat.completions.create({
           model: 'llama-3.3-70b-versatile',
           temperature: 0.25,
@@ -135,6 +135,7 @@ No markdown fences, no emoji.`;
 
     const raw = await generateAiAnswer(aiPrompt, undefined, {
       thinkingLevel: 'low',
+      timeoutMs: 7_500,
       responseFormat: {
         type: 'text',
         mime_type: 'application/json',

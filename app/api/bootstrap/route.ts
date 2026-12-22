@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
-import { authOptions, isAuthorizedAdminEmail } from '@/lib/auth';
+import { authOptions, resolveIsAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
@@ -65,7 +65,16 @@ export async function GET() {
       db.school.findMany({ where: { isActive: true }, orderBy: { points: 'desc' } }),
       db.course.findMany({
         orderBy: { code: 'asc' },
-        include: {
+        select: {
+          id: true,
+          code: true,
+          title: true,
+          description: true,
+          level: true,
+          subjectType: true,
+          isNational: true,
+          schoolId: true,
+          ...(caps.hasCourseDepartmentColumn ? { department: true } : {}),
           school: { select: { shortName: true } },
           _count: { select: { topics: { where: { status: 'PUBLISHED' } } } },
           topics: {
@@ -426,12 +435,16 @@ export async function GET() {
 
     const response = NextResponse.json({
       schools,
-      courses: courses.map(({ _count, school, ...course }) => ({
-        ...course,
-        schoolShort: school?.shortName ?? null,
-        department: courseDeptMap.get(course.id) ?? '',
-        topicCount: _count.topics,
-      })),
+      courses: courses.map(({ _count, school, ...course }) => {
+        const directDept =
+          'department' in course && typeof course.department === 'string' ? course.department : '';
+        return {
+          ...course,
+          schoolShort: school?.shortName ?? null,
+          department: directDept || courseDeptMap.get(course.id) || '',
+          topicCount: _count.topics,
+        };
+      }),
       messages: messages.rows.map((message) => {
         const { likedBy, replies, ...messageData } = message;
         const meta = postMetaMap.get(message.id);
@@ -477,7 +490,7 @@ export async function GET() {
         ? {
             id: signedInUser.id,
             email: signedInUser.email,
-            role: isAuthorizedAdminEmail(signedInUser.email) ? 'ADMIN' : 'STUDENT',
+            role: (await resolveIsAdminEmail(signedInUser.email)) ? 'ADMIN' : 'STUDENT',
             hasProfile: Boolean(signedInUser.profile),
             passStatus: {
               hasActivePass: passCheck.hasActivePass,

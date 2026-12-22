@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import { db } from '@/lib/db';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
+import { XP_REWARDS } from '@/lib/gamification';
 
 export const dynamic = 'force-dynamic';
 
@@ -94,6 +95,42 @@ export async function POST(request: Request) {
               },
             });
           }
+        }
+
+        // Reward inviter if this student joined via a referral link and hasn't triggered bonus yet
+        const pendingReferral = await transaction.referral.findFirst({
+          where: {
+            friendId: payment.userId,
+            friendPaidFirst: false,
+            bonusGranted: false,
+            revoked: false,
+          },
+        });
+        if (pendingReferral) {
+          const inviterAccess = await transaction.access.findUnique({
+            where: { userId: pendingReferral.inviterId },
+          });
+          const bonusBase = inviterAccess && inviterAccess.until > now ? inviterAccess.until : now;
+          const bonusUntil = new Date(
+            bonusBase.getTime() + XP_REWARDS.REFERRAL_BONUS_DAYS * 24 * 60 * 60 * 1000
+          );
+          await transaction.access.upsert({
+            where: { userId: pendingReferral.inviterId },
+            create: {
+              userId: pendingReferral.inviterId,
+              plan: inviterAccess?.plan ?? 'MONTHLY',
+              until: bonusUntil,
+            },
+            update: { until: bonusUntil },
+          });
+          await transaction.profile.updateMany({
+            where: { userId: pendingReferral.inviterId },
+            data: { totalPoints: { increment: XP_REWARDS.REFERRAL_BONUS_POINTS } },
+          });
+          await transaction.referral.update({
+            where: { id: pendingReferral.id },
+            data: { friendPaidFirst: true, bonusGranted: true },
+          });
         }
       } else {
         await transaction.foundingOfferSeat.deleteMany({

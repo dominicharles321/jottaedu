@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
+import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,6 +12,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    const caps = await getSchemaCapabilities();
     const [course, metaRow, session] = await Promise.all([
       db.course.findUnique({
         where: { id: params.id },
@@ -21,6 +23,7 @@ export async function GET(
           description: true,
           level: true,
           isNational: true,
+          ...(caps.hasCourseDepartmentColumn ? { department: true } : {}),
           school: { select: { id: true, shortName: true, fullName: true } },
           topics: {
             where: { status: 'PUBLISHED' },
@@ -47,12 +50,15 @@ export async function GET(
       return NextResponse.json({ error: 'Course not found.' }, { status: 404 });
     }
 
-    const department =
+    const directDept =
+      'department' in course && typeof course.department === 'string' ? course.department : '';
+    const metaDept =
       metaRow?.value && typeof metaRow.value === 'object' && !Array.isArray(metaRow.value)
         ? typeof (metaRow.value as Record<string, unknown>).department === 'string'
           ? ((metaRow.value as Record<string, unknown>).department as string)
           : ''
         : '';
+    const department = directDept || metaDept;
 
     const accessCheck = session?.user?.id
       ? await checkUserAccessAndDevice(session.user.id)
