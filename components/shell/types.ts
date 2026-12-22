@@ -19,6 +19,13 @@ export interface ChatMessage {
   scope: 'all' | string;
   likes: number;
   hasLiked: boolean;
+  reposts?: number;
+  hasReposted?: boolean;
+  poll?: {
+    options: Array<{ label: string; votes: number }>;
+    totalVotes: number;
+    userVote: number | null;
+  } | null;
   imageUrl?: string | null;
   tag?: string | null;
   replyCount?: number;
@@ -142,6 +149,13 @@ export interface BootstrapData {
     createdAt: string;
     likes: number;
     hasLiked: boolean;
+    reposts?: number;
+    hasReposted?: boolean;
+    poll?: {
+      options: Array<{ label: string; votes: number }>;
+      totalVotes: number;
+      userVote: number | null;
+    } | null;
     replies: Array<{
       id: string;
       nickname: string;

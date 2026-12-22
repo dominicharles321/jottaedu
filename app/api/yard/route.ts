@@ -11,7 +11,13 @@ import {
   isMissingSchemaError,
   sanitizePlainText,
 } from '@/lib/security';
+import { Prisma } from '@prisma/client';
 import { computeTrendScore, normalizeYardTag } from '@/lib/yardMedia';
+import {
+  loadPostMetaMap,
+  pollSettingKey,
+  serializePollForViewer,
+} from '@/lib/yard/postMeta';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
@@ -254,8 +260,13 @@ export async function GET(req: Request) {
     }
 
     const nowMs = Date.now();
+    const metaMap = await loadPostMetaMap(
+      rows.map((row) => row.id),
+      viewerKey
+    );
     const serialized = rows.map((row) => {
       const likedBy = Array.isArray(row.likedBy) ? row.likedBy : [];
+      const meta = metaMap.get(row.id);
       const replyCount = row.replies.reduce(
         (sum, r) => sum + 1 + (Array.isArray(r.replies) ? r.replies.length : 0),
         0
@@ -282,6 +293,9 @@ export async function GET(req: Request) {
         scope: row.schoolShort,
         likes: row.likes,
         hasLiked: Boolean(viewerKey && likedBy.includes(viewerKey)),
+        reposts: meta?.reposts ?? 0,
+        hasReposted: meta?.hasReposted ?? false,
+        poll: meta?.poll ?? null,
         replyCount,
         trendScore,
         replies: row.replies.map((reply) => serializeReply(reply, viewerKey)),
@@ -352,7 +366,46 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid reply target.' }, { status: 400 });
     }
     const rawMediaId = typeof input.mediaId === 'string' ? input.mediaId.trim() : '';
-    const tag = normalizeYardTag(input.tag);
+    const rawPostMode = typeof input.postMode === 'string' ? input.postMode.trim().toLowerCase() : 'post';
+    const postMode: 'post' | 'question' | 'poll' =
+      rawPostMode === 'question' || rawPostMode === 'poll' ? rawPostMode : 'post';
+    const tag =
+      typeof parentId !== 'string'
+        ? postMode === 'question'
+          ? 'question'
+          : postMode === 'poll'
+            ? 'poll'
+            : normalizeYardTag(input.tag)
+        : null;
+
+    let validatedPollOptions: string[] = [];
+    if (postMode === 'poll' && typeof parentId !== 'string') {
+      const rawOptions = Array.isArray(input.pollOptions) ? input.pollOptions : [];
+      const cleaned = rawOptions
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => sanitizePlainText(item, 60))
+        .filter(Boolean);
+      const unique = Array.from(new Set(cleaned));
+      if (unique.length < 2 || unique.length > 4) {
+        return NextResponse.json(
+          { error: 'Polls need 2 to 4 unique options.' },
+          { status: 400 }
+        );
+      }
+      if (!content) {
+        return NextResponse.json(
+          { error: 'Write a question for your poll.' },
+          { status: 400 }
+        );
+      }
+      if (unique.some((opt) => hasDisallowedLinkOrPhone(opt))) {
+        return NextResponse.json(
+          { error: 'Links and phone numbers are blocked in poll options.' },
+          { status: 400 }
+        );
+      }
+      validatedPollOptions = unique;
+    }
 
     if (!content && !rawMediaId) {
       return NextResponse.json(
@@ -541,6 +594,22 @@ export async function POST(req: Request) {
       }
     }
 
+    let savedPoll = null;
+    if (validatedPollOptions.length >= 2) {
+      const storedPoll = { options: validatedPollOptions, votes: {} as Record<string, number> };
+      await db.systemSetting.upsert({
+        where: { key: pollSettingKey(msg.id) },
+        create: {
+          key: pollSettingKey(msg.id),
+          value: storedPoll as Prisma.InputJsonValue,
+        },
+        update: {
+          value: storedPoll as Prisma.InputJsonValue,
+        },
+      });
+      savedPoll = serializePollForViewer(storedPoll, profile.userId);
+    }
+
     return NextResponse.json(
       {
         message: {
@@ -554,6 +623,9 @@ export async function POST(req: Request) {
           tag: msg.tag ?? null,
           likes: msg.likes,
           hasLiked: false,
+          reposts: 0,
+          hasReposted: false,
+          poll: savedPoll,
           createdAt: msg.createdAt,
         },
       },

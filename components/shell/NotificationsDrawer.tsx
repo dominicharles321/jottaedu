@@ -1,15 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { Bell, BookOpen, CheckCheck, MessageSquare, X, Zap } from 'lucide-react';
+import { Bell, BookOpen, CheckCheck, Megaphone, MessageCircle, MessageSquare, X, Zap } from 'lucide-react';
 
 export interface NotificationItem {
   id: string;
   category: 'academic' | 'yard';
+  kind?: 'dm' | 'reply' | 'notice' | 'blitz';
   title: string;
   body: string;
   time: string;
   read: boolean;
+  targetTab?: 'home' | 'yard' | 'blitz' | 'courses';
+  targetPostId?: string;
 }
 
 interface NotificationsDrawerProps {
@@ -134,7 +137,13 @@ export function NotificationsDrawer({
                       : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                   }`}
                 >
-                  {item.category === 'academic' ? (
+                  {item.kind === 'blitz' ? (
+                    <Zap className="h-4 w-4" strokeWidth={2.2} />
+                  ) : item.kind === 'notice' ? (
+                    <Megaphone className="h-4 w-4" strokeWidth={2} />
+                  ) : item.kind === 'reply' ? (
+                    <MessageCircle className="h-4 w-4" strokeWidth={2} />
+                  ) : item.category === 'academic' ? (
                     item.title.toLowerCase().includes('fact') ? (
                       <Zap className="h-4 w-4" strokeWidth={2.2} />
                     ) : (

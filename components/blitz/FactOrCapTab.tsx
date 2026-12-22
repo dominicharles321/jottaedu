@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { BlitzCard, School } from '@/components/shell/types';
+import { BLITZ_POINTS_PER_CORRECT } from '@/lib/blitzConstants';
 
 type ArenaMode = 'wars' | 'rapid' | 'standings';
 
@@ -156,7 +157,7 @@ export function FactOrCapTab({
   const [rfSeconds, setRfSeconds] = useState(10);
   const [rfDone, setRfDone] = useState(false);
 
-  const sessionBonus = correctIds.length * 50;
+  const sessionBonus = correctIds.length * BLITZ_POINTS_PER_CORRECT;
   const activeCard = blitzCards[blitzIdx];
 
   // Track live streak inside Campus Wars session
@@ -412,7 +413,9 @@ export function FactOrCapTab({
             Live Campus Standings
           </h2>
           <span className="text-[12px] font-semibold tabular-nums text-[var(--accent-violet)]">
-            +{mode === 'rapid' ? rfCorrect * 25 : sessionBonus} pts added
+            {mode === 'rapid'
+              ? `Practice · ${rfCorrect}/${RAPID_FIRE_DECK.length}`
+              : `+${sessionBonus} pts added`}
           </span>
         </div>
 
@@ -424,7 +427,7 @@ export function FactOrCapTab({
                 key={school.id}
                 className={`rounded-[12px] border px-2.5 py-2.5 transition-colors ${
                   isMine
-                    ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)]/55'
+                    ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]'
                 }`}
               >
@@ -707,7 +710,8 @@ export function FactOrCapTab({
                           wasRight ? 'text-[var(--accent-positive)]' : 'text-[var(--accent-violet)]'
                         }`}
                       >
-                        {card.isFact ? 'Fact' : 'Cap'} · {wasRight ? 'Spot on (+50)' : 'Missed'}
+                        {card.isFact ? 'Fact' : 'Cap'} ·{' '}
+                        {wasRight ? `Spot on (+${BLITZ_POINTS_PER_CORRECT})` : 'Missed'}
                       </p>
                       <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
                         {wasRight ? card.rightMsg : card.wrongMsg}

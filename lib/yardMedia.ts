@@ -19,6 +19,8 @@ export function normalizeYardTag(value: unknown): YardTagId | null {
 
 export function getYardTagLabel(tag: string | null | undefined): string | null {
   if (!tag) return null;
+  if (tag === 'question') return 'Question';
+  if (tag === 'poll') return 'Poll';
   const found = YARD_TAGS.find((item) => item.id === tag);
   return found ? found.label : null;
 }

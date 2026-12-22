@@ -31,6 +31,13 @@ import type {
   TabView,
 } from '@/components/shell/types';
 import { getYardTagLabel } from '@/lib/yardMedia';
+import { compressYardImage } from '@/components/yard/imageUtils';
+
+export interface ComposerSubmitOptions {
+  postMode: 'post' | 'question' | 'poll';
+  pollOptions?: string[];
+  imageFile?: File | null;
+}
 
 interface HomeFeedProps {
   isDarkMode: boolean;
@@ -70,13 +77,15 @@ interface HomeFeedProps {
   onLevelChange: (level: '100' | '200' | '300' | '400') => void;
   onRefresh: () => void;
   onChatInputChange: (value: string) => void;
-  onSendChat: (event: React.FormEvent) => void;
+  onSendChat: (event: React.FormEvent, options?: ComposerSubmitOptions) => Promise<boolean> | void;
   onOpenCgpa: () => void;
   onOpenCoach: () => void;
   onOpenProfile?: () => void;
   onOpenNotifications?: () => void;
   onVotePoll: (index: number) => void;
+  onVotePostPoll: (messageId: string, optionIndex: number) => void;
   onToggleMessageLike: (messageId: string) => void;
+  onToggleRepost: (messageId: string) => void;
   onOpenReply: (messageId: string) => void;
   onShareText: (id: string, text: string) => void;
   onEngageUpdate: (updateId: string, action: 'like' | 'bookmark') => void;
@@ -105,7 +114,7 @@ function getTagStyle(
     const label = getYardTagLabel(msg.tag);
     if (label) {
       if (msg.tag === 'notes') return { text: label, tone: 'positive' };
-      if (msg.tag === 'campus') return { text: label, tone: 'violet' };
+      if (msg.tag === 'campus' || msg.tag === 'poll') return { text: label, tone: 'violet' };
       return { text: label, tone: 'cyan' };
     }
   }
@@ -121,12 +130,12 @@ function getTagStyle(
 
 function tagClasses(tone: 'cyan' | 'violet' | 'positive'): string {
   if (tone === 'positive') {
-    return 'border-[var(--accent-positive)]/50 bg-[var(--accent-positive-tint)] text-[var(--accent-positive)]';
+    return 'border-[var(--accent-positive)] bg-[var(--accent-positive-tint)] text-[var(--accent-positive)]';
   }
   if (tone === 'violet') {
-    return 'border-[var(--accent-violet)]/50 bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]';
+    return 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]';
   }
-  return 'border-[var(--accent-cyan)]/50 bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]';
+  return 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]';
 }
 
 export function HomeFeed({
@@ -161,7 +170,9 @@ export function HomeFeed({
   onOpenProfile,
   onOpenNotifications,
   onVotePoll,
+  onVotePostPoll,
   onToggleMessageLike,
+  onToggleRepost,
   onOpenReply,
   onEngageUpdate,
   onGoToTab,
@@ -169,19 +180,21 @@ export function HomeFeed({
 }: HomeFeedProps) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<'post' | 'question' | 'poll'>('post');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState('');
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [feedMenuOpen, setFeedMenuOpen] = useState(false);
-  const [repostedIds, setRepostedIds] = useState<string[]>([]);
   const [inlineFactPick, setInlineFactPick] = useState<boolean | null>(null);
   const feedMenuRef = useRef<HTMLDivElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem('jotta-reposts');
-      if (saved) setRepostedIds(JSON.parse(saved) as string[]);
-    } catch {
-      // ignore storage failure
-    }
-  }, []);
+    return () => {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    };
+  }, [imagePreviewUrl]);
 
   useEffect(() => {
     if (!feedMenuOpen) return;
@@ -194,16 +207,31 @@ export function HomeFeed({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [feedMenuOpen]);
 
-  const toggleRepost = (id: string) => {
-    setRepostedIds((prev) => {
-      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
-      try {
-        window.localStorage.setItem('jotta-reposts', JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+  const clearPendingImage = () => {
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImagePreviewUrl(null);
+    setPendingImageFile(null);
+    setPhotoError('');
+    if (photoInputRef.current) photoInputRef.current.value = '';
+  };
+
+  const handleSelectComposerPhoto = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setPhotoError('');
+    setCompressingPhoto(true);
+    try {
+      const compressed = await compressYardImage(file);
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+      setPendingImageFile(compressed.file);
+      setImagePreviewUrl(URL.createObjectURL(compressed.file));
+      if (composerMode === 'poll') setComposerMode('post');
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Could not prepare that image.');
+    } finally {
+      setCompressingPhoto(false);
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
   };
 
   const schoolUpdates = campusUpdates.filter(
@@ -231,18 +259,30 @@ export function HomeFeed({
             ? 'Trending Now'
             : 'For You';
 
-  const handleComposerSubmit = (event: React.FormEvent) => {
-    onSendChat(event);
-    if (chatInput.trim().length > 0 && currentUser?.profile) {
+  const handleComposerSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleanedPollOptions =
+      composerMode === 'poll'
+        ? Array.from(new Set(pollOptions.map((opt) => opt.trim()).filter(Boolean)))
+        : undefined;
+    const ok = await onSendChat(event, {
+      postMode: composerMode,
+      pollOptions: cleanedPollOptions,
+      imageFile: composerMode === 'poll' ? null : pendingImageFile,
+    });
+    if (ok !== false && currentUser?.profile) {
       setComposerOpen(false);
+      setComposerMode('post');
+      setPollOptions(['', '']);
+      clearPendingImage();
     }
   };
 
   const renderMessageRow = (msg: ChatMessage, idx: number, total: number) => {
     const tag = getTagStyle(msg);
-    const isReposted = repostedIds.includes(msg.id);
+    const isReposted = Boolean(msg.hasReposted);
     const replyCount = msg.replyCount ?? msg.replies.length;
-    const repostCount = Math.max(0, Math.round(msg.likes * 0.25)) + (isReposted ? 1 : 0);
+    const repostCount = typeof msg.reposts === 'number' ? msg.reposts : 0;
     const initials = msg.nickname.slice(0, 2);
     const displayName = msg.nickname.replace(/_/g, ' ');
     const isLast = idx === total - 1;
@@ -316,6 +356,52 @@ export function HomeFeed({
             </button>
           )}
 
+          {/* Optional User-Created Interactive Poll */}
+          {msg.poll && msg.poll.options.length >= 2 && (
+            <div className="mt-3 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
+              <div className="space-y-2">
+                {msg.poll.options.map((opt, optIdx) => {
+                  const total = msg.poll!.totalVotes || 1;
+                  const pct = Math.round((opt.votes / total) * 100);
+                  const picked = msg.poll!.userVote === optIdx;
+                  const hasVoted = msg.poll!.userVote !== null;
+                  return (
+                    <button
+                      key={optIdx}
+                      type="button"
+                      onClick={() => onVotePostPoll(msg.id, optIdx)}
+                      aria-pressed={picked}
+                      className={`relative min-h-[42px] w-full overflow-hidden rounded-full border px-3.5 py-2 text-left font-heading text-[13px] font-semibold transition-colors ${
+                        picked
+                          ? 'border-[var(--accent-violet)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {hasVoted && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-0 origin-left bg-[var(--accent-violet-tint)] transition-transform duration-300 ease-out"
+                          style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
+                        />
+                      )}
+                      <span className="relative flex items-center justify-between gap-2">
+                        <span className="truncate">{opt.label}</span>
+                        {hasVoted && (
+                          <span className="shrink-0 text-[12px] font-bold tabular-nums text-[var(--accent-violet)]">
+                            {pct}%
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 px-1 text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
+                {msg.poll.totalVotes} {msg.poll.totalVotes === 1 ? 'vote' : 'votes'}
+              </p>
+            </div>
+          )}
+
           {/* Action Pill Footer */}
           <div className="mt-3.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -339,7 +425,7 @@ export function HomeFeed({
 
               <button
                 type="button"
-                onClick={() => toggleRepost(msg.id)}
+                onClick={() => onToggleRepost(msg.id)}
                 aria-pressed={isReposted}
                 aria-label={`Repost (${repostCount})`}
                 className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-bold tabular-nums transition-colors ${
@@ -573,36 +659,14 @@ export function HomeFeed({
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onGoToTab('blitz')}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-bold tabular-nums text-[var(--text-secondary)] hover:bg-[var(--bg-surface-sub)]"
-              >
-                <Zap className="h-[14px] w-[14px]" strokeWidth={2.2} />
-                <span>542</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleRepost('fact-cap-drop')}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-bold tabular-nums ${
-                  repostedIds.includes('fact-cap-drop')
-                    ? 'bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                    : 'bg-[var(--accent-violet-tint)]/75 text-[var(--accent-violet)]'
-                }`}
-              >
-                <Repeat2 className="h-[15px] w-[15px]" strokeWidth={2.2} />
-                <span>{118 + (repostedIds.includes('fact-cap-drop') ? 1 : 0)}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onGoToTab('blitz')}
-                className="jotta-reply-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-semibold tabular-nums transition-opacity hover:opacity-90"
-              >
-                <MessageCircle className="h-[14px] w-[14px]" strokeWidth={2} />
-                <span>94</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onGoToTab('blitz')}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--accent-violet-tint)] px-3.5 font-heading text-[12.5px] font-bold text-[var(--accent-violet)] transition-opacity hover:opacity-90"
+            >
+              <Zap className="h-[14px] w-[14px]" strokeWidth={2.2} />
+              <span>Play full daily set</span>
+            </button>
             <span className="inline-flex h-7 shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)]">
               All Campuses
             </span>
@@ -1082,7 +1146,7 @@ export function HomeFeed({
             </div>
 
             <textarea
-              rows={4}
+              rows={composerMode === 'poll' ? 2 : 4}
               value={chatInput}
               onChange={(event) => onChatInputChange(event.target.value)}
               placeholder={
@@ -1095,24 +1159,95 @@ export function HomeFeed({
               className="w-full resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
 
-            {chatWarning && (
+            {/* Real Poll Option Inputs */}
+            {composerMode === 'poll' && (
+              <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Poll Options (2–4)
+                </p>
+                {pollOptions.map((opt, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={opt}
+                      onChange={(event) => {
+                        const val = event.target.value;
+                        setPollOptions((prev) => prev.map((item, i) => (i === idx ? val : item)));
+                      }}
+                      placeholder={`Option ${idx + 1}`}
+                      className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    {pollOptions.length > 2 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove option ${idx + 1}`}
+                        onClick={() =>
+                          setPollOptions((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]"
+                      >
+                        <X className="h-4 w-4" strokeWidth={2} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {pollOptions.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-violet)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
+                    Add option
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Direct Photo Preview inside Home Composer */}
+            {composerMode !== 'poll' && imagePreviewUrl && (
+              <div className="relative overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]">
+                <img
+                  src={imagePreviewUrl}
+                  alt="Selected upload preview"
+                  className="max-h-48 w-full object-cover"
+                />
+                <button
+                  type="button"
+                  aria-label="Remove attached photo"
+                  onClick={clearPendingImage}
+                  className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/75 text-white"
+                >
+                  <X className="h-4 w-4" strokeWidth={2.2} />
+                </button>
+              </div>
+            )}
+
+            {(photoError || chatWarning) && (
               <p role="status" className="text-xs font-semibold text-[var(--accent-violet)]">
-                {chatWarning}
+                {photoError || chatWarning}
               </p>
             )}
+
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => void handleSelectComposerPhoto(event)}
+              className="hidden"
+            />
 
             <div className="flex items-center justify-between gap-2 pt-1">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setComposerOpen(false);
-                    onGoToTab('yard');
-                  }}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--bg-surface-sub)] px-3 text-xs font-bold text-[var(--text-secondary)]"
+                  disabled={compressingPhoto || composerMode === 'poll'}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--bg-surface-sub)] px-3 text-xs font-bold text-[var(--text-secondary)] disabled:opacity-45"
                 >
                   <ImageIcon className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
-                  Photo
+                  {compressingPhoto ? 'Adding…' : pendingImageFile ? 'Change' : 'Photo'}
                 </button>
                 <button
                   type="button"
@@ -1128,11 +1263,24 @@ export function HomeFeed({
               </div>
               <button
                 type="submit"
-                disabled={chatSubmitting || !chatInput.trim()}
+                disabled={
+                  chatSubmitting ||
+                  compressingPhoto ||
+                  (composerMode === 'poll'
+                    ? !chatInput.trim() ||
+                      Array.from(new Set(pollOptions.map((o) => o.trim()).filter(Boolean))).length < 2
+                    : !chatInput.trim() && !pendingImageFile)
+                }
                 className="jotta-btn-cyan inline-flex min-h-[42px] items-center gap-1.5 rounded-full px-4 text-xs font-extrabold disabled:opacity-45"
               >
                 <Send className="h-3.5 w-3.5" strokeWidth={2.4} />
-                {chatSubmitting ? 'Posting…' : 'Post'}
+                {chatSubmitting
+                  ? 'Posting…'
+                  : composerMode === 'poll'
+                    ? 'Post Poll'
+                    : composerMode === 'question'
+                      ? 'Ask'
+                      : 'Post'}
               </button>
             </div>
             {currentUser?.profile && (

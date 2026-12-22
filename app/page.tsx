@@ -1,5 +1,5 @@
 'use client';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { signIn, signOut, useSession } from 'next-auth/react';
 import { useAppTheme } from '@/components/ThemeProvider';
@@ -40,7 +40,7 @@ import {
   Pin,
 } from 'lucide-react';
 import { ReplySheet } from '@/components/feed/ReplySheet';
-import { HomeFeed } from '@/components/home/HomeFeed';
+import { HomeFeed, type ComposerSubmitOptions } from '@/components/home/HomeFeed';
 import { YardTab, type DmTarget } from '@/components/yard/YardTab';
 import { FactOrCapTab } from '@/components/blitz/FactOrCapTab';
 import { CoursesTab } from '@/components/courses/CoursesTab';
@@ -450,36 +450,40 @@ export default function HomePage() {
     setPendingDmTarget(author);
     setActiveTab('yard');
   };
-  const [notifications, setNotifications] = useState<NotificationItem[]>([
-    {
-      id: 'notif-1',
-      category: 'academic',
-      title: 'Fact or Cap Reset Soon',
-      body: 'Score +50 PTS per right answer before 8:00 AM WAT to lift your university.',
-      time: '12m',
-      read: false,
-    },
-    {
-      id: 'notif-2',
-      category: 'yard',
-      title: 'Tolu sent you a study PDF',
-      body: 'Past questions dropped in your Yard DM thread.',
-      time: '2m',
-      read: false,
-    },
-    {
-      id: 'notif-3',
-      category: 'academic',
-      title: '60s Gist Deck Ready',
-      body: 'New exam-sprint summary bullets are unlocked under Courses.',
-      time: '1h',
-      read: true,
-    },
-  ]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   useEffect(() => {
     setCgpaLabel(readStoredCgpaLabel());
   }, []);
+
+  const fetchNotifications = useCallback(async () => {
+    try {
+      const res = await fetch('/api/notifications', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { notifications?: NotificationItem[] };
+      if (Array.isArray(data.notifications)) {
+        setNotifications(data.notifications);
+      }
+    } catch {
+      // keep existing notifications on transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchNotifications();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchNotifications();
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [currentUser?.id, fetchNotifications]);
+
+  useEffect(() => {
+    if (showNotifications) {
+      void fetchNotifications();
+    }
+  }, [showNotifications, fetchNotifications]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -694,6 +698,9 @@ export default function HomePage() {
               scope: message.schoolShort,
               likes: message.likes,
               hasLiked: message.hasLiked,
+              reposts: typeof message.reposts === 'number' ? message.reposts : 0,
+              hasReposted: Boolean(message.hasReposted),
+              poll: message.poll ?? null,
               replies: message.replies.map((reply) => ({
                 id: reply.id,
                 nickname: reply.nickname,
@@ -923,7 +930,11 @@ export default function HomePage() {
     }
   };
 
-  const handleSendChat = async (e: React.FormEvent, parentId?: string) => {
+  const handleSendChat = async (
+    e: React.FormEvent,
+    parentId?: string,
+    composerOptions?: ComposerSubmitOptions
+  ): Promise<boolean> => {
     e.preventDefault();
     if (
       !requireAuth(
@@ -932,24 +943,35 @@ export default function HomePage() {
           : 'Sign in with Google to share updates and start discussions in The Yard.'
       )
     ) {
-      return;
+      return false;
     }
     const text = (parentId ? replyDrafts[parentId] : chatInput).trim();
-    if (!text) return;
+    const imageFile = !parentId ? composerOptions?.imageFile ?? null : null;
+    const postMode = !parentId ? composerOptions?.postMode ?? 'post' : 'post';
+    const pollOptions = !parentId ? composerOptions?.pollOptions : undefined;
+
+    if (!text && !imageFile) return false;
+    if (postMode === 'poll') {
+      if (!text) {
+        setChatWarning('Write a question for your poll.');
+        return false;
+      }
+      if (!pollOptions || pollOptions.length < 2 || pollOptions.length > 4) {
+        setChatWarning('Add 2 to 4 unique options for your poll.');
+        return false;
+      }
+    }
 
     // Anti-spam check: block URLs and phone numbers
-    if (/(http|https|\.com|\.ng|wa\.me|\d{10,11})/i.test(text)) {
-      if (parentId) {
-        setChatWarning('Links and phone numbers are blocked to keep scammers out of The Yard.');
-      } else {
-        setChatWarning('Links and phone numbers are blocked to keep scammers out of The Yard.');
-      }
-      return;
+    const textsToCheck = [text, ...(pollOptions ?? [])].filter(Boolean);
+    if (textsToCheck.some((value) => /(http|https|\.com|\.ng|wa\.me|\d{10,11})/i.test(value))) {
+      setChatWarning('Links and phone numbers are blocked to keep scammers out of The Yard.');
+      return false;
     }
 
     if (!parentId && freeMsgsLeft <= 0) {
       setChatWarning('Daily free chat limit reached (3/3). Unlock a Pass for unlimited campus banter!');
-      return;
+      return false;
     }
 
     if (parentId) {
@@ -959,6 +981,24 @@ export default function HomePage() {
       setChatSubmitting(true);
     }
     try {
+      let mediaId: string | undefined;
+      if (imageFile && !parentId) {
+        const formData = new FormData();
+        formData.append('image', imageFile);
+        const uploadRes = await fetch('/api/yard/media', {
+          method: 'POST',
+          body: formData,
+        });
+        const uploadJson = (await uploadRes.json().catch(() => null)) as {
+          id?: string;
+          error?: string;
+        } | null;
+        if (!uploadRes.ok || !uploadJson?.id) {
+          throw new Error(uploadJson?.error ?? 'Could not upload photo.');
+        }
+        mediaId = uploadJson.id;
+      }
+
       const response = await fetch('/api/yard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -967,7 +1007,9 @@ export default function HomePage() {
           schoolShort: selectedSchool.short,
           level: `${level}L`,
           ...(currentUser?.profile?.nickname ? { nickname: currentUser.profile.nickname } : {}),
-          ...(parentId ? { parentId } : {}),
+          ...(parentId ? { parentId } : { postMode }),
+          ...(pollOptions && postMode === 'poll' ? { pollOptions } : {}),
+          ...(mediaId ? { mediaId } : {}),
         }),
       });
       const result = (await response.json()) as {
@@ -978,7 +1020,12 @@ export default function HomePage() {
           level: string;
           isFounding: boolean;
           content: string;
+          imageUrl?: string | null;
+          tag?: string | null;
           likes: number;
+          reposts?: number;
+          hasReposted?: boolean;
+          poll?: ChatMessage['poll'];
         };
         error?: string;
       };
@@ -992,10 +1039,15 @@ export default function HomePage() {
         level: saved.level,
         isFounding: saved.isFounding,
         text: saved.content,
+        imageUrl: saved.imageUrl ?? null,
+        tag: saved.tag ?? null,
         time: 'Just now',
         scope: saved.schoolShort,
         likes: saved.likes,
         hasLiked: false,
+        reposts: saved.reposts ?? 0,
+        hasReposted: saved.hasReposted ?? false,
+        poll: saved.poll ?? null,
         replies: [],
       };
       if (parentId) {
@@ -1010,11 +1062,13 @@ export default function HomePage() {
       } else {
         setMessages((current) => [newMsg, ...current]);
         setChatInput('');
-        setFreeMsgsLeft((count) => count - 1);
+        setFreeMsgsLeft((count) => Math.max(0, count - 1));
       }
+      return true;
     } catch (error) {
       console.error('Could not send yard message:', error);
       setChatWarning(error instanceof Error ? error.message : 'Could not send message.');
+      return false;
     } finally {
       if (parentId) {
         setReplySubmittingIds((current) => current.filter((id) => id !== parentId));
@@ -1080,6 +1134,109 @@ export default function HomePage() {
     } catch (error) {
       console.error('Could not update yard like:', error);
       setChatWarning(error instanceof Error ? error.message : 'Could not update like.');
+    }
+  };
+
+  const handleToggleRepost = async (messageId: string) => {
+    if (!requireAuth('Sign in with Google to repost campus posts.')) return;
+    const previous = messages.find((m) => m.id === messageId);
+    if (!previous) return;
+    const prevReposted = Boolean(previous.hasReposted);
+    const prevCount = typeof previous.reposts === 'number' ? previous.reposts : 0;
+    const nextReposted = !prevReposted;
+
+    setMessages((current) =>
+      current.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              hasReposted: nextReposted,
+              reposts: Math.max(0, prevCount + (nextReposted ? 1 : -1)),
+            }
+          : m
+      )
+    );
+
+    try {
+      const response = await fetch('/api/yard/repost', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        reposts?: number;
+        hasReposted?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || typeof data?.reposts !== 'number' || typeof data?.hasReposted !== 'boolean') {
+        throw new Error(data?.error ?? 'Could not update repost.');
+      }
+      setMessages((current) =>
+        current.map((m) =>
+          m.id === messageId
+            ? { ...m, reposts: data.reposts, hasReposted: data.hasReposted }
+            : m
+        )
+      );
+    } catch (error) {
+      setMessages((current) =>
+        current.map((m) =>
+          m.id === messageId
+            ? { ...m, reposts: prevCount, hasReposted: prevReposted }
+            : m
+        )
+      );
+      setChatWarning(error instanceof Error ? error.message : 'Could not update repost.');
+    }
+  };
+
+  const handleVotePostPoll = async (messageId: string, optionIndex: number) => {
+    if (!requireAuth('Sign in with Google to vote on campus polls.')) return;
+    const target = messages.find((m) => m.id === messageId);
+    const prevPoll = target?.poll;
+    if (!prevPoll) return;
+
+    const prevVote = prevPoll.userVote;
+    const nextOptions = prevPoll.options.map((opt, idx) => {
+      let votes = opt.votes;
+      if (prevVote === idx && idx !== optionIndex) votes = Math.max(0, votes - 1);
+      if (idx === optionIndex && prevVote !== optionIndex) votes += 1;
+      return { ...opt, votes };
+    });
+    const nextTotal = nextOptions.reduce((sum, opt) => sum + opt.votes, 0);
+
+    setMessages((current) =>
+      current.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              poll: { options: nextOptions, totalVotes: nextTotal, userVote: optionIndex },
+            }
+          : m
+      )
+    );
+
+    try {
+      const response = await fetch('/api/yard/poll/vote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId, optionIndex }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        poll?: ChatMessage['poll'];
+        error?: string;
+      } | null;
+      if (!response.ok || !data?.poll) {
+        throw new Error(data?.error ?? 'Could not save poll vote.');
+      }
+      setMessages((current) =>
+        current.map((m) => (m.id === messageId ? { ...m, poll: data.poll } : m))
+      );
+    } catch (error) {
+      setMessages((current) =>
+        current.map((m) => (m.id === messageId ? { ...m, poll: prevPoll } : m))
+      );
+      setChatWarning(error instanceof Error ? error.message : 'Could not save poll vote.');
     }
   };
 
@@ -1363,7 +1520,7 @@ export default function HomePage() {
               }}
               onRefresh={handleRefreshFeed}
               onChatInputChange={setChatInput}
-              onSendChat={(event) => void handleSendChat(event)}
+              onSendChat={(event, options) => handleSendChat(event, undefined, options)}
               onOpenCgpa={() => setShowCgpaOverlay(true)}
               onOpenCoach={() => {
                 if (
@@ -1383,7 +1540,9 @@ export default function HomePage() {
               }}
               onOpenNotifications={() => setShowNotifications(true)}
               onVotePoll={(idx) => void handleVotePoll(idx)}
+              onVotePostPoll={(messageId, optionIndex) => void handleVotePostPoll(messageId, optionIndex)}
               onToggleMessageLike={(id) => void toggleMessageLike(id)}
+              onToggleRepost={(id) => void handleToggleRepost(id)}
               onOpenReply={(id) => setActiveReplyId(id)}
               onShareText={(id, text) => void copyPostText(id, text)}
               onEngageUpdate={(id, action) => void handleEngageUpdate(id, action)}
@@ -1523,20 +1682,45 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Notifications Drawer */}
+      {/* Notifications Drawer (Real Server Data) */}
       <NotificationsDrawer
         open={showNotifications}
         items={notifications}
         onClose={() => setShowNotifications(false)}
-        onMarkAllRead={() =>
-          setNotifications((prev) => prev.map((item) => ({ ...item, read: true })))
-        }
+        onMarkAllRead={() => {
+          const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+          setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
+          if (currentUser && unreadIds.length > 0) {
+            void fetch('/api/notifications', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ids: unreadIds }),
+            }).catch(() => null);
+          }
+        }}
         onSelectNotification={(item) => {
           setNotifications((prev) =>
             prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
           );
+          if (currentUser && !item.read) {
+            void fetch('/api/notifications', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ids: [item.id] }),
+            }).catch(() => null);
+          }
           setShowNotifications(false);
-          setActiveTab(item.category === 'yard' ? 'yard' : 'blitz');
+          if (item.kind === 'reply' && item.targetPostId) {
+            setActiveTab('home');
+            setActiveReplyId(item.targetPostId);
+          } else if (item.kind === 'notice') {
+            setFeedTab('updates');
+            setActiveTab('home');
+          } else if (item.targetTab) {
+            setActiveTab(item.targetTab);
+          } else {
+            setActiveTab(item.category === 'yard' ? 'yard' : 'blitz');
+          }
         }}
       />
 

@@ -1,0 +1,1 @@
+export const BLITZ_POINTS_PER_CORRECT = 15;

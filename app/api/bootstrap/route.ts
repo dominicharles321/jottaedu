@@ -7,6 +7,7 @@ import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
 import { isMissingSchemaError } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
+import { loadPostMetaMap } from '@/lib/yard/postMeta';
 
 export const dynamic = 'force-dynamic';
 
@@ -395,6 +396,11 @@ export async function GET() {
         }))
       : [];
 
+    const postMetaMap = await loadPostMetaMap(
+      messages.rows.map((m) => m.id),
+      viewerKey
+    );
+
     const response = NextResponse.json({
       schools,
       courses: courses.map(({ _count, ...course }) => ({
@@ -403,11 +409,15 @@ export async function GET() {
       })),
       messages: messages.rows.map((message) => {
         const { likedBy, replies, ...messageData } = message;
+        const meta = postMetaMap.get(message.id);
         return {
           ...messageData,
           imageUrl: messageData.imageUrl ?? null,
           tag: messageData.tag ?? null,
           hasLiked: Boolean(viewerKey && Array.isArray(likedBy) && likedBy.includes(viewerKey)),
+          reposts: meta?.reposts ?? 0,
+          hasReposted: meta?.hasReposted ?? false,
+          poll: meta?.poll ?? null,
           replies: replies.map((reply) => {
             const { likedBy: replyLikedBy, replies: nestedReplies, ...replyData } = reply;
             return {

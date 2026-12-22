@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
+import { BLITZ_POINTS_PER_CORRECT } from '@/lib/blitzConstants';
 
 export const dynamic = 'force-dynamic';
 
@@ -91,9 +92,9 @@ export async function POST(req: Request) {
       }
       const schoolUpdate = await db.school.updateMany({
         where: { shortName: targetSchoolShort, isActive: true },
-        data: { points: { increment: 15 } },
+        data: { points: { increment: BLITZ_POINTS_PER_CORRECT } },
       });
-      if (schoolUpdate.count > 0) pointsAwarded = 15;
+      if (schoolUpdate.count > 0) pointsAwarded = BLITZ_POINTS_PER_CORRECT;
     }
 
     const res = NextResponse.json({
