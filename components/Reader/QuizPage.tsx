@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
 import type { QuizItem } from '@/lib/reader/paginateTopic';
+import { renderInlineText } from '@/lib/reader/inlineText';
 
 interface QuizPageProps {
   questions: QuizItem[];
@@ -78,7 +79,7 @@ export function QuizPage({ questions, onAnswer }: QuizPageProps) {
                 <span className="mr-1.5 font-heading font-bold text-[var(--accent-cyan)]">
                   Q{qIndex + 1}.
                 </span>
-                {item.question}
+                {renderInlineText(item.question)}
               </p>
 
               <div className="mt-3.5 space-y-2">
@@ -115,7 +116,7 @@ export function QuizPage({ questions, onAnswer }: QuizPageProps) {
                         <span className="pt-0.5 font-heading text-xs font-bold opacity-75">
                           {letter}.
                         </span>
-                        <span className="leading-snug">{option}</span>
+                        <span className="leading-snug">{renderInlineText(option)}</span>
                       </span>
                       {hasPicked && isCorrectOption && (
                         <CheckCircle2
@@ -149,7 +150,7 @@ export function QuizPage({ questions, onAnswer }: QuizPageProps) {
               {hasPicked && item.why && (
                 <div className="mt-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                   <span className="font-bold text-[var(--accent-cyan)]">Explanation: </span>
-                  {item.why}
+                  {renderInlineText(item.why)}
                 </div>
               )}
             </section>

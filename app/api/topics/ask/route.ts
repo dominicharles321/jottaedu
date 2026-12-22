@@ -91,7 +91,7 @@ Rules:
 - If the student asks for a simpler explanation, use one crisp everyday analogy.
 - If the student asks about exam traps, point out the exact mistake students lose marks on.
 - If the student changes subject away from the lesson excerpt, answer their actual question naturally.
-- Use plain text with short bullet points ("- ") if helpful. No raw HTML, no decorative emoji.`;
+- Use clean, plain readable text with short bullet points ("- ") if helpful. Avoid unnecessary asterisks or heavy markdown; only italicize real binomial scientific names if needed. No raw HTML, no decorative emoji.`;
 
     const contextBlock = [
       courseCode ? `Course: ${courseCode}` : '',

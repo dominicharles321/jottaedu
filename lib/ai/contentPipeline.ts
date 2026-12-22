@@ -226,11 +226,23 @@ ${input.specialInstructions?.trim() ? `Course-specific instructions: ${input.spe
 DISCIPLINE TEACHING RULES:
 ${disciplineInstructions(discipline)}
 
+5-UNIVERSITY CURRICULUM BENCHMARK (3 INTERNATIONAL + 2 NATIONAL):
+Before writing, silently cross-check how this exact topic is typically taught and examined across:
+- 3 international university standards/open curricula (e.g., MIT OCW, Oxford/Cambridge, OpenStax / Johns Hopkins level depth and terminology).
+- 2 Nigerian national standards/university expectations (e.g., NUC CCMAS framework plus typical UNILAG / UI / OAU / ABU lecture and exam framing).
+Synthesize the clearest definitions, missing nuances, worked examples, and classic exam traps across all 5 perspectives. Add a brief 1–2 sentence "Benchmark focus:" or weave that rigor naturally into Academic and Exam Lens. NEVER invent fake URLs, fake citations, fake page numbers, or claim direct quotes from specific university lecture notes.
+
+AUTOMATIC DETAILED COLOUR DIAGRAM CHECK:
+Decide automatically whether a textbook-style colour diagram helps a student grasp this topic faster (e.g., anatomy/organ structures, botanical/cell diagrams, chemical apparatus or bonding, physics forces/circuits/optics, engineering free-body/block diagrams, economics supply-demand curves, mathematical graphs, computing architectures, or biological cycles).
+- If YES, AUTOMATICALLY include a rich, detailed, multi-color labeled \`\`\`svg block right after the opening visual summary (inside the first or second main section). Use viewBox="0 0 600 340", a crisp soft rounded background (#F8FAFC with subtle #CBD5E1 border), multiple clear educational colours (#0284C7 cyan/blue, #7C3AED violet, #059669 emerald, #D97706 amber, #DC2626 rose), clean shapes/paths/arrows/axes, legible text labels (font-size 12–14, font-family="sans-serif"), leader lines, and a concise title + legend. NO external URLs, NO <script>, NO event handlers.
+- Always keep the \`\`\`flow diagram block as well for the step-by-step mental model.
+
 STRICT ACCURACY RULES:
 - Never invent university syllabuses, fake citations, fake case names, fake statutes, or fake textbook page numbers.
 - Preserve exact academic terminology while explaining it clearly.
 - Distinguish established facts from assumptions or uncertain areas.
 - Teach for genuine understanding and application, not shallow summarizing.
+- Do not leave raw markdown asterisks inside quiz options or headings; use clean natural text (use italics only for genuine binomial scientific names like *Zea mays* when needed).
 
 Return ONLY a valid JSON object with string fields "content" and "gistSummary".
 The "content" field must be Markdown following these exact Jotta Reader blocks:
@@ -246,12 +258,18 @@ caption: One-line takeaway explaining how to read the flow.
 - Step Title | Short crisp explanation | violet
 - Step Title | Short crisp explanation | positive
 \`\`\`
-3. Organize the lesson with clear ## section headings (2–4 main sections).
-4. Include these three distinct explanation lenses on their own paragraphs (so students can switch between them in the Reader — they must teach the SAME concept accurately without contradicting each other):
+3. Whenever the topic benefits from a visual structure, curve, anatomy, cycle, circuit, schematic, or labeled illustration (checked against the 5-university benchmark above), automatically include a detailed multi-color \`\`\`svg diagram block right where students need to see it:
+\`\`\`svg
+<svg viewBox="0 0 600 340" xmlns="http://www.w3.org/2000/svg">
+  <!-- rich, clean, labeled multi-color textbook diagram -->
+</svg>
+\`\`\`
+4. Organize the lesson with clear ## section headings (2–4 main sections).
+5. Include these three distinct explanation lenses on their own paragraphs (so students can switch between them in the Reader — they must teach the SAME concept accurately without contradicting each other):
    - At least one "Simple:" paragraph (plain-language intuition/analogy a beginner grasps in 10 seconds).
    - At least one "Academic:" paragraph (precise technical depth, definitions, equations/elements/mechanisms).
    - At least one "Exam Lens:" paragraph (how examiners typically test this, classic traps, marks lost by careless errors).
-5. Include one inline mid-lesson active recall check formatted EXACTLY as:
+6. Include one inline mid-lesson active recall check formatted EXACTLY as:
 \`\`\`check
 question: Short application or "predict what happens" question?
 A) First option

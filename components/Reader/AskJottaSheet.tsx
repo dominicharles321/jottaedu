@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { GraduationCap, LoaderCircle, Send, X } from 'lucide-react';
+import { renderInlineText } from '@/lib/reader/inlineText';
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -169,13 +170,44 @@ export function AskJottaSheet({
               className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed ${
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed ${
                   msg.role === 'user'
-                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                    : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                    ? 'whitespace-pre-wrap bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    : 'space-y-2 border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
                 }`}
               >
-                {msg.text}
+                {msg.role === 'user'
+                  ? msg.text
+                  : msg.text
+                      .split(/\n{2,}/)
+                      .map((para) => para.trim())
+                      .filter(Boolean)
+                      .map((para, pIdx) => {
+                        const lines = para.split(/\r?\n/).filter(Boolean);
+                        const isBulletList = lines.every((l) => /^\s*[-*•]\s+/.test(l));
+                        if (isBulletList) {
+                          return (
+                            <ul key={pIdx} className="space-y-1.5 pl-1">
+                              {lines.map((line, lIdx) => (
+                                <li key={lIdx} className="flex items-start gap-2">
+                                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
+                                  <span>{renderInlineText(line.replace(/^\s*[-*•]\s+/, ''))}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          );
+                        }
+                        return (
+                          <p key={pIdx} className="whitespace-pre-line">
+                            {lines.map((line, lIdx) => (
+                              <React.Fragment key={lIdx}>
+                                {lIdx > 0 && <br />}
+                                {renderInlineText(line.replace(/^\s*[-*•]\s+/, '• '))}
+                              </React.Fragment>
+                            ))}
+                          </p>
+                        );
+                      })}
               </div>
             </div>
           ))}

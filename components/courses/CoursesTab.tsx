@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Course } from '@/components/shell/types';
+import { renderInlineText } from '@/lib/reader/inlineText';
 
 interface CoursesTabProps {
   courses: Course[];
@@ -588,7 +589,7 @@ export function CoursesTab({
                 </div>
 
                 <p className="font-heading text-[15px] font-bold leading-snug">
-                  {activeReviewItem.question}
+                  {renderInlineText(activeReviewItem.question)}
                 </p>
 
                 <div className="space-y-2">
@@ -620,7 +621,7 @@ export function CoursesTab({
                       >
                         <span className="flex items-start gap-2">
                           <span className="font-heading font-bold opacity-80">{letter}.</span>
-                          <span className="leading-snug">{opt}</span>
+                          <span className="leading-snug">{renderInlineText(opt)}</span>
                         </span>
                         {hasPicked && isCorrectOpt && (
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--accent-positive)]" />
@@ -639,7 +640,7 @@ export function CoursesTab({
                       <span className="font-bold text-[var(--accent-cyan)]">
                         {pickedOption === activeReviewItem.answer ? 'Right! ' : 'Remember: '}
                       </span>
-                      {activeReviewItem.why || 'Review the lesson section to lock this in.'}
+                      {renderInlineText(activeReviewItem.why || 'Review the lesson section to lock this in.')}
                     </p>
                     <button
                       type="button"

@@ -12,11 +12,22 @@ import {
   Plus,
   Save,
   Sparkles,
+  Square,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import { LessonBlocks, type LessonLens } from '@/components/Reader/LessonBlocks';
 import { QuizPage } from '@/components/Reader/QuizPage';
 import { paginateTopic } from '@/lib/reader/paginateTopic';
+import {
+  DEFAULT_TTS_SETTINGS,
+  TTS_MODELS,
+  TTS_STYLE_PRESETS,
+  TTS_VOICES,
+  type TtsModel,
+  type TtsSettings,
+  type TtsVoice,
+} from '@/lib/ttsConfig';
 
 type TopicStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 type DisciplineChoice =
@@ -121,6 +132,14 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [tocMode, setTocMode] = useState<'scan' | 'manual'>('scan');
   const [manualChapter, setManualChapter] = useState('');
   const [manualTopics, setManualTopics] = useState('');
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [newDepartmentName, setNewDepartmentName] = useState('');
+  const [addingDept, setAddingDept] = useState(false);
+  const [ttsSettings, setTtsSettings] = useState<TtsSettings>({ ...DEFAULT_TTS_SETTINGS });
+  const [savingTts, setSavingTts] = useState(false);
+  const [previewingTts, setPreviewingTts] = useState(false);
+  const [playingPreview, setPlayingPreview] = useState(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const diagramFileRef = useRef<HTMLInputElement>(null);
   const step3Ref = useRef<HTMLElement>(null);
@@ -177,7 +196,144 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
 
   useEffect(() => {
     void loadCourses();
+    fetch('/api/departments', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data: { departments?: string[] }) => {
+        if (Array.isArray(data.departments)) setDepartments(data.departments);
+      })
+      .catch(() => {
+        // ignore transient error
+      });
+    fetch('/api/admin/tts', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data: { settings?: TtsSettings }) => {
+        if (data.settings) setTtsSettings(data.settings);
+      })
+      .catch(() => {
+        // defaults remain active
+      });
+    return () => {
+      previewAudioRef.current?.pause();
+      previewAudioRef.current = null;
+    };
   }, [loadCourses]);
+
+  const addDepartment = async () => {
+    const clean = newDepartmentName.trim();
+    if (clean.length < 2) {
+      setError('Enter a department name (at least 2 characters).');
+      return;
+    }
+    setAddingDept(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/departments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: clean }),
+      });
+      const result = (await response.json()) as {
+        departments?: string[];
+        added?: string;
+        error?: string;
+      };
+      if (!response.ok || !result.departments) {
+        throw new Error(result.error ?? 'Could not add department.');
+      }
+      setDepartments(result.departments);
+      if (result.added) {
+        if (showCourseForm) setNewCourseDept(result.added);
+        if (selectedCourse) setAssignDept(result.added);
+      }
+      setNewDepartmentName('');
+      setMessage(`Department "${result.added ?? clean}" added to dropdowns across Jotta.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not add department.');
+    } finally {
+      setAddingDept(false);
+    }
+  };
+
+  const stopVoicePreview = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    setPlayingPreview(false);
+  };
+
+  const previewSiteVoice = async () => {
+    if (playingPreview) {
+      stopVoicePreview();
+      return;
+    }
+    setPreviewingTts(true);
+    setError('');
+    setMessage('');
+    try {
+      const sampleText =
+        'Welcome to Jotta. Today we break down this topic clearly—first the simple idea, then the exact academic definition, and finally what examiners love to test.';
+      const response = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: sampleText,
+          voice: ttsSettings.voice,
+          model: ttsSettings.model,
+          style: ttsSettings.style,
+        }),
+      });
+      const result = (await response.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+        error?: string;
+      };
+      if (!response.ok || !result.audioBase64) {
+        throw new Error(result.error ?? 'Could not generate voice preview.');
+      }
+      stopVoicePreview();
+      const audio = new Audio(`data:${result.mimeType || 'audio/wav'};base64,${result.audioBase64}`);
+      audio.onended = () => {
+        setPlayingPreview(false);
+        previewAudioRef.current = null;
+      };
+      audio.onerror = () => {
+        setPlayingPreview(false);
+        previewAudioRef.current = null;
+      };
+      previewAudioRef.current = audio;
+      setPlayingPreview(true);
+      await audio.play();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not play voice preview.');
+    } finally {
+      setPreviewingTts(false);
+    }
+  };
+
+  const saveSiteVoice = async () => {
+    setSavingTts(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/tts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ttsSettings),
+      });
+      const result = (await response.json()) as { settings?: TtsSettings; error?: string };
+      if (!response.ok || !result.settings) {
+        throw new Error(result.error ?? 'Could not save site voice.');
+      }
+      setTtsSettings(result.settings);
+      setMessage(`Site voice saved: ${result.settings.voice} (${result.settings.model}).`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save site voice.');
+    } finally {
+      setSavingTts(false);
+    }
+  };
 
   useEffect(() => {
     if (!selectedCourse) {
@@ -640,7 +796,18 @@ labels:
             </label>
             <label className={`text-xs font-semibold ${palette.secondary}`}>
               Department (optional)
-              <input maxLength={120} value={newCourseDept} onChange={(event) => setNewCourseDept(event.target.value)} placeholder="e.g. Nursing Science, Mechanical Eng." className={fieldClass} />
+              <select
+                value={newCourseDept}
+                onChange={(event) => setNewCourseDept(event.target.value)}
+                className={fieldClass}
+              >
+                <option value="">All Departments (General)</option>
+                {departments.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className={`text-xs font-semibold ${palette.secondary}`}>
               Level
@@ -733,7 +900,18 @@ labels:
             </label>
             <label className={`text-xs font-semibold ${palette.secondary}`}>
               Department
-              <input maxLength={120} value={assignDept} onChange={(e) => setAssignDept(e.target.value)} placeholder="e.g. Nursing, Engineering" className={fieldClass} />
+              <select value={assignDept} onChange={(e) => setAssignDept(e.target.value)} className={fieldClass}>
+                <option value="">All Departments (General)</option>
+                {assignDept &&
+                  !departments.some((d) => d.toLowerCase() === assignDept.toLowerCase()) && (
+                    <option value={assignDept}>{assignDept}</option>
+                  )}
+                {departments.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className={`text-xs font-semibold ${palette.secondary}`}>
               Level
@@ -754,6 +932,35 @@ labels:
             </button>
           </div>
         )}
+
+        {/* Shared Department List Manager */}
+        <div className={`mt-3 flex flex-wrap items-center gap-2 rounded-xl border p-2.5 ${palette.control}`}>
+          <span className={`text-[11px] font-bold ${palette.secondary}`}>
+            Missing a department? Add it once to update every dropdown (Admin &amp; Onboarding):
+          </span>
+          <input
+            maxLength={80}
+            value={newDepartmentName}
+            onChange={(event) => setNewDepartmentName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void addDepartment();
+              }
+            }}
+            placeholder="e.g. Estate Management"
+            className={`min-w-[180px] flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none ${palette.input}`}
+          />
+          <button
+            type="button"
+            disabled={addingDept || newDepartmentName.trim().length < 2}
+            onClick={() => void addDepartment()}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}
+          >
+            {addingDept ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            Add Dept
+          </button>
+        </div>
       </section>
 
       <section className={`rounded-2xl border p-4 ${palette.surface}`}>
@@ -1217,6 +1424,116 @@ caption: Step-by-step sequence to memorize for exams.
             </button>
           )}
           {saving && <span className={`flex items-center gap-2 text-xs ${palette.secondary}`}><LoaderCircle className="h-4 w-4 animate-spin" /> Saving changes…</span>}
+        </div>
+      </section>
+
+      <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Volume2 className={`h-5 w-5 shrink-0 ${palette.accent}`} aria-hidden="true" />
+            <div>
+              <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>
+                Site Voice · Gemini 3.8 Flash TTS
+              </p>
+              <h2 className="mt-0.5 font-heading text-base font-bold">
+                Choose Jotta&apos;s reading voice &amp; style
+              </h2>
+              <p className={`mt-0.5 text-xs ${palette.secondary}`}>
+                Applies across the Reader Listen button for all signed-in students (falls back to device speech if offline).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className={`text-xs font-semibold ${palette.secondary}`}>
+            Voice
+            <select
+              value={ttsSettings.voice}
+              onChange={(event) =>
+                setTtsSettings((prev) => ({ ...prev, voice: event.target.value as TtsVoice }))
+              }
+              className={fieldClass}
+            >
+              {TTS_VOICES.map((voice) => (
+                <option key={voice.id} value={voice.id}>
+                  {voice.label} — {voice.tone}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={`text-xs font-semibold ${palette.secondary}`}>
+            Voice engine
+            <select
+              value={ttsSettings.model}
+              onChange={(event) =>
+                setTtsSettings((prev) => ({ ...prev, model: event.target.value as TtsModel }))
+              }
+              className={fieldClass}
+            >
+              {TTS_MODELS.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {TTS_STYLE_PRESETS.map((preset) => {
+            const active = ttsSettings.style === preset.style;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setTtsSettings((prev) => ({ ...prev, style: preset.style }))}
+                className={`rounded-full border px-3 py-1 text-[11px] font-bold ${
+                  active ? `${palette.selected} ${palette.accent}` : `${palette.control} ${palette.secondary}`
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <label className={`mt-3 block text-xs font-semibold ${palette.secondary}`}>
+          Speaking style direction
+          <input
+            maxLength={240}
+            value={ttsSettings.style}
+            onChange={(event) => setTtsSettings((prev) => ({ ...prev, style: event.target.value }))}
+            placeholder="e.g. Warm, calm university tutor reading clearly"
+            className={fieldClass}
+          />
+        </label>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={previewingTts}
+            onClick={() => void previewSiteVoice()}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold disabled:opacity-60 ${palette.control} ${palette.accent}`}
+          >
+            {previewingTts ? (
+              <LoaderCircle className="h-4 w-4 animate-spin" />
+            ) : playingPreview ? (
+              <Square className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <Volume2 className="h-4 w-4" />
+            )}
+            {previewingTts ? 'Generating preview…' : playingPreview ? 'Stop Preview' : 'Test Voice'}
+          </button>
+          <button
+            type="button"
+            disabled={savingTts}
+            onClick={() => void saveSiteVoice()}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-60 ${palette.button}`}
+          >
+            {savingTts ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            {savingTts ? 'Saving…' : 'Save Site Voice'}
+          </button>
         </div>
       </section>
 

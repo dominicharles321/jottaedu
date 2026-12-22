@@ -12,6 +12,7 @@ import {
   GraduationCap,
   Home,
   List,
+  LoaderCircle,
   Moon,
   MoreHorizontal,
   Pause,
@@ -26,6 +27,7 @@ import {
 import { useAppTheme } from '@/components/ThemeProvider';
 import { DeviceLockCard } from '@/components/DeviceLockCard';
 import { initSpeechEngine, type SpeechEngine } from '@/lib/reader/listenEngine';
+import { renderInlineText, stripMarkdownForSpeech } from '@/lib/reader/inlineText';
 import {
   extractTopicSubtitle,
   paginateTopic,
@@ -97,9 +99,14 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [isAudioPaused, setIsAudioPaused] = useState(false);
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [audioSource, setAudioSource] = useState<'gemini' | 'device' | null>(null);
   const [audioSpeed, setAudioSpeed] = useState(1.0);
   const [naturalPacing, setNaturalPacing] = useState(true);
   const speechRef = useRef<SpeechEngine | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const ttsCacheRef = useRef<Map<string, string>>(new Map());
+  const ttsAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     try {
@@ -144,7 +151,16 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     setIsBookmarked(false);
     setIsAudioPaused(false);
     setIsPlayingAudio(false);
+    setIsLoadingAudio(false);
+    setAudioSource(null);
     setShowGist(initialShowGist);
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current.currentTime = 0;
+      audioElRef.current = null;
+    }
     speechRef.current?.stop();
 
     const loadBookmarks = () => {
@@ -212,12 +228,20 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     const engine = initSpeechEngine();
     speechRef.current = engine;
     return () => {
+      ttsAbortRef.current?.abort();
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current = null;
+      }
       engine?.stop();
     };
   }, []);
 
   useEffect(() => {
     speechRef.current?.setRate(audioSpeed);
+    if (audioElRef.current) {
+      audioElRef.current.playbackRate = audioSpeed;
+    }
   }, [audioSpeed]);
 
   useEffect(() => {
@@ -412,9 +436,18 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   };
 
   const stopAudio = () => {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current.currentTime = 0;
+      audioElRef.current = null;
+    }
     speechRef.current?.stop();
+    setIsLoadingAudio(false);
     setIsPlayingAudio(false);
     setIsAudioPaused(false);
+    setAudioSource(null);
   };
 
   const goToPage = (index: number) => {
@@ -444,43 +477,141 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     }
   };
 
-  const toggleSpeech = () => {
+  const playDeviceSpeech = (cleanText: string) => {
     const engine = speechRef.current;
-    if (!engine || !currentPage) return;
+    if (!engine) {
+      setIsPlayingAudio(false);
+      setIsAudioPaused(false);
+      setAudioSource(null);
+      return;
+    }
+    setAudioSource('device');
+    engine.speak(cleanText, {
+      onEnd: () => {
+        setIsPlayingAudio(false);
+        setIsAudioPaused(false);
+        setAudioSource(null);
+      },
+      onError: () => {
+        setIsPlayingAudio(false);
+        setIsAudioPaused(false);
+        setAudioSource(null);
+      },
+    });
+    setIsPlayingAudio(true);
+    setIsAudioPaused(false);
+  };
+
+  const playAudioDataUrl = (dataUrl: string) => {
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current = null;
+    }
+    const audio = new Audio(dataUrl);
+    audio.playbackRate = audioSpeed;
+    audio.onended = () => {
+      setIsPlayingAudio(false);
+      setIsAudioPaused(false);
+      setAudioSource(null);
+      audioElRef.current = null;
+    };
+    audio.onerror = () => {
+      setIsPlayingAudio(false);
+      setIsAudioPaused(false);
+      setAudioSource(null);
+      audioElRef.current = null;
+    };
+    audioElRef.current = audio;
+    setAudioSource('gemini');
+    setIsPlayingAudio(true);
+    setIsAudioPaused(false);
+    void audio.play().catch(() => {
+      setIsPlayingAudio(false);
+      setIsAudioPaused(false);
+      setAudioSource(null);
+      audioElRef.current = null;
+    });
+  };
+
+  const toggleSpeech = () => {
+    if (!currentPage) return;
+
+    if (isLoadingAudio) {
+      stopAudio();
+      return;
+    }
 
     if (isPlayingAudio) {
-      engine.pause();
+      if (audioSource === 'gemini' && audioElRef.current) {
+        audioElRef.current.pause();
+      } else {
+        speechRef.current?.pause();
+      }
       setIsPlayingAudio(false);
       setIsAudioPaused(true);
       return;
     }
 
     if (isAudioPaused) {
-      engine.resume();
+      if (audioSource === 'gemini' && audioElRef.current) {
+        void audioElRef.current.play();
+      } else {
+        speechRef.current?.resume();
+      }
       setIsPlayingAudio(true);
       setIsAudioPaused(false);
       return;
     }
 
-    const speechText =
+    const rawSpeechText =
       currentPage.type === 'cover'
         ? `${topic?.title ?? ''}. ${subtitle}`
         : currentPage.type === 'body'
           ? `${currentPage.title}. ${currentPage.content ?? ''}`
           : currentPage.title;
 
-    engine.speak(speechText, {
-      onEnd: () => {
-        setIsPlayingAudio(false);
-        setIsAudioPaused(false);
-      },
-      onError: () => {
-        setIsPlayingAudio(false);
-        setIsAudioPaused(false);
-      },
-    });
-    setIsPlayingAudio(true);
-    setIsAudioPaused(false);
+    const cleanText = stripMarkdownForSpeech(rawSpeechText);
+    if (!cleanText) return;
+
+    const cacheKey = `${topicId}:${currentPageIndex}`;
+    const cachedUrl = ttsCacheRef.current.get(cacheKey);
+    if (cachedUrl) {
+      playAudioDataUrl(cachedUrl);
+      return;
+    }
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    setIsLoadingAudio(true);
+
+    void fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: cleanText }),
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error('TTS unavailable');
+        }
+        const data = (await response.json()) as { audioBase64?: string; mimeType?: string };
+        if (!data.audioBase64) throw new Error('Empty audio');
+        const dataUrl = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
+        ttsCacheRef.current.set(cacheKey, dataUrl);
+        if (controller.signal.aborted) return;
+        setIsLoadingAudio(false);
+        playAudioDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setIsLoadingAudio(false);
+        playDeviceSpeech(cleanText);
+      })
+      .finally(() => {
+        if (ttsAbortRef.current === controller) {
+          ttsAbortRef.current = null;
+        }
+      });
   };
 
   const bodyTextClass =
@@ -791,12 +922,18 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       </main>
 
       {/* Active Audio Mini-Bar */}
-      {isPlayingAudio && (
+      {(isPlayingAudio || isLoadingAudio) && (
         <div className="fixed inset-x-0 bottom-24 z-30 mx-auto max-w-[26rem] px-4">
           <div className="flex items-center justify-between rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-xs text-[var(--text-primary)] shadow-lg">
             <span className="flex items-center gap-2 font-semibold">
-              <Volume2 className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
-              Reading aloud ({audioSpeed.toFixed(1)}x)
+              {isLoadingAudio ? (
+                <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
+              )}
+              {isLoadingAudio
+                ? 'Preparing natural voice…'
+                : `Reading aloud (${audioSpeed.toFixed(1)}x${audioSource === 'gemini' ? ' · Studio' : ''})`}
             </span>
             <button type="button" onClick={stopAudio} className="font-bold text-[var(--accent-cyan)]">
               Stop
@@ -834,13 +971,15 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
             onClick={toggleSpeech}
             className="flex flex-col items-center gap-0.5 px-2 py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
-            {isPlayingAudio ? (
+            {isLoadingAudio ? (
+              <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" strokeWidth={2} />
+            ) : isPlayingAudio ? (
               <Pause className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
             ) : (
               <Play className="h-4 w-4" strokeWidth={2} />
             )}
             <span className="text-[10px] font-semibold">
-              {isPlayingAudio ? 'Pause' : isAudioPaused ? 'Resume' : 'Listen'}
+              {isLoadingAudio ? 'Loading' : isPlayingAudio ? 'Pause' : isAudioPaused ? 'Resume' : 'Listen'}
             </span>
           </button>
 
@@ -1100,11 +1239,11 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
                       className="mt-1 h-4 w-4 shrink-0 text-[var(--accent-cyan)]"
                       strokeWidth={2}
                     />
-                    <span>{point}</span>
+                    <span>{renderInlineText(point)}</span>
                   </li>
                 ))
               ) : (
-                <li>{subtitle}</li>
+                <li>{renderInlineText(subtitle)}</li>
               )}
             </ul>
             <button

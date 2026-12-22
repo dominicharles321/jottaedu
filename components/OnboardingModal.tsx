@@ -28,12 +28,30 @@ type LevelValue = (typeof levels)[number]['value'];
 export function OnboardingModal({ schools, onComplete }: OnboardingModalProps) {
   const [schoolId, setSchoolId] = useState('');
   const [department, setDepartment] = useState('');
+  const [departments, setDepartments] = useState<string[]>([]);
   const [level, setLevel] = useState<LevelValue | ''>('');
   const [nickname, setNickname] = useState('');
   const [confirmedPermanent, setConfirmedPermanent] = useState(false);
   const [nicknameState, setNicknameState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/departments', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data: { departments?: string[] }) => {
+        if (active && Array.isArray(data.departments)) {
+          setDepartments(data.departments);
+        }
+      })
+      .catch(() => {
+        // Fallback options stay empty until retry; user can still refresh
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const value = nickname.trim();
@@ -164,15 +182,22 @@ export function OnboardingModal({ schools, onComplete }: OnboardingModalProps) {
 
           <label className="block text-xs font-semibold text-[var(--text-primary)]">
             Department
-            <input
-              className={fieldClass}
+            <select
+              className={`${fieldClass} pr-8`}
               value={department}
               onChange={(event) => setDepartment(event.target.value)}
-              minLength={2}
-              maxLength={80}
-              placeholder="e.g. Public Health"
               required
-            />
+            >
+              <option value="">Choose your department</option>
+              {departments.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-[11px] font-normal text-[var(--text-secondary)]">
+              Curated list managed by Jotta so everyone matches the right courses.
+            </span>
           </label>
 
           <div>

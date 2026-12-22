@@ -235,3 +235,146 @@ export async function generateAiAnswer(
     { cause: lastError }
   );
 }
+
+export interface GenerateTtsOptions {
+  voice?: string;
+  style?: string;
+  model?: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts';
+}
+
+export interface TtsAudioResult {
+  audioBase64: string;
+  mimeType: string;
+}
+
+export async function generateTtsAudio(
+  text: string,
+  options?: GenerateTtsOptions
+): Promise<TtsAudioResult> {
+  const keys = getConfiguredKeys();
+  if (!keys.length) {
+    throw new AiServiceError(
+      'MISSING_KEY',
+      'GEMINI_API_KEY is not configured on this server.',
+      503
+    );
+  }
+
+  const model = options?.model ?? 'gemini-3.8-flash-lite-tts';
+  const voice = options?.voice?.trim() || 'Kore';
+  const style = options?.style?.trim() || '';
+
+  let lastError: unknown;
+  let sawQuota = false;
+  let sawAuth = false;
+
+  for (const { name, value } of keys) {
+    try {
+      const audioAi = new GoogleGenAI({
+        apiKey: value,
+        apiVersion: 'v1beta',
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const interaction = await audioAi.interactions.create({
+        model,
+        input: [
+          {
+            type: 'text',
+            text,
+            ...(style
+              ? {
+                  annotations: [
+                    {
+                      type: 'speech_metadata' as const,
+                      style,
+                    },
+                  ],
+                }
+              : {}),
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: 'en-US',
+              voice,
+            },
+          ],
+        },
+        store: false,
+      } as Parameters<typeof audioAi.interactions.create>[0]);
+
+      const outputAudio = (interaction as unknown as {
+        output_audio?: { data?: string; mime_type?: string };
+      }).output_audio;
+
+      const audioBase64 = outputAudio?.data?.trim() ?? '';
+      if (!audioBase64) {
+        throw new AiServiceError(
+          'EMPTY_RESPONSE',
+          'Voice generation returned empty audio. Please try again.',
+          502
+        );
+      }
+      return {
+        audioBase64,
+        mimeType: outputAudio?.mime_type || 'audio/wav',
+      };
+    } catch (error) {
+      if (error instanceof AiServiceError) throw error;
+      lastError = error;
+
+      if (isQuotaError(error)) {
+        sawQuota = true;
+        console.warn(`Gemini TTS key ${name} hit quota; trying next key.`);
+        continue;
+      }
+      if (isAuthError(error)) {
+        sawAuth = true;
+        console.warn(`Gemini TTS key ${name} was rejected; trying next key.`);
+        continue;
+      }
+
+      const status = getErrorStatus(error);
+      console.error(
+        `Gemini TTS key ${name} failed (status=${status ?? 'unknown'}):`,
+        extractErrorDetails(error).slice(0, 300)
+      );
+      if (status === null || status >= 500) {
+        continue;
+      }
+      throw new AiServiceError(
+        'UPSTREAM_ERROR',
+        `Natural voice generation failed (${status}). Falling back to device voice.`,
+        502,
+        { cause: error }
+      );
+    }
+  }
+
+  if (sawQuota) {
+    throw new AiServiceError(
+      'QUOTA_EXCEEDED',
+      'Voice quota is temporarily exhausted. Falling back to device voice.',
+      429,
+      { cause: lastError }
+    );
+  }
+  if (sawAuth) {
+    throw new AiServiceError(
+      'INVALID_KEY',
+      'Gemini API key was rejected for voice synthesis.',
+      503,
+      { cause: lastError }
+    );
+  }
+
+  throw new AiServiceError(
+    'UPSTREAM_ERROR',
+    'Could not reach Gemini voice service right now.',
+    502,
+    { cause: lastError }
+  );
+}

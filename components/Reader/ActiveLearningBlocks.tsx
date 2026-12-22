@@ -11,6 +11,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react';
+import { renderInlineText } from '@/lib/reader/inlineText';
 
 export interface MicroCheckData {
   question: string;
@@ -72,7 +73,7 @@ export function MicroCheckCard({
       </div>
 
       <p className="mt-2 font-heading text-[14.5px] font-bold leading-snug text-[var(--text-primary)]">
-        {data.question}
+        {renderInlineText(data.question)}
       </p>
 
       <div className="mt-3 space-y-1.5">
@@ -107,7 +108,7 @@ export function MicroCheckCard({
             >
               <span className="flex items-start gap-2">
                 <span className="font-heading font-bold opacity-80">{letter}.</span>
-                <span className="leading-snug">{opt}</span>
+                <span className="leading-snug">{renderInlineText(opt)}</span>
               </span>
               {hasPicked && correctOpt && (
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--accent-positive)]" />
@@ -133,7 +134,7 @@ export function MicroCheckCard({
           <span className={`font-extrabold ${isRight ? 'text-[var(--accent-positive)]' : 'text-rose-500'}`}>
             {isRight ? 'Spot on. ' : 'Not quite. '}
           </span>
-          {data.why || 'Check the section above and try again.'}
+          {renderInlineText(data.why || 'Check the section above and try again.')}
         </div>
       )}
     </div>
@@ -287,7 +288,7 @@ export function ExplainItBackCard({
       </div>
 
       <p className="mt-2 text-sm font-semibold leading-snug text-[var(--text-primary)]">
-        {prompt}
+        {renderInlineText(prompt)}
       </p>
 
       <form onSubmit={handleSubmit} className="mt-3 space-y-2.5">
@@ -353,15 +354,15 @@ export function ExplainItBackCard({
           </div>
           <p className="text-[var(--text-primary)]">
             <strong className="text-[var(--accent-positive)]">What you nailed: </strong>
-            {feedback.strengths}
+            {renderInlineText(feedback.strengths)}
           </p>
           <p className="text-[var(--text-primary)]">
             <strong className="text-[var(--accent-violet)]">Missing link: </strong>
-            {feedback.gap}
+            {renderInlineText(feedback.gap)}
           </p>
           <p className="rounded-lg bg-[var(--bg-surface-sub)] px-2.5 py-2 text-[var(--text-primary)]">
             <strong className="text-[var(--accent-cyan)]">Remember: </strong>
-            {feedback.sharperLine}
+            {renderInlineText(feedback.sharperLine)}
           </p>
         </div>
       )}
