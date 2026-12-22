@@ -17,6 +17,10 @@ export async function GET(
         id: true,
         code: true,
         title: true,
+        description: true,
+        level: true,
+        isNational: true,
+        school: { select: { id: true, shortName: true, fullName: true } },
         topics: {
           where: { status: 'PUBLISHED' },
           orderBy: { order: 'asc' },
@@ -37,12 +41,26 @@ export async function GET(
       return NextResponse.json({ error: 'Course not found.' }, { status: 404 });
     }
 
+    const metaRow = await db.systemSetting.findUnique({
+      where: { key: `course_meta:${course.id}` },
+    });
+    const department =
+      metaRow?.value && typeof metaRow.value === 'object' && !Array.isArray(metaRow.value)
+        ? typeof (metaRow.value as Record<string, unknown>).department === 'string'
+          ? ((metaRow.value as Record<string, unknown>).department as string)
+          : ''
+        : '';
+
     const session = await getServerSession(authOptions);
     const accessCheck = session?.user?.id
       ? await checkUserAccessAndDevice(session.user.id)
       : { hasActivePass: false as const, status: 'NO_PASS' as const };
     const response = NextResponse.json({
       ...course,
+      school: course.school
+        ? { id: course.school.id, shortName: course.school.shortName, name: course.school.fullName }
+        : null,
+      department,
       hasActivePass: accessCheck.hasActivePass,
       deviceLocked:
         accessCheck.status === 'DEVICE_LOCKED'

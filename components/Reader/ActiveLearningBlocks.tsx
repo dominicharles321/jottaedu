@@ -41,7 +41,13 @@ export function parseMicroCheck(raw: string): MicroCheckData | null {
   };
 }
 
-export function MicroCheckCard({ data }: { data: MicroCheckData }) {
+export function MicroCheckCard({
+  data,
+  onResult,
+}: {
+  data: MicroCheckData;
+  onResult?: (data: MicroCheckData, isCorrect: boolean) => void;
+}) {
   const [picked, setPicked] = useState<number | null>(null);
   const hasPicked = picked !== null;
   const isRight = picked === data.answer;
@@ -93,7 +99,10 @@ export function MicroCheckCard({ data }: { data: MicroCheckData }) {
               key={idx}
               type="button"
               disabled={hasPicked}
-              onClick={() => setPicked(idx)}
+              onClick={() => {
+                setPicked(idx);
+                onResult?.(data, idx === data.answer);
+              }}
               className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs font-medium transition-colors ${cls}`}
             >
               <span className="flex items-start gap-2">

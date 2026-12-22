@@ -675,10 +675,15 @@ export default function HomePage() {
               title: course.title,
               description: course.description,
               level: course.level.replace(/^L/, ''),
-              scope: course.isNational ? 'National Course' : 'All Schools',
+              scope: course.isNational
+                ? 'All Schools'
+                : [course.schoolShort, course.department].filter(Boolean).join(' · ') || 'School Course',
               meta: `${course.topicCount} ${course.topicCount === 1 ? 'Topic' : 'Topics'} • Quizzes`,
               isFree: course.topics.some((topic) => topic.isFreePreview),
               topicCount: course.topicCount,
+              isNational: course.isNational,
+              schoolShort: course.schoolShort ?? null,
+              department: course.department ?? '',
             }))
           );
         }

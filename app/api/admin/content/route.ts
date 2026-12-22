@@ -26,11 +26,63 @@ export async function GET() {
   }
 
   try {
-    const courses = await db.course.findMany({
-      orderBy: [{ code: 'asc' }],
-      include: { topics: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] } },
+    const [courses, schools] = await Promise.all([
+      db.course.findMany({
+        orderBy: [{ code: 'asc' }],
+        include: {
+          school: { select: { id: true, shortName: true, fullName: true } },
+          topics: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] },
+        },
+      }),
+      db.school.findMany({
+        where: { isActive: true },
+        orderBy: [{ shortName: 'asc' }],
+        select: { id: true, shortName: true, fullName: true },
+      }),
+    ]);
+
+    const metaKeys = courses.map((c) => `course_meta:${c.id}`);
+    const metaRows = metaKeys.length
+      ? await db.systemSetting.findMany({ where: { key: { in: metaKeys } } })
+      : [];
+    const metaMap = new Map<string, { department?: string }>();
+    for (const row of metaRows) {
+      const id = row.key.replace(/^course_meta:/, '');
+      if (row.value && typeof row.value === 'object' && !Array.isArray(row.value)) {
+        const val = row.value as Record<string, unknown>;
+        metaMap.set(id, {
+          department: typeof val.department === 'string' ? val.department : '',
+        });
+      }
+    }
+
+    const confusionKeys = courses.flatMap((c) => c.topics.map((t) => `confusion:${t.id}`));
+    const confusionRows = confusionKeys.length
+      ? await db.systemSetting.findMany({ where: { key: { in: confusionKeys } } })
+      : [];
+    const confusionMap = new Map<string, number>();
+    for (const row of confusionRows) {
+      const id = row.key.replace(/^confusion:/, '');
+      if (row.value && typeof row.value === 'object' && !Array.isArray(row.value)) {
+        const val = row.value as Record<string, unknown>;
+        confusionMap.set(id, typeof val.total === 'number' ? val.total : 0);
+      }
+    }
+
+    return NextResponse.json({
+      schools: schools.map((s) => ({ id: s.id, shortName: s.shortName, name: s.fullName })),
+      courses: courses.map((course) => ({
+        ...course,
+        school: course.school
+          ? { id: course.school.id, shortName: course.school.shortName, name: course.school.fullName }
+          : null,
+        department: metaMap.get(course.id)?.department ?? '',
+        topics: course.topics.map((t) => ({
+          ...t,
+          confusionCount: confusionMap.get(t.id) ?? 0,
+        })),
+      })),
     });
-    return NextResponse.json({ courses });
   } catch (error) {
     console.error('Admin content lookup failed:', error);
     return NextResponse.json({ error: 'Could not load course content.' }, { status: 500 });
@@ -69,7 +121,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'isNational must be true or false.' }, { status: 400 });
     }
 
+    const department = optionalString(input.department ?? '', 120) ?? '';
     try {
+      const isNational = typeof input.isNational === 'boolean' ? input.isNational : !schoolId;
       const course = await db.course.create({
         data: {
           code,
@@ -78,13 +132,39 @@ export async function POST(request: Request) {
           specialInstructions,
           level: level as AcademicLevel,
           subjectType: subjectType as SubjectType,
-          isNational: typeof input.isNational === 'boolean' ? input.isNational : true,
-          schoolId,
+          isNational,
+          schoolId: isNational ? null : schoolId,
         },
-        include: { topics: true },
+        include: {
+          school: { select: { id: true, shortName: true, fullName: true } },
+          topics: true,
+        },
       });
-      await logAdminAction(admin.email, 'COURSE_CREATED', course.id, { code: course.code, title: course.title });
-      return NextResponse.json({ course }, { status: 201 });
+      if (department) {
+        await db.systemSetting.upsert({
+          where: { key: `course_meta:${course.id}` },
+          update: { value: { department } },
+          create: { key: `course_meta:${course.id}`, value: { department } },
+        });
+      }
+      await logAdminAction(admin.email, 'COURSE_CREATED', course.id, {
+        code: course.code,
+        title: course.title,
+        schoolId: course.schoolId,
+        department,
+      });
+      return NextResponse.json(
+        {
+          course: {
+            ...course,
+            school: course.school
+              ? { id: course.school.id, shortName: course.school.shortName, name: course.school.fullName }
+              : null,
+            department,
+          },
+        },
+        { status: 201 }
+      );
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         return NextResponse.json({ error: 'A course with that code already exists.' }, { status: 409 });
@@ -183,6 +263,68 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
   if (!isRecord(input)) return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+
+  // Allow reassigning an existing course to a specific School, Department, and Level
+  if (input.type === 'COURSE') {
+    const courseId = typeof input.courseId === 'string' ? input.courseId.trim() : '';
+    if (!courseId) return NextResponse.json({ error: 'Provide a course ID.' }, { status: 400 });
+
+    const isNational = typeof input.isNational === 'boolean' ? input.isNational : true;
+    const rawSchoolId = typeof input.schoolId === 'string' && input.schoolId.trim() ? input.schoolId.trim() : null;
+    const level = input.level;
+    const department = optionalString(input.department ?? '', 120) ?? '';
+    const description =
+      'description' in input ? optionalString(input.description ?? '', 2000) : undefined;
+    const specialInstructions =
+      'specialInstructions' in input ? optionalString(input.specialInstructions ?? '', 5000) : undefined;
+
+    if (typeof level !== 'undefined' && !LEVELS.includes(level as AcademicLevel)) {
+      return NextResponse.json({ error: 'Choose a valid academic level.' }, { status: 400 });
+    }
+
+    try {
+      const courseData: Prisma.CourseUpdateInput = {
+        isNational,
+        school: isNational || !rawSchoolId ? { disconnect: true } : { connect: { id: rawSchoolId } },
+      };
+      if (typeof level !== 'undefined') courseData.level = level as AcademicLevel;
+      if (typeof description === 'string') courseData.description = description;
+      if (typeof specialInstructions === 'string') courseData.specialInstructions = specialInstructions;
+
+      const updated = await db.course.update({
+        where: { id: courseId },
+        data: courseData,
+        include: {
+          school: { select: { id: true, shortName: true, fullName: true } },
+          topics: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] },
+        },
+      });
+      await db.systemSetting.upsert({
+        where: { key: `course_meta:${courseId}` },
+        update: { value: { department } },
+        create: { key: `course_meta:${courseId}`, value: { department } },
+      });
+      await logAdminAction(admin.email, 'COURSE_UPDATED', courseId, {
+        isNational,
+        schoolId: updated.schoolId,
+        department,
+        level: updated.level,
+      });
+      return NextResponse.json({
+        course: {
+          ...updated,
+          school: updated.school
+            ? { id: updated.school.id, shortName: updated.school.shortName, name: updated.school.fullName }
+            : null,
+          department,
+        },
+      });
+    } catch (error) {
+      console.error('Admin course update failed:', error);
+      return NextResponse.json({ error: 'Could not update course assignment.' }, { status: 500 });
+    }
+  }
+
   const topicId = typeof input.topicId === 'string' ? input.topicId.trim() : '';
   if (!topicId) return NextResponse.json({ error: 'Provide a topic ID.' }, { status: 400 });
 

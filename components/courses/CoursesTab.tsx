@@ -2,7 +2,19 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bookmark, BookOpen, ChevronRight, Lock, Search, X, Zap } from 'lucide-react';
+import {
+  Bookmark,
+  BookOpen,
+  CheckCircle2,
+  ChevronRight,
+  Lock,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+  XCircle,
+  Zap,
+} from 'lucide-react';
 import type { Course } from '@/components/shell/types';
 
 interface CoursesTabProps {
@@ -19,11 +31,31 @@ interface LastReadState {
   courseId: string;
   courseCode: string;
   courseTitle: string;
+  topicId?: string;
   topicTitle: string;
+  pageIndex?: number;
+  totalPages?: number;
+  updatedAt?: string;
+}
+
+interface WeakSpotItem {
+  id: string;
+  courseCode: string;
+  topicId: string;
+  topicTitle: string;
+  question: string;
+  options: string[];
+  answer: number;
+  why: string;
+  misses: number;
+  streak: number;
+  nextReviewAt: string;
 }
 
 const BOOKMARKS_KEY = 'jotta-bookmarked-courses-v1';
 const LAST_READ_KEY = 'jotta-last-read-v1';
+const WEAK_SPOTS_KEY = 'jotta-weak-spots-v1';
+const COMPLETED_TOPICS_KEY = 'jotta-completed-topics-v1';
 
 export function CoursesTab({
   courses,
@@ -37,11 +69,22 @@ export function CoursesTab({
   const [filter, setFilter] = useState<'all' | 'saved'>('all');
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
   const [lastRead, setLastRead] = useState<LastReadState | null>(null);
+  const [weakSpots, setWeakSpots] = useState<WeakSpotItem[]>([]);
+  const [isAuthed, setIsAuthed] = useState(false);
+
+  // Weak-Spot quick review modal
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewIdx, setReviewIdx] = useState(0);
+  const [pickedOption, setPickedOption] = useState<number | null>(null);
 
   useEffect(() => {
+    let active = true;
+
+    // 1. Read local cache immediately for instant paint & offline resilience
     try {
       const saved = window.localStorage.getItem(BOOKMARKS_KEY);
       if (saved) setBookmarkedIds(JSON.parse(saved) as string[]);
+
       const recent = window.localStorage.getItem(LAST_READ_KEY);
       if (recent) {
         const parsed = JSON.parse(recent) as Partial<LastReadState>;
@@ -50,13 +93,88 @@ export function CoursesTab({
             courseId: parsed.courseId,
             courseCode: parsed.courseCode,
             courseTitle: parsed.courseTitle ?? '',
+            topicId: parsed.topicId,
             topicTitle: parsed.topicTitle,
+            pageIndex: typeof parsed.pageIndex === 'number' ? parsed.pageIndex : 0,
+            totalPages: typeof parsed.totalPages === 'number' ? Math.max(1, parsed.totalPages) : 1,
+            updatedAt: parsed.updatedAt,
           });
         }
+      }
+
+      const rawWeak = window.localStorage.getItem(WEAK_SPOTS_KEY);
+      if (rawWeak) {
+        const parsedWeak = JSON.parse(rawWeak) as WeakSpotItem[];
+        if (Array.isArray(parsedWeak)) setWeakSpots(parsedWeak);
       }
     } catch {
       // ignore storage errors
     }
+
+    // 2. Sync with persisted server state if signed in
+    fetch('/api/courses/progress', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          authenticated?: boolean;
+          state?: {
+            lastRead?: LastReadState | null;
+            bookmarkedCourses?: string[];
+            completedTopics?: string[];
+            weakSpots?: WeakSpotItem[];
+          };
+        };
+      })
+      .then((data) => {
+        if (!active || !data?.authenticated || !data.state) return;
+        setIsAuthed(true);
+
+        if (Array.isArray(data.state.bookmarkedCourses)) {
+          const merged = data.state.bookmarkedCourses;
+          setBookmarkedIds(merged);
+          try {
+            window.localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
+        }
+
+        if (data.state.lastRead?.courseId && data.state.lastRead?.topicTitle) {
+          setLastRead(data.state.lastRead);
+          try {
+            window.localStorage.setItem(LAST_READ_KEY, JSON.stringify(data.state.lastRead));
+          } catch {
+            // ignore
+          }
+        }
+
+        if (Array.isArray(data.state.weakSpots)) {
+          setWeakSpots(data.state.weakSpots);
+          try {
+            window.localStorage.setItem(WEAK_SPOTS_KEY, JSON.stringify(data.state.weakSpots));
+          } catch {
+            // ignore
+          }
+        }
+
+        if (Array.isArray(data.state.completedTopics)) {
+          try {
+            window.localStorage.setItem(
+              COMPLETED_TOPICS_KEY,
+              JSON.stringify(data.state.completedTopics)
+            );
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch(() => {
+        // offline fallback stays active
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleBookmark = (code: string) => {
@@ -69,7 +187,79 @@ export function CoursesTab({
       }
       return next;
     });
+
+    if (isAuthed) {
+      void fetch('/api/courses/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'bookmark', courseCode: code }),
+      }).catch(() => {
+        // ignore offline
+      });
+    }
   };
+
+  const handleWeakSpotAnswer = (item: WeakSpotItem, optIndex: number) => {
+    if (pickedOption !== null) return;
+    setPickedOption(optIndex);
+    const isCorrect = optIndex === item.answer;
+
+    setWeakSpots((prev) => {
+      const next = [...prev];
+      const idx = next.findIndex((w) => w.id === item.id);
+      if (idx >= 0) {
+        if (isCorrect) {
+          const nextStreak = next[idx].streak + 1;
+          if (nextStreak >= 3) {
+            next.splice(idx, 1);
+          } else {
+            const delayMs = nextStreak === 1 ? 3 * 86400000 : 7 * 86400000;
+            next[idx] = {
+              ...next[idx],
+              streak: nextStreak,
+              nextReviewAt: new Date(Date.now() + delayMs).toISOString(),
+            };
+          }
+        } else {
+          next[idx] = {
+            ...next[idx],
+            misses: next[idx].misses + 1,
+            streak: 0,
+            nextReviewAt: new Date(Date.now() + 4 * 3600000).toISOString(),
+          };
+        }
+      }
+      try {
+        window.localStorage.setItem(WEAK_SPOTS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+
+    if (isAuthed) {
+      void fetch('/api/courses/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'weakSpot',
+          id: item.id,
+          courseCode: item.courseCode,
+          topicId: item.topicId,
+          topicTitle: item.topicTitle,
+          question: item.question,
+          options: item.options,
+          answer: item.answer,
+          why: item.why,
+          correct: isCorrect,
+        }),
+      }).catch(() => {
+        // ignore offline
+      });
+    }
+  };
+
+  const activeReviewItem = weakSpots[reviewIdx] ?? weakSpots[0] ?? null;
 
   const filtered = useMemo(() => {
     return courses.filter((course) => {
@@ -77,6 +267,20 @@ export function CoursesTab({
       return true;
     });
   }, [bookmarkedIds, courses, filter]);
+
+  const lastReadProgress = useMemo(() => {
+    if (!lastRead) return null;
+    const total = Math.max(1, lastRead.totalPages ?? 1);
+    const page = Math.min(total - 1, Math.max(0, lastRead.pageIndex ?? 0));
+    const pct = Math.min(100, Math.round(((page + 1) / total) * 100));
+    return { page: page + 1, total, pct };
+  }, [lastRead]);
+
+  const continueHref = lastRead
+    ? `/courses/${encodeURIComponent(lastRead.courseId)}${
+        lastRead.topicId ? `?topic=${encodeURIComponent(lastRead.topicId)}` : ''
+      }`
+    : '/';
 
   return (
     <div className="space-y-4 pb-6">
@@ -180,22 +384,67 @@ export function CoursesTab({
         </div>
       </div>
 
-      {/* Real Continue Reading Shortcut (only shown when user actually opened a topic before) */}
-      {lastRead && filter === 'all' && !searchQuery && (
+      {/* Pick Up Where You Left Off Card */}
+      {lastRead && lastReadProgress && filter === 'all' && !searchQuery && (
         <Link
-          href={`/courses/${encodeURIComponent(lastRead.courseId)}`}
-          className="jotta-press jotta-sheen-surface flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent-cyan)]/30 bg-[var(--accent-cyan-tint)] px-4 py-3.5"
+          href={continueHref}
+          className="jotta-press jotta-sheen-surface block rounded-2xl border border-[var(--accent-cyan)]/35 bg-[var(--accent-cyan-tint)] px-4 py-3.5"
         >
-          <div className="min-w-0 flex-1">
-            <p className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
-              Continue Reading · {lastRead.courseCode}
-            </p>
-            <p className="mt-0.5 truncate font-heading text-sm font-bold text-[var(--text-primary)]">
-              {lastRead.topicTitle}
-            </p>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-cyan)]">
+                Pick up where you left off · {lastRead.courseCode}
+              </p>
+              <p className="mt-0.5 truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+                {lastRead.topicTitle}
+              </p>
+            </div>
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]">
+              <ChevronRight className="h-4 w-4" strokeWidth={2.5} />
+            </span>
           </div>
-          <ChevronRight className="h-4 w-4 shrink-0 text-[var(--accent-cyan)]" strokeWidth={2.5} />
+          <div className="mt-3 flex items-center gap-2.5">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-surface)]">
+              <div
+                className="h-full rounded-full bg-[var(--accent-cyan)] transition-all"
+                style={{ width: `${lastReadProgress.pct}%` }}
+              />
+            </div>
+            <span className="shrink-0 text-[11px] font-bold tabular-nums text-[var(--text-secondary)]">
+              Page {lastReadProgress.page} of {lastReadProgress.total}
+            </span>
+          </div>
         </Link>
+      )}
+
+      {/* Weak-Spot Revision Queue Card */}
+      {weakSpots.length > 0 && filter === 'all' && !searchQuery && (
+        <button
+          type="button"
+          onClick={() => {
+            setReviewIdx(0);
+            setPickedOption(null);
+            setReviewOpen(true);
+          }}
+          className="jotta-press flex w-full items-center justify-between gap-3 rounded-2xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] px-4 py-3.5 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-surface)] text-[var(--accent-violet)]">
+              <RotateCcw className="h-4 w-4" strokeWidth={2.2} />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-violet)]">
+                Weak-Spot Review
+              </p>
+              <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                {weakSpots.length} missed {weakSpots.length === 1 ? 'question' : 'questions'} ready for a quick check
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 rounded-full bg-[var(--bg-surface)] px-3 py-1 text-[11px] font-extrabold text-[var(--accent-violet)]">
+            Review
+          </span>
+        </button>
       )}
 
       {/* Simplified, Scannable Course List */}
@@ -215,18 +464,26 @@ export function CoursesTab({
           filtered.map((course) => {
             const isBookmarked = bookmarkedIds.includes(course.code);
             const hrefBase = course.id ? `/courses/${encodeURIComponent(course.id)}` : '/';
+            const scopeLabel =
+              course.isNational === false && course.schoolShort
+                ? `${course.schoolShort}${course.department ? ` · ${course.department}` : ''}`
+                : course.scope || 'All Schools';
+
             return (
               <article
                 key={course.code}
                 className="jotta-sheen-surface rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <span className="rounded-md bg-[var(--accent-cyan-tint)] px-2 py-0.5 font-heading text-[11px] font-extrabold text-[var(--accent-cyan)]">
                       {course.code}
                     </span>
-                    <span className="text-[11.5px] font-medium tabular-nums text-[var(--text-secondary)]">
-                      {course.topicCount} {course.topicCount === 1 ? 'topic' : 'topics'}
+                    <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                      {scopeLabel}
+                    </span>
+                    <span className="text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
+                      · {course.topicCount} {course.topicCount === 1 ? 'topic' : 'topics'}
                     </span>
                   </div>
                   <button
@@ -278,6 +535,131 @@ export function CoursesTab({
           })
         )}
       </div>
+
+      {/* Inline Weak-Spot Quick-Quiz Sheet */}
+      {reviewOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65"
+          onClick={() => setReviewOpen(false)}
+        >
+          <div
+            className="jotta-slide-up max-h-[82vh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-3xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[var(--accent-violet)]" strokeWidth={2.2} />
+                <h3 className="font-heading text-base font-bold">Weak-Spot Review</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewOpen(false)}
+                aria-label="Close weak-spot review"
+                className="p-1 text-[var(--text-secondary)]"
+              >
+                <X className="h-5 w-5" strokeWidth={2} />
+              </button>
+            </div>
+
+            {!activeReviewItem ? (
+              <div className="py-6 text-center">
+                <CheckCircle2 className="mx-auto h-8 w-8 text-[var(--accent-positive)]" />
+                <p className="mt-2 font-heading text-sm font-bold">All weak spots cleared!</p>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Keep reading — any question you miss in quizzes shows up here for spaced review.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setReviewOpen(false)}
+                  className="jotta-btn-cyan mt-4 rounded-xl px-5 py-2.5 text-xs font-extrabold"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between text-[11px] font-bold text-[var(--text-secondary)]">
+                  <span>
+                    {activeReviewItem.courseCode} · {activeReviewItem.topicTitle}
+                  </span>
+                  <span className="tabular-nums text-[var(--accent-violet)]">
+                    {weakSpots.length} left · Streak {activeReviewItem.streak}/3
+                  </span>
+                </div>
+
+                <p className="font-heading text-[15px] font-bold leading-snug">
+                  {activeReviewItem.question}
+                </p>
+
+                <div className="space-y-2">
+                  {activeReviewItem.options.map((opt, idx) => {
+                    const hasPicked = pickedOption !== null;
+                    const isSelected = pickedOption === idx;
+                    const isCorrectOpt = idx === activeReviewItem.answer;
+                    const letter = String.fromCharCode(65 + idx);
+                    let cls =
+                      'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-primary)]';
+                    if (hasPicked) {
+                      if (isCorrectOpt) {
+                        cls =
+                          'border-[var(--accent-positive)]/60 bg-[var(--accent-positive-tint)] text-[var(--text-primary)]';
+                      } else if (isSelected) {
+                        cls = 'border-rose-500/60 bg-rose-500/12 text-[var(--text-primary)]';
+                      } else {
+                        cls = 'border-[var(--border-hairline)] opacity-60';
+                      }
+                    }
+
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={hasPicked}
+                        onClick={() => handleWeakSpotAnswer(activeReviewItem, idx)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium ${cls}`}
+                      >
+                        <span className="flex items-start gap-2">
+                          <span className="font-heading font-bold opacity-80">{letter}.</span>
+                          <span className="leading-snug">{opt}</span>
+                        </span>
+                        {hasPicked && isCorrectOpt && (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--accent-positive)]" />
+                        )}
+                        {hasPicked && isSelected && !isCorrectOpt && (
+                          <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {pickedOption !== null && (
+                  <div className="space-y-3">
+                    <p className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      <span className="font-bold text-[var(--accent-cyan)]">
+                        {pickedOption === activeReviewItem.answer ? 'Right! ' : 'Remember: '}
+                      </span>
+                      {activeReviewItem.why || 'Review the lesson section to lock this in.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickedOption(null);
+                        setReviewIdx((prev) =>
+                          weakSpots.length > 0 ? (prev + 1) % weakSpots.length : 0
+                        );
+                      }}
+                      className="jotta-btn-cyan w-full rounded-xl py-2.5 text-xs font-extrabold"
+                    >
+                      {weakSpots.length > 1 ? 'Next Weak Spot' : 'Close Review'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

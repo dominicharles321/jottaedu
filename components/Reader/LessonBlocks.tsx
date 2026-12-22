@@ -21,6 +21,7 @@ import {
   ExplainItBackCard,
   MicroCheckCard,
   parseMicroCheck,
+  type MicroCheckData,
 } from './ActiveLearningBlocks';
 
 export type LessonLens = 'all' | 'simple' | 'academic' | 'exam';
@@ -77,6 +78,7 @@ interface LessonBlocksProps {
   topicTitle?: string;
   previewOnly?: boolean;
   onAskAboutText?: (snippet: string) => void;
+  onMicroCheckResult?: (data: MicroCheckData, isCorrect: boolean) => void;
 }
 
 export function LessonBlocks({
@@ -88,6 +90,7 @@ export function LessonBlocks({
   topicTitle = '',
   previewOnly = false,
   onAskAboutText,
+  onMicroCheckResult,
 }: LessonBlocksProps) {
   const blocks = content
     .split(/\n{2,}/)
@@ -143,7 +146,15 @@ export function LessonBlocks({
         if (/^```check/i.test(block)) {
           const raw = block.replace(/^```check\s*/i, '').replace(/```$/g, '').trim();
           const parsed = parseMicroCheck(raw);
-          if (parsed) return <MicroCheckCard key={idx} data={parsed} />;
+          if (parsed) {
+            return (
+              <MicroCheckCard
+                key={idx}
+                data={parsed}
+                onResult={previewOnly ? undefined : onMicroCheckResult}
+              />
+            );
+          }
         }
 
         // 1e. Standalone Markdown Image Diagram: ![alt](url "caption")

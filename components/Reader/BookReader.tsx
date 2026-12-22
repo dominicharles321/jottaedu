@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Sun,
   Volume2,
+  WifiOff,
   X,
   Zap,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ import { AskJottaSheet } from './AskJottaSheet';
 
 interface BookReaderProps {
   topicId: string;
+  courseId?: string;
   initialShowGist?: boolean;
   onBack: () => void;
 }
@@ -65,12 +67,17 @@ type FontSizePreset = 'sm' | 'md' | 'lg';
 type ReaderSurface = 'midnight' | 'daylight' | 'paper';
 const READER_FONT_KEY = 'jotta-reader-font-v1';
 const READER_SURFACE_KEY = 'jotta-reader-surface-v1';
+const OFFLINE_TOPIC_PREFIX = 'jotta-offline-topic:';
+const LAST_READ_KEY = 'jotta-last-read-v1';
+const COMPLETED_TOPICS_KEY = 'jotta-completed-topics-v1';
+const WEAK_SPOTS_KEY = 'jotta-weak-spots-v1';
 
-export function BookReader({ topicId, initialShowGist = false, onBack }: BookReaderProps) {
+export function BookReader({ topicId, courseId, initialShowGist = false, onBack }: BookReaderProps) {
   const router = useRouter();
   const { isDarkMode } = useAppTheme();
 
   const [topic, setTopic] = useState<TopicPayload | null>(null);
+  const [isOfflineCopy, setIsOfflineCopy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -132,12 +139,25 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
     setLoading(true);
     setError('');
     setTopic(null);
+    setIsOfflineCopy(false);
     setCurrentPageIndex(0);
     setIsBookmarked(false);
     setIsAudioPaused(false);
     setIsPlayingAudio(false);
     setShowGist(initialShowGist);
     speechRef.current?.stop();
+
+    const loadBookmarks = () => {
+      try {
+        const saved = window.localStorage.getItem('jotta-bookmarks');
+        if (saved) {
+          const parsed = JSON.parse(saved) as Record<string, number>;
+          setIsBookmarked(typeof parsed?.[topicId] === 'number');
+        }
+      } catch {
+        // Ignore malformed bookmark storage.
+      }
+    };
 
     fetch(`/api/topics/${encodeURIComponent(topicId)}`, { cache: 'no-store' })
       .then(async (response) => {
@@ -150,20 +170,34 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
       .then((data) => {
         if (!active) return;
         setTopic(data);
-        try {
-          const saved = window.localStorage.getItem('jotta-bookmarks');
-          if (saved) {
-            const parsed = JSON.parse(saved) as Record<string, number>;
-            setIsBookmarked(typeof parsed?.[topicId] === 'number');
+        setIsOfflineCopy(false);
+        if (!data.locked && data.content) {
+          try {
+            window.localStorage.setItem(`${OFFLINE_TOPIC_PREFIX}${topicId}`, JSON.stringify(data));
+          } catch {
+            // Storage quota full — ignore gracefully.
           }
-        } catch {
-          // Ignore malformed bookmark storage.
         }
+        loadBookmarks();
       })
       .catch((cause: unknown) => {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : 'Could not load topic.');
+        if (!active) return;
+        try {
+          const cachedRaw = window.localStorage.getItem(`${OFFLINE_TOPIC_PREFIX}${topicId}`);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw) as TopicPayload;
+            if (cached && !cached.locked && cached.content) {
+              setTopic(cached);
+              setIsOfflineCopy(true);
+              setError('');
+              loadBookmarks();
+              return;
+            }
+          }
+        } catch {
+          // ignore malformed cache
         }
+        setError(cause instanceof Error ? cause.message : 'Could not load topic.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -235,6 +269,147 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
   const totalPages = pages.length;
   const currentPage = pages[currentPageIndex];
   const readingMinutes = currentPage?.readingMinutes ?? 1;
+
+  // Persist reading position & completion locally + debounced server sync
+  useEffect(() => {
+    if (!topic || topic.locked || totalPages === 0) return;
+    const completed = totalPages > 1 && currentPageIndex >= totalPages - 1;
+    const resolvedCourseId = courseId || topic.course.code;
+    const lastReadPayload = {
+      courseId: resolvedCourseId,
+      courseCode: topic.course.code,
+      courseTitle: topic.course.title,
+      topicId: topic.id,
+      topicTitle: topic.title,
+      pageIndex: currentPageIndex,
+      totalPages,
+      completed,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      window.localStorage.setItem(LAST_READ_KEY, JSON.stringify(lastReadPayload));
+      if (completed) {
+        const rawCompleted = window.localStorage.getItem(COMPLETED_TOPICS_KEY);
+        const list = rawCompleted ? (JSON.parse(rawCompleted) as string[]) : [];
+        if (!list.includes(topic.id)) {
+          window.localStorage.setItem(
+            COMPLETED_TOPICS_KEY,
+            JSON.stringify([...list, topic.id].slice(-300))
+          );
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const timer = window.setTimeout(() => {
+      void fetch('/api/courses/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reading', lastRead: lastReadPayload }),
+      }).catch(() => {
+        // ignore offline / unauth
+      });
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [courseId, currentPageIndex, topic, totalPages]);
+
+  const recordWeakSpot = (payload: {
+    id: string;
+    question: string;
+    options: string[];
+    answer: number;
+    why: string;
+    correct: boolean;
+  }) => {
+    if (!topic) return;
+    // Update local weak-spot list immediately so Courses tab reflects even signed-out practice
+    try {
+      const raw = window.localStorage.getItem(WEAK_SPOTS_KEY);
+      const list = raw
+        ? (JSON.parse(raw) as Array<{
+            id: string;
+            courseCode: string;
+            topicId: string;
+            topicTitle: string;
+            question: string;
+            options: string[];
+            answer: number;
+            why: string;
+            misses: number;
+            streak: number;
+            nextReviewAt: string;
+          }>)
+        : [];
+      const idx = list.findIndex((item) => item.id === payload.id);
+      if (payload.correct) {
+        if (idx >= 0) {
+          const nextStreak = list[idx].streak + 1;
+          if (nextStreak >= 3) {
+            list.splice(idx, 1);
+          } else {
+            const delayMs = nextStreak === 1 ? 3 * 86400000 : 7 * 86400000;
+            list[idx] = {
+              ...list[idx],
+              streak: nextStreak,
+              nextReviewAt: new Date(Date.now() + delayMs).toISOString(),
+            };
+          }
+        }
+      } else {
+        const entry = {
+          id: payload.id,
+          courseCode: topic.course.code,
+          topicId: topic.id,
+          topicTitle: topic.title,
+          question: payload.question,
+          options: payload.options,
+          answer: payload.answer,
+          why: payload.why,
+          misses: idx >= 0 ? list[idx].misses + 1 : 1,
+          streak: 0,
+          nextReviewAt: new Date(Date.now() + 4 * 3600000).toISOString(),
+        };
+        if (idx >= 0) list[idx] = entry;
+        else list.unshift(entry);
+      }
+      window.localStorage.setItem(WEAK_SPOTS_KEY, JSON.stringify(list.slice(0, 40)));
+    } catch {
+      // ignore storage errors
+    }
+
+    void fetch('/api/courses/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'weakSpot',
+        id: payload.id,
+        courseCode: topic.course.code,
+        topicId: topic.id,
+        topicTitle: topic.title,
+        question: payload.question,
+        options: payload.options,
+        answer: payload.answer,
+        why: payload.why,
+        correct: payload.correct,
+      }),
+    }).catch(() => {
+      // ignore offline / unauth
+    });
+  };
+
+  const pingConfusionRadar = () => {
+    if (!topic) return;
+    void fetch('/api/courses/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'confusion', topicId: topic.id }),
+    }).catch(() => {
+      // silent anonymous telemetry
+    });
+  };
 
   const stopAudio = () => {
     speechRef.current?.stop();
@@ -472,6 +647,15 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
                 </span>
               </>
             )}
+            {isOfflineCopy && (
+              <>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--accent-violet)]">
+                  <WifiOff className="h-3 w-3" strokeWidth={2.2} />
+                  Saved offline
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -544,8 +728,19 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
               courseCode={topic.course.code}
               topicTitle={topic.title}
               onAskAboutText={(prompt) => {
+                pingConfusionRadar();
                 setAskPrompt(prompt);
                 setShowAsk(true);
+              }}
+              onMicroCheckResult={(data, isCorrect) => {
+                recordWeakSpot({
+                  id: `${topic.id}:mc:${data.question.slice(0, 32)}`,
+                  question: data.question,
+                  options: data.options,
+                  answer: data.answer,
+                  why: data.why,
+                  correct: isCorrect,
+                });
               }}
             />
           </article>
@@ -553,7 +748,19 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
 
         {/* Practice Quiz Page */}
         {currentPage?.type === 'quiz' && currentPage.quiz && (
-          <QuizPage questions={currentPage.quiz} />
+          <QuizPage
+            questions={currentPage.quiz}
+            onAnswer={(qIndex, item, isCorrect) => {
+              recordWeakSpot({
+                id: `${topic.id}:q:${qIndex}`,
+                question: item.question,
+                options: item.options,
+                answer: item.answer,
+                why: item.why ?? '',
+                correct: isCorrect,
+              });
+            }}
+          />
         )}
 
         {/* Sources Page */}
@@ -640,6 +847,7 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
           <button
             type="button"
             onClick={() => {
+              pingConfusionRadar();
               setAskPrompt(undefined);
               setShowAsk(true);
             }}

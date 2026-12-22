@@ -7,9 +7,10 @@ import type { QuizItem } from '@/lib/reader/paginateTopic';
 interface QuizPageProps {
   questions: QuizItem[];
   isDarkMode?: boolean;
+  onAnswer?: (qIndex: number, item: QuizItem, isCorrect: boolean) => void;
 }
 
-export function QuizPage({ questions }: QuizPageProps) {
+export function QuizPage({ questions, onAnswer }: QuizPageProps) {
   const [selected, setSelected] = useState<Record<number, number>>({});
 
   const answeredCount = Object.keys(selected).length;
@@ -22,6 +23,10 @@ export function QuizPage({ questions }: QuizPageProps) {
   const handleSelect = (qIndex: number, optIndex: number) => {
     if (selected[qIndex] !== undefined) return;
     setSelected((prev) => ({ ...prev, [qIndex]: optIndex }));
+    const item = questions[qIndex];
+    if (item && onAnswer) {
+      onAnswer(qIndex, item, optIndex === item.answer);
+    }
   };
 
   return (

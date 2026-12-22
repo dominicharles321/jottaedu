@@ -45,6 +45,13 @@ interface Topic {
   verifiedBy: string | null;
   version: number;
   sizeBytes: number;
+  confusionCount?: number;
+}
+
+interface SchoolOption {
+  id: string;
+  shortName: string;
+  name: string;
 }
 
 interface Course {
@@ -55,6 +62,9 @@ interface Course {
   level: string;
   subjectType: string;
   isNational: boolean;
+  schoolId?: string | null;
+  school?: SchoolOption | null;
+  department?: string;
   specialInstructions: string | null;
   topics: Topic[];
 }
@@ -70,6 +80,7 @@ interface ContentAiTabProps {
 
 export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [courses, setCourses] = useState<Course[]>([]);
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [courseId, setCourseId] = useState('');
   const [topicId, setTopicId] = useState('');
   const [title, setTitle] = useState('');
@@ -85,6 +96,13 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [courseCode, setCourseCode] = useState('');
   const [courseTitle, setCourseTitle] = useState('');
   const [courseDescription, setCourseDescription] = useState('');
+  const [newCourseSchoolId, setNewCourseSchoolId] = useState('');
+  const [newCourseDept, setNewCourseDept] = useState('');
+  const [newCourseLevel, setNewCourseLevel] = useState<'L100' | 'L200' | 'L300' | 'L400'>('L100');
+  const [assignSchoolId, setAssignSchoolId] = useState('');
+  const [assignDept, setAssignDept] = useState('');
+  const [assignLevel, setAssignLevel] = useState<'L100' | 'L200' | 'L300' | 'L400'>('L100');
+  const [savingAssignment, setSavingAssignment] = useState(false);
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -137,9 +155,14 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     setError('');
     try {
       const response = await fetch('/api/admin/content', { cache: 'no-store' });
-      const result = (await response.json()) as { courses?: Course[]; error?: string };
+      const result = (await response.json()) as {
+        courses?: Course[];
+        schools?: SchoolOption[];
+        error?: string;
+      };
       if (!response.ok || !result.courses) throw new Error(result.error ?? 'Could not load course content.');
       setCourses(result.courses);
+      if (result.schools) setSchools(result.schools);
       setCourseId((current) => current || result.courses?.[0]?.id || '');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load course content.');
@@ -151,6 +174,21 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   useEffect(() => {
     void loadCourses();
   }, [loadCourses]);
+
+  useEffect(() => {
+    if (!selectedCourse) {
+      setAssignSchoolId('');
+      setAssignDept('');
+      setAssignLevel('L100');
+      return;
+    }
+    setAssignSchoolId(selectedCourse.isNational ? '' : selectedCourse.schoolId ?? '');
+    setAssignDept(selectedCourse.department ?? '');
+    const lvl = selectedCourse.level;
+    setAssignLevel(
+      lvl === 'L200' || lvl === 'L300' || lvl === 'L400' ? lvl : 'L100'
+    );
+  }, [selectedCourse]);
 
   useEffect(() => {
     if (!selectedTopic) {
@@ -252,6 +290,10 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           code: courseCode,
           title: courseTitle,
           description: courseDescription,
+          level: newCourseLevel,
+          isNational: !newCourseSchoolId,
+          schoolId: newCourseSchoolId || null,
+          department: newCourseDept.trim(),
         }),
       });
       const result = (await response.json()) as { course?: Course; error?: string };
@@ -262,12 +304,49 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       setCourseCode('');
       setCourseTitle('');
       setCourseDescription('');
+      setNewCourseSchoolId('');
+      setNewCourseDept('');
+      setNewCourseLevel('L100');
       setShowCourseForm(false);
       setMessage(`Course ${result.course.code} created.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create the course.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveCourseAssignment = async () => {
+    if (!selectedCourse) return;
+    setSavingAssignment(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/content', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'COURSE',
+          courseId: selectedCourse.id,
+          isNational: !assignSchoolId,
+          schoolId: assignSchoolId || null,
+          department: assignDept.trim(),
+          level: assignLevel,
+        }),
+      });
+      const result = (await response.json()) as { course?: Course; error?: string };
+      if (!response.ok || !result.course) {
+        throw new Error(result.error ?? 'Could not save school & department assignment.');
+      }
+      await loadCourses();
+      const targetLabel = !assignSchoolId
+        ? 'All Universities (National)'
+        : `${result.course.school?.shortName ?? 'Selected school'}${assignDept.trim() ? ` · ${assignDept.trim()}` : ''}`;
+      setMessage(`${selectedCourse.code} assigned to ${targetLabel} (${assignLevel.replace(/^L/, '')}L).`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save assignment.');
+    } finally {
+      setSavingAssignment(false);
     }
   };
 
@@ -395,8 +474,9 @@ labels:
       <section className={`rounded-2xl border p-4 ${palette.surface}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="font-heading text-base font-bold">Course library</h2>
-            <p className={`mt-1 text-xs ${palette.secondary}`}>Choose a course and edit an existing topic or start a new draft.</p>
+            <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 1 · Course &amp; School</p>
+            <h2 className="mt-0.5 font-heading text-base font-bold">Course library</h2>
+            <p className={`mt-1 text-xs ${palette.secondary}`}>Pick a course, assign it to a school &amp; department (or keep it open for all schools), then choose or add a topic.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -419,15 +499,39 @@ labels:
           <form onSubmit={createCourse} className={`mt-4 grid gap-3 rounded-xl border p-3 sm:grid-cols-2 ${palette.control}`}>
             <label className={`text-xs font-semibold ${palette.secondary}`}>
               Course code
-              <input required maxLength={40} value={courseCode} onChange={(event) => setCourseCode(event.target.value.toUpperCase())} className={fieldClass} />
+              <input required maxLength={40} value={courseCode} onChange={(event) => setCourseCode(event.target.value.toUpperCase())} placeholder="e.g. MEE 202" className={fieldClass} />
             </label>
             <label className={`text-xs font-semibold ${palette.secondary}`}>
               Course title
-              <input required maxLength={200} value={courseTitle} onChange={(event) => setCourseTitle(event.target.value)} className={fieldClass} />
+              <input required maxLength={200} value={courseTitle} onChange={(event) => setCourseTitle(event.target.value)} placeholder="e.g. Strength of Materials" className={fieldClass} />
             </label>
-            <label className={`text-xs font-semibold sm:col-span-2 ${palette.secondary}`}>
-              Description
-              <input maxLength={2000} value={courseDescription} onChange={(event) => setCourseDescription(event.target.value)} className={fieldClass} />
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              School
+              <select value={newCourseSchoolId} onChange={(event) => setNewCourseSchoolId(event.target.value)} className={fieldClass}>
+                <option value="">All Universities (National)</option>
+                {schools.map((school) => (
+                  <option key={school.id} value={school.id}>
+                    {school.shortName} — {school.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Department (optional)
+              <input maxLength={120} value={newCourseDept} onChange={(event) => setNewCourseDept(event.target.value)} placeholder="e.g. Nursing Science, Mechanical Eng." className={fieldClass} />
+            </label>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Level
+              <select value={newCourseLevel} onChange={(event) => setNewCourseLevel(event.target.value as 'L100' | 'L200' | 'L300' | 'L400')} className={fieldClass}>
+                <option value="L100">100 Level</option>
+                <option value="L200">200 Level</option>
+                <option value="L300">300 Level</option>
+                <option value="L400">400 Level</option>
+              </select>
+            </label>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Short description
+              <input maxLength={2000} value={courseDescription} onChange={(event) => setCourseDescription(event.target.value)} placeholder="What this course covers" className={fieldClass} />
             </label>
             <button type="submit" disabled={saving} className={`rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-60 sm:col-span-2 sm:justify-self-end ${palette.button}`}>
               {saving ? 'Creating…' : 'Create course'}
@@ -455,7 +559,11 @@ labels:
               className={fieldClass}
             >
               <option value="">Choose course</option>
-              {courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}
+              {courses.map((course) => (
+                <option key={course.id} value={course.id}>
+                  {course.code} — {course.title} ({course.isNational ? 'All Schools' : course.school?.shortName ?? 'School'})
+                </option>
+              ))}
             </select>
           </label>
           <label className={`text-xs font-semibold ${palette.secondary}`}>
@@ -480,19 +588,58 @@ labels:
               <option value="">New topic</option>
               {selectedCourse?.topics.map((topic) => (
                 <option key={topic.id} value={topic.id}>
-                  {topic.chapter} · {topic.title} ({topic.status})
+                  {topic.chapter} · {topic.title} ({topic.status}){topic.confusionCount ? ` · ${topic.confusionCount} asks` : ''}
                 </option>
               ))}
             </select>
           </label>
         </div>
+
+        {/* School / Department / Level assignment for selected course */}
+        {selectedCourse && (
+          <div className={`mt-4 grid gap-3 rounded-xl border p-3 sm:grid-cols-[1.2fr_1.2fr_0.8fr_auto] sm:items-end ${palette.control}`}>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Assigned school
+              <select value={assignSchoolId} onChange={(e) => setAssignSchoolId(e.target.value)} className={fieldClass}>
+                <option value="">All Universities (National)</option>
+                {schools.map((school) => (
+                  <option key={school.id} value={school.id}>
+                    {school.shortName} — {school.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Department
+              <input maxLength={120} value={assignDept} onChange={(e) => setAssignDept(e.target.value)} placeholder="e.g. Nursing, Engineering" className={fieldClass} />
+            </label>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Level
+              <select value={assignLevel} onChange={(e) => setAssignLevel(e.target.value as 'L100' | 'L200' | 'L300' | 'L400')} className={fieldClass}>
+                <option value="L100">100L</option>
+                <option value="L200">200L</option>
+                <option value="L300">300L</option>
+                <option value="L400">400L</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={savingAssignment}
+              onClick={() => void saveCourseAssignment()}
+              className={`min-h-[42px] rounded-xl px-3.5 text-xs font-bold disabled:opacity-60 ${palette.button}`}
+            >
+              {savingAssignment ? 'Saving…' : 'Save School/Dept'}
+            </button>
+          </div>
+        )}
       </section>
 
       <section className={`rounded-2xl border p-4 ${palette.surface}`}>
         <div className="flex items-center gap-2">
           <FileImage className={`h-5 w-5 ${palette.accent}`} aria-hidden="true" />
           <div>
-            <h2 className="font-heading text-base font-bold">Extract a table of contents</h2>
+            <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 2 · Table of Contents Photo</p>
+            <h2 className="mt-0.5 font-heading text-base font-bold">Extract a table of contents</h2>
             <p className={`mt-0.5 text-xs ${palette.secondary}`}>Upload a clear photo to extract chapter and topic headings.</p>
           </div>
         </div>
@@ -539,7 +686,8 @@ labels:
       <section className={`rounded-2xl border p-4 ${palette.surface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-heading text-base font-bold">{selectedTopic ? 'Edit topic' : 'Create topic draft'}</h2>
+            <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 3 · Generate, Preview &amp; Publish</p>
+            <h2 className="mt-0.5 font-heading text-base font-bold">{selectedTopic ? 'Edit topic' : 'Create topic draft'}</h2>
             {selectedTopic && <p className={`mt-1 text-xs ${palette.secondary}`}>Version {selectedTopic.version} · {selectedTopic.sizeBytes.toLocaleString()} bytes · {status}</p>}
           </div>
           <button type="button" onClick={() => void generateDraft()} disabled={generating || !selectedCourse || !chapter.trim() || !title.trim()} className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
@@ -569,13 +717,13 @@ labels:
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <label className={`text-xs font-semibold ${palette.secondary}`}>
-            Subject lens
+            Writing style (optional)
             <select
               value={discipline}
               onChange={(event) => setDiscipline(event.target.value as DisciplineChoice)}
               className={fieldClass}
             >
-              <option value="AUTO">Auto-detect</option>
+              <option value="AUTO">Auto-detect (Recommended)</option>
               <option value="MEDICINE_NURSING">Medicine &amp; Nursing</option>
               <option value="ENGINEERING">Engineering</option>
               <option value="MATHEMATICS">Mathematics &amp; Stats</option>

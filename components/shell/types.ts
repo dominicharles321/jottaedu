@@ -44,6 +44,9 @@ export interface Course {
   meta: string;
   isFree: boolean;
   topicCount: number;
+  isNational?: boolean;
+  schoolShort?: string | null;
+  department?: string;
 }
 
 export interface BlitzCard {
@@ -134,6 +137,8 @@ export interface BootstrapData {
     description: string;
     level: string;
     isNational: boolean;
+    schoolShort?: string | null;
+    department?: string;
     topicCount: number;
     topics: Array<{ isFreePreview: boolean }>;
   }>;

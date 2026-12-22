@@ -64,6 +64,7 @@ export async function GET() {
       db.course.findMany({
         orderBy: { code: 'asc' },
         include: {
+          school: { select: { shortName: true } },
           _count: { select: { topics: { where: { status: 'PUBLISHED' } } } },
           topics: {
             where: { status: 'PUBLISHED' },
@@ -401,10 +402,25 @@ export async function GET() {
       viewerKey
     );
 
+    const courseMetaKeys = courses.map((c) => `course_meta:${c.id}`);
+    const courseMetaRows = courseMetaKeys.length
+      ? await db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
+      : [];
+    const courseDeptMap = new Map<string, string>();
+    for (const row of courseMetaRows) {
+      const id = row.key.replace(/^course_meta:/, '');
+      if (row.value && typeof row.value === 'object' && !Array.isArray(row.value)) {
+        const dept = (row.value as Record<string, unknown>).department;
+        if (typeof dept === 'string') courseDeptMap.set(id, dept);
+      }
+    }
+
     const response = NextResponse.json({
       schools,
-      courses: courses.map(({ _count, ...course }) => ({
+      courses: courses.map(({ _count, school, ...course }) => ({
         ...course,
+        schoolShort: school?.shortName ?? null,
+        department: courseDeptMap.get(course.id) ?? '',
         topicCount: _count.topics,
       })),
       messages: messages.rows.map((message) => {
