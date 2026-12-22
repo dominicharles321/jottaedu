@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { notifyClassmateDm } from '@/lib/notify';
+import { uploadObjectBytes } from '@/lib/objectStorage';
 import { checkAndRecordRateLimit } from '@/lib/security';
 import {
   ALLOWED_AUDIO_BASE_TYPES,
@@ -45,6 +47,7 @@ export async function POST(
       where: { conversationId_userId: { conversationId, userId } },
       select: {
         id: true,
+        user: { select: { profile: { select: { nickname: true } } } },
         conversation: {
           select: {
             id: true,
@@ -111,11 +114,17 @@ export async function POST(
     const buffer = Buffer.from(await audioEntry.arrayBuffer());
     const storedMime = baseMime === 'audio/m4a' || baseMime === 'audio/x-m4a' ? 'audio/mp4' : baseMime;
 
+    const uploaded = await uploadObjectBytes({
+      folder: 'yard-voice',
+      mimeType: storedMime,
+      bytes: buffer,
+    });
+
     const media = await db.yardMedia.create({
       data: {
         userId,
         mimeType: storedMime,
-        dataBase64: buffer.toString('base64'),
+        dataBase64: uploaded.storedValue,
         sizeBytes: buffer.length,
         width: seconds,
         height: null,
@@ -149,6 +158,15 @@ export async function POST(
         data: { lastReadAt: new Date() },
       }),
     ]);
+
+    if (member.conversation.type === 'DM' && member.conversation.members.length > 0) {
+      const senderName = member.user?.profile?.nickname || 'Classmate';
+      void notifyClassmateDm({
+        recipientUserIds: member.conversation.members.map((m) => m.userId),
+        senderName,
+        preview: `Voice note (${seconds}s)`,
+      });
+    }
 
     const createdIso = created.createdAt.toISOString();
     return NextResponse.json(

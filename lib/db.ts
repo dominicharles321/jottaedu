@@ -209,6 +209,7 @@ function createInitialMockStore(): Store {
     dailyUsage: [],
     quizScore: [],
     mistakeReport: [],
+    yardMedia: [],
   };
 }
 

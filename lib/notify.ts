@@ -1,0 +1,253 @@
+import { Prisma } from '@prisma/client';
+import { db } from '@/lib/db';
+import {
+  isWebPushConfigured,
+  sendWebPushNotification,
+  type WebPushSubscriptionRecord,
+} from '@/lib/webPush';
+
+export const NOTIF_INBOX_PREFIX = 'notif_inbox:';
+export const PUSH_SUBS_PREFIX = 'push_subs:';
+
+export interface PersistentInboxItem {
+  id: string;
+  category: 'academic' | 'yard';
+  kind: 'payment' | 'dm' | 'notice';
+  title: string;
+  body: string;
+  createdAt: string;
+  targetTab: 'home' | 'yard' | 'blitz' | 'courses' | 'pass';
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function appendUserInboxNotification(
+  userId: string,
+  item: PersistentInboxItem
+): Promise<void> {
+  const key = `${NOTIF_INBOX_PREFIX}${userId}`;
+  try {
+    const existing = await db.systemSetting.findUnique({
+      where: { key },
+      select: { value: true },
+    });
+    const rawExisting = existing?.value as unknown as { items?: unknown } | null;
+    const current = Array.isArray(rawExisting?.items)
+      ? (rawExisting.items as PersistentInboxItem[])
+      : [];
+    const next = [item, ...current.filter((x) => x.id !== item.id)].slice(0, 25);
+    await db.systemSetting.upsert({
+      where: { key },
+      create: { key, value: { items: next } as unknown as Prisma.InputJsonValue },
+      update: { value: { items: next } as unknown as Prisma.InputJsonValue },
+    });
+  } catch (err) {
+    console.warn('Inbox alert persist skipped:', err);
+  }
+}
+
+export async function readUserInboxNotifications(
+  userId: string
+): Promise<PersistentInboxItem[]> {
+  try {
+    const row = await db.systemSetting.findUnique({
+      where: { key: `${NOTIF_INBOX_PREFIX}${userId}` },
+      select: { value: true },
+    });
+    const raw = (row?.value as { items?: unknown } | null)?.items;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (item): item is PersistentInboxItem =>
+        Boolean(item && typeof item === 'object' && typeof (item as PersistentInboxItem).id === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function sendEmailNotification(params: {
+  to: string;
+  subject: string;
+  text: string;
+}): Promise<boolean> {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const webhookUrl = process.env.EMAIL_WEBHOOK_URL?.trim();
+  const from = process.env.EMAIL_FROM?.trim() || 'Jotta Campus <alerts@jotta.ng>';
+
+  try {
+    if (resendKey) {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [params.to],
+          subject: params.subject,
+          text: params.text,
+          html: `<div style="font-family:sans-serif;line-height:1.6;color:#0F172A"><h2>${escapeHtml(
+            params.subject
+          )}</h2><p>${escapeHtml(params.text)}</p><p style="color:#64748B;font-size:12px">— Jotta Academic</p></div>`,
+        }),
+      });
+      return res.ok;
+    }
+
+    if (webhookUrl) {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, ...params }),
+      });
+      return res.ok;
+    }
+  } catch (err) {
+    console.warn('Email dispatch failed:', err);
+  }
+  return false;
+}
+
+export async function pushNotifyUsers(
+  userIds: string[],
+  payload: { title: string; body: string; url?: string; tag?: string }
+): Promise<void> {
+  if (!isWebPushConfigured() || userIds.length === 0) return;
+
+  const keys = userIds.map((id) => `${PUSH_SUBS_PREFIX}${id}`);
+  try {
+    const rows = await db.systemSetting.findMany({
+      where: { key: { in: keys } },
+      select: { key: true, value: true },
+    });
+
+    for (const row of rows) {
+      const rawVal = row.value as unknown as { subs?: unknown } | null;
+      const subs = Array.isArray(rawVal?.subs)
+        ? (rawVal.subs as WebPushSubscriptionRecord[])
+        : [];
+      if (subs.length === 0) continue;
+
+      const alive: WebPushSubscriptionRecord[] = [];
+      let pruned = false;
+      for (const sub of subs) {
+        try {
+          const res = await sendWebPushNotification(sub, payload);
+          if (res.status === 404 || res.status === 410) {
+            pruned = true;
+          } else {
+            alive.push(sub);
+          }
+        } catch {
+          alive.push(sub);
+        }
+      }
+      if (pruned) {
+        await db.systemSetting
+          .update({
+            where: { key: row.key },
+            data: { value: { subs: alive } as unknown as Prisma.InputJsonValue },
+          })
+          .catch(() => null);
+      }
+    }
+  } catch (err) {
+    console.warn('Web Push dispatch skipped:', err);
+  }
+}
+
+export async function notifyPaymentReview(params: {
+  userId: string;
+  email: string;
+  plan: string;
+  action: 'APPROVE' | 'REJECT';
+  rejectionReason?: string;
+}): Promise<void> {
+  const approved = params.action === 'APPROVE';
+  const title = approved
+    ? 'Semester Pass activated!'
+    : 'Bank transfer review update';
+  const body = approved
+    ? `Your ${params.plan} Jotta Pass is now active. All courses, voice narration, and quizzes are unlocked.`
+    : `Your bank transfer was declined: ${params.rejectionReason || 'Verification details did not match'}.`;
+
+  await Promise.allSettled([
+    appendUserInboxNotification(params.userId, {
+      id: `payment:${params.action}:${Date.now()}`,
+      category: 'academic',
+      kind: 'payment',
+      title,
+      body,
+      createdAt: new Date().toISOString(),
+      targetTab: approved ? 'courses' : 'home',
+    }),
+    sendEmailNotification({ to: params.email, subject: `Jotta: ${title}`, text: body }),
+    pushNotifyUsers([params.userId], { title, body, url: '/?tab=pass', tag: 'jotta-payment' }),
+  ]);
+}
+
+export async function notifyClassmateDm(params: {
+  recipientUserIds: string[];
+  senderName: string;
+  preview: string;
+}): Promise<void> {
+  if (params.recipientUserIds.length === 0) return;
+  const title = `@${params.senderName} sent you a message`;
+  const body = params.preview.slice(0, 120);
+
+  await Promise.allSettled([
+    pushNotifyUsers(params.recipientUserIds, {
+      title,
+      body,
+      url: '/?tab=yard',
+      tag: 'jotta-dm',
+    }),
+  ]);
+}
+
+export async function notifyPinnedAcademicNotice(params: {
+  schoolShort: string;
+  category: string;
+  title: string;
+  summary: string;
+}): Promise<void> {
+  if (params.category !== 'EXAM' && params.category !== 'DEADLINE') return;
+  try {
+    const profiles = await db.profile.findMany({
+      where:
+        params.schoolShort !== 'ALL'
+          ? { school: { shortName: params.schoolShort } }
+          : undefined,
+      select: {
+        userId: true,
+        user: { select: { email: true } },
+      },
+      take: 150,
+    });
+    if (profiles.length === 0) return;
+
+    const userIds = profiles.map((p) => p.userId);
+    const title = `[${params.category}] ${params.title}`;
+    const body = params.summary.slice(0, 180);
+
+    await Promise.allSettled([
+      pushNotifyUsers(userIds, { title, body, url: '/?tab=home', tag: 'jotta-notice' }),
+      // Email up to 25 recent active recipients if email provider is configured
+      ...(process.env.RESEND_API_KEY || process.env.EMAIL_WEBHOOK_URL
+        ? profiles.slice(0, 25).map((p) =>
+            p.user?.email
+              ? sendEmailNotification({ to: p.user.email, subject: `Jotta Notice: ${title}`, text: body })
+              : Promise.resolve(false)
+          )
+        : []),
+    ]);
+  } catch (err) {
+    console.warn('Pinned notice broadcast skipped:', err);
+  }
+}

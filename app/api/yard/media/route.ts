@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { uploadObjectBytes } from '@/lib/objectStorage';
 import { checkAndRecordRateLimit, isMissingSchemaError } from '@/lib/security';
 import {
   ALLOWED_YARD_IMAGE_TYPES,
@@ -73,11 +74,17 @@ export async function POST(req: Request) {
     const width = Number.isInteger(rawWidth) && rawWidth > 0 && rawWidth <= 4096 ? rawWidth : null;
     const height = Number.isInteger(rawHeight) && rawHeight > 0 && rawHeight <= 4096 ? rawHeight : null;
 
+    const uploaded = await uploadObjectBytes({
+      folder: 'yard-images',
+      mimeType: detectedMime,
+      bytes: buffer,
+    });
+
     const media = await db.yardMedia.create({
       data: {
         userId,
         mimeType: detectedMime,
-        dataBase64: buffer.toString('base64'),
+        dataBase64: uploaded.storedValue,
         sizeBytes: buffer.length,
         width,
         height,
@@ -91,6 +98,7 @@ export async function POST(req: Request) {
         imageUrl: `/api/yard/media/${media.id}`,
         mimeType: media.mimeType,
         sizeBytes: media.sizeBytes,
+        storageBackend: uploaded.backend,
       },
       { status: 201 }
     );

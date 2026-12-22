@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { shouldAutoHideByReports } from '@/lib/moderation';
 import { checkAndRecordRateLimit, isMissingSchemaError, sanitizePlainText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
@@ -48,6 +49,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'You have submitted too many reports recently.' }, { status: 429 });
     }
 
+    const existing = await db.contentReport.findFirst({
+      where: {
+        reporterId: userId,
+        targetType: targetType as TargetType,
+        targetId,
+      },
+      select: { id: true, status: true },
+    });
+    if (existing) {
+      return NextResponse.json(
+        { error: 'You have already reported this content.', report: existing },
+        { status: 409 }
+      );
+    }
+
     const report = await db.contentReport.create({
       data: {
         reporterId: userId,
@@ -58,7 +74,33 @@ export async function POST(request: Request) {
       },
       select: { id: true, status: true },
     });
-    return NextResponse.json({ report }, { status: 201 });
+
+    const openReports = await db.contentReport.findMany({
+      where: {
+        targetType: targetType as TargetType,
+        targetId,
+        status: 'OPEN',
+      },
+      select: { reporterId: true },
+    });
+    const distinctReporters = new Set(openReports.map((r) => r.reporterId)).size;
+    let autoHidden = false;
+
+    if (shouldAutoHideByReports(distinctReporters)) {
+      if (targetType === 'YARD_MESSAGE') {
+        await db.yardMessage
+          .updateMany({ where: { id: targetId }, data: { isDeleted: true } })
+          .catch(() => null);
+        autoHidden = true;
+      } else if (targetType === 'CHAT_MESSAGE') {
+        await db.chatMessage
+          .updateMany({ where: { id: targetId }, data: { isDeleted: true, deletedBy: 'AUTO_MODERATION' } })
+          .catch(() => null);
+        autoHidden = true;
+      }
+    }
+
+    return NextResponse.json({ report, autoHidden }, { status: 201 });
   } catch (error) {
     if (isMissingSchemaError(error)) {
       return NextResponse.json({ error: 'Database migration required.' }, { status: 503 });

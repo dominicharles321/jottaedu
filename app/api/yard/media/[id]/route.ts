@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { readStoredMediaBytes } from '@/lib/objectStorage';
 import { isMissingSchemaError } from '@/lib/security';
 import { ALLOWED_YARD_IMAGE_TYPES } from '@/lib/yardMedia';
 
@@ -34,8 +35,12 @@ export async function GET(
       return NextResponse.json({ error: 'Image removed.' }, { status: 404 });
     }
 
-    const bytes = Buffer.from(media.dataBase64, 'base64');
-    return new NextResponse(bytes, {
+    const bytes = await readStoredMediaBytes(media.dataBase64);
+    if (!bytes) {
+      return NextResponse.json({ error: 'Image not found in storage.' }, { status: 404 });
+    }
+
+    return new NextResponse(new Uint8Array(bytes), {
       status: 200,
       headers: {
         'Content-Type': media.mimeType,

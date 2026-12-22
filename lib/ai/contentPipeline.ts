@@ -386,3 +386,70 @@ export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicD
   });
   return parseDraft(response, 'GEMINI', discipline);
 }
+
+const DIAGRAM_RESPONSE_FORMAT = {
+  type: 'text' as const,
+  mime_type: 'application/json' as const,
+  schema: {
+    type: 'object' as const,
+    properties: {
+      svg: { type: 'string' as const },
+    },
+    required: ['svg'],
+  },
+};
+
+export async function generateTopicDiagramSvg(input: {
+  courseCode: string;
+  courseTitle: string;
+  chapter?: string;
+  topicTitle: string;
+  existingContent?: string;
+}): Promise<{ svgBlock: string; provider: 'GEMINI' }> {
+  const snippet = (input.existingContent ?? '').replace(/```svg[\s\S]*?```/gi, '').trim().slice(0, 1800);
+  const prompt = `Create ONE crisp, university textbook-grade multi-color educational SVG diagram for this Jotta note.
+Course: ${input.courseCode} — ${input.courseTitle}
+${input.chapter ? `Chapter: ${input.chapter}` : ''}
+Topic: ${input.topicTitle}
+${snippet ? `Existing note excerpt for accuracy:\n${snippet}` : ''}
+
+STRICT SVG DESIGN & VALIDITY RULES:
+1. Must be a single <svg viewBox="0 0 600 340" xmlns="http://www.w3.org/2000/svg">...</svg> element.
+2. Soft rounded light canvas (#F8FAFC fill with subtle #CBD5E1 border), crisp educational colours (#0284C7 blue/cyan, #7C3AED violet, #059669 emerald, #D97706 amber, #DC2626 rose), clear geometry/paths/arrows/curves/labeled parts, font-family="sans-serif", legible labels (font-size 11–14), title at top, and brief legend at bottom.
+3. NO blank lines inside the SVG. Escape any ampersand in labels as &amp;.
+4. NO <script>, NO event handlers (onload/onclick), NO foreignObject, NO external image URLs.
+5. Return ONLY valid JSON: {"svg":"<svg viewBox=\\"0 0 600 340\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>"}.`;
+
+  const response = await generateAiAnswer(prompt, undefined, {
+    thinkingLevel: 'low',
+    responseFormat: DIAGRAM_RESPONSE_FORMAT,
+  });
+
+  const parsed = extractJsonValue(response);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Gemini returned an invalid diagram payload.');
+  }
+  const rawSvg = typeof (parsed as { svg?: unknown }).svg === 'string' ? (parsed as { svg: string }).svg : '';
+  const match = rawSvg.match(/<svg[\s\S]*<\/svg>/i);
+  if (!match) {
+    throw new Error('Gemini did not return a complete SVG diagram.');
+  }
+
+  let svg = match[0]
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .join('\n');
+
+  if (!/xmlns\s*=/i.test(svg)) {
+    svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+
+  return {
+    svgBlock: `\`\`\`svg\n${svg}\n\`\`\``,
+    provider: 'GEMINI',
+  };
+}

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { db } from '@/lib/db';
+import { uploadObjectBytes } from '@/lib/objectStorage';
 import { checkAndRecordRateLimit, isMissingSchemaError } from '@/lib/security';
 import { detectImageMimeFromBytes } from '@/lib/yardMedia';
 
@@ -18,7 +19,6 @@ const MAX_ADMIN_DIAGRAM_BYTES = 1500 * 1024; // 1.5 MB
 function detectDiagramMimeFromBytes(bytes: Uint8Array): string | null {
   const detected = detectImageMimeFromBytes(bytes);
   if (detected) return detected;
-  // GIF87a / GIF89a: 47 49 46 38 (37|39) 61
   if (
     bytes.length >= 6 &&
     bytes[0] === 0x47 &&
@@ -103,12 +103,18 @@ export async function POST(request: Request) {
       );
     }
 
+    const uploaded = await uploadObjectBytes({
+      folder: 'admin-diagrams',
+      mimeType: detectedMime,
+      bytes: buffer,
+    });
+
     const media = await db.$transaction(async (tx) => {
       const created = await tx.yardMedia.create({
         data: {
           userId: ownerUserId,
           mimeType: detectedMime,
-          dataBase64: buffer.toString('base64'),
+          dataBase64: uploaded.storedValue,
           sizeBytes: buffer.length,
           width,
           height,
@@ -123,6 +129,7 @@ export async function POST(request: Request) {
             uploadedBy: admin.email,
             mimeType: created.mimeType,
             sizeBytes: created.sizeBytes,
+            storageBackend: uploaded.backend,
             createdAt: new Date().toISOString(),
           },
         },
@@ -134,6 +141,7 @@ export async function POST(request: Request) {
     await logAdminAction(admin.email, 'ADMIN_DIAGRAM_UPLOADED', media.id, {
       mimeType: media.mimeType,
       sizeBytes: media.sizeBytes,
+      storageBackend: uploaded.backend,
     });
 
     return NextResponse.json(

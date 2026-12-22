@@ -6,6 +6,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { BLITZ_POINTS_PER_CORRECT } from '@/lib/blitzConstants';
 import { getJottaDayKey } from '@/lib/jottaDay';
+import { readUserInboxNotifications } from '@/lib/notify';
 import { checkAndRecordRateLimit, formatRelativeTime } from '@/lib/security';
 import { formatMessagePreview } from '@/lib/yard/chatFormat';
 import { notifReadSettingKey } from '@/lib/yard/postMeta';
@@ -15,13 +16,13 @@ export const dynamic = 'force-dynamic';
 interface ServerNotification {
   id: string;
   category: 'academic' | 'yard';
-  kind: 'dm' | 'reply' | 'notice' | 'blitz';
+  kind: 'dm' | 'reply' | 'notice' | 'blitz' | 'payment';
   title: string;
   body: string;
   time: string;
   createdAt: string;
   read: boolean;
-  targetTab: 'home' | 'yard' | 'blitz' | 'courses';
+  targetTab: 'home' | 'yard' | 'blitz' | 'courses' | 'pass';
   targetPostId?: string;
 }
 
@@ -36,12 +37,15 @@ export async function GET() {
   try {
     const session = await getServerSession(authOptions);
     const userId = session?.user?.id ?? null;
+    const dayKey = getJottaDayKey();
 
     let schoolShort: string | null = null;
     let readSet = new Set<string>();
+    let dbPlayedTodayCount: number | null = null;
+    let inboxItems: Awaited<ReturnType<typeof readUserInboxNotifications>> = [];
 
     if (userId) {
-      const [profile, readSetting] = await Promise.all([
+      const [profile, readSetting, attemptCount, persistedInbox] = await Promise.all([
         db.profile.findUnique({
           where: { userId },
           select: { school: { select: { shortName: true } } },
@@ -50,32 +54,54 @@ export async function GET() {
           where: { key: notifReadSettingKey(userId) },
           select: { value: true },
         }),
+        db.blitzAttempt.count({ where: { userId, dayKey } }).catch(() => 0),
+        readUserInboxNotifications(userId),
       ]);
       schoolShort = profile?.school?.shortName ?? null;
       readSet = new Set(parseReadIds(readSetting?.value));
+      dbPlayedTodayCount = attemptCount;
+      inboxItems = persistedInbox;
     }
 
     const items: Array<ServerNotification & { sortMs: number }> = [];
 
-    // 1. Live Fact or Cap daily card reminder (accurate backend points constant!)
-    const dayKey = getJottaDayKey();
-    let playedTodayCount = 0;
-    const blitzCookie = cookies().get('jotta_blitz')?.value;
-    if (blitzCookie) {
-      try {
-        const parsed: unknown = JSON.parse(blitzCookie);
-        if (
-          parsed &&
-          typeof parsed === 'object' &&
-          'dayKey' in parsed &&
-          parsed.dayKey === dayKey &&
-          'playedIds' in parsed &&
-          Array.isArray(parsed.playedIds)
-        ) {
-          playedTodayCount = parsed.playedIds.filter((id): id is string => typeof id === 'string').length;
+    for (const inbox of inboxItems) {
+      const createdAtDate = new Date(inbox.createdAt);
+      const sortMs = Number.isFinite(createdAtDate.getTime()) ? createdAtDate.getTime() : Date.now();
+      items.push({
+        id: inbox.id,
+        category: inbox.category,
+        kind: inbox.kind,
+        title: inbox.title,
+        body: inbox.body,
+        time: formatRelativeTime(createdAtDate),
+        createdAt: inbox.createdAt,
+        read: readSet.has(inbox.id),
+        targetTab: inbox.targetTab,
+        sortMs,
+      });
+    }
+
+    // 1. Live Fact or Cap daily card reminder (DB-backed when signed in)
+    let playedTodayCount = dbPlayedTodayCount ?? 0;
+    if (dbPlayedTodayCount === null) {
+      const blitzCookie = cookies().get('jotta_blitz')?.value;
+      if (blitzCookie) {
+        try {
+          const parsed: unknown = JSON.parse(blitzCookie);
+          if (
+            parsed &&
+            typeof parsed === 'object' &&
+            'dayKey' in parsed &&
+            parsed.dayKey === dayKey &&
+            'playedIds' in parsed &&
+            Array.isArray(parsed.playedIds)
+          ) {
+            playedTodayCount = parsed.playedIds.filter((id): id is string => typeof id === 'string').length;
+          }
+        } catch {
+          // ignore malformed cookie
         }
-      } catch {
-        // ignore malformed cookie
       }
     }
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { readStoredMediaBytes } from '@/lib/objectStorage';
 import { ALLOWED_AUDIO_BASE_TYPES } from '@/lib/yard/chatFormat';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,6 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid voice note ID.' }, { status: 400 });
     }
 
-    // Verify viewer belongs to this exact conversation
     const member = await db.conversationMember.findUnique({
       where: { conversationId_userId: { conversationId, userId } },
       select: { id: true },
@@ -32,7 +32,6 @@ export async function GET(
       return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
     }
 
-    // Verify this mediaId actually belongs to a non-deleted message in this conversation
     const linked = await db.chatMessage.findFirst({
       where: {
         conversationId,
@@ -53,8 +52,12 @@ export async function GET(
       return NextResponse.json({ error: 'Voice note not found.' }, { status: 404 });
     }
 
-    const bytes = Buffer.from(media.dataBase64, 'base64');
-    return new NextResponse(bytes, {
+    const bytes = await readStoredMediaBytes(media.dataBase64);
+    if (!bytes) {
+      return NextResponse.json({ error: 'Voice note not found in storage.' }, { status: 404 });
+    }
+
+    return new NextResponse(new Uint8Array(bytes), {
       status: 200,
       headers: {
         'Content-Type': media.mimeType,

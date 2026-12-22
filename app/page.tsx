@@ -402,6 +402,7 @@ export default function HomePage() {
   const [copiedResult, setCopiedResult] = useState(false);
   const [blitzWarning, setBlitzWarning] = useState('');
   const [blitzSubmitting, setBlitzSubmitting] = useState(false);
+  const [blitzAwardedPoints, setBlitzAwardedPoints] = useState(0);
 
   // Campus Yard Chat state
   const [yardFilter, setYardFilter] = useState<'all' | 'myschool' | 'hot'>('all');
@@ -995,6 +996,7 @@ export default function HomePage() {
         if (result.correct) setShieldPercent((p) => Math.min(100, p + 2));
       }
       if (pointsAwarded > 0) {
+        setBlitzAwardedPoints((prev) => prev + pointsAwarded);
         setSchools((current) =>
           current.map((school) =>
             school.short === targetSchoolShort
@@ -1716,6 +1718,8 @@ export default function HomePage() {
               shieldPercent={shieldPercent}
               resetCountdown={resetCountdown}
               copiedResult={copiedResult}
+              schoolPointsAwarded={blitzAwardedPoints}
+              canScoreForSchool={Boolean(currentUser?.profile)}
               onAnswer={(guessFact) => void handleBlitzAnswer(guessFact)}
               onNextCard={nextBlitzCard}
               onCopyResult={() => void copyBlitzResult()}

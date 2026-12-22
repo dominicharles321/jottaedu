@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkAndRecordRateLimit, sanitizePlainText } from '@/lib/security';
+import { notifyClassmateDm } from '@/lib/notify';
 import {
   formatChatTimestamp,
   normalizeReactions,
@@ -205,6 +206,7 @@ export async function POST(
       where: { conversationId_userId: { conversationId, userId } },
       select: {
         id: true,
+        user: { select: { profile: { select: { nickname: true } } } },
         conversation: {
           select: {
             id: true,
@@ -315,6 +317,15 @@ export async function POST(
         data: { lastReadAt: new Date() },
       }),
     ]);
+
+    if (member.conversation.type === 'DM' && member.conversation.members.length > 0) {
+      const senderName = member.user?.profile?.nickname ?? 'Classmate';
+      void notifyClassmateDm({
+        recipientUserIds: member.conversation.members.map((m) => m.userId),
+        senderName,
+        preview: content,
+      });
+    }
 
     return NextResponse.json(
       { message: serializeMessage(created, userId, null) },

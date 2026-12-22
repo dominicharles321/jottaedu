@@ -1,17 +1,29 @@
 'use client';
 
-import { useState } from 'react';
-import { Bell, BookOpen, CheckCheck, Megaphone, MessageCircle, MessageSquare, X, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Bell,
+  BellRing,
+  BookOpen,
+  CheckCheck,
+  CreditCard,
+  LoaderCircle,
+  Megaphone,
+  MessageCircle,
+  MessageSquare,
+  X,
+  Zap,
+} from 'lucide-react';
 
 export interface NotificationItem {
   id: string;
   category: 'academic' | 'yard';
-  kind?: 'dm' | 'reply' | 'notice' | 'blitz';
+  kind?: 'dm' | 'reply' | 'notice' | 'blitz' | 'payment';
   title: string;
   body: string;
   time: string;
   read: boolean;
-  targetTab?: 'home' | 'yard' | 'blitz' | 'courses';
+  targetTab?: 'home' | 'yard' | 'blitz' | 'courses' | 'pass';
   targetPostId?: string;
 }
 
@@ -23,6 +35,17 @@ interface NotificationsDrawerProps {
   onSelectNotification: (item: NotificationItem) => void;
 }
 
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export function NotificationsDrawer({
   open,
   items,
@@ -31,6 +54,131 @@ export function NotificationsDrawer({
   onSelectNotification,
 }: NotificationsDrawerProps) {
   const [filter, setFilter] = useState<'all' | 'academic' | 'yard'>('all');
+  const [pushState, setPushState] = useState<{
+    supported: boolean;
+    configured: boolean;
+    subscribed: boolean;
+    publicKey: string | null;
+    busy: boolean;
+    note: string;
+  }>({
+    supported: false,
+    configured: false,
+    subscribed: false,
+    publicKey: null,
+    busy: false,
+    note: '',
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const supported =
+      typeof window !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      'PushManager' in window &&
+      'Notification' in window;
+
+    if (!supported) {
+      setPushState((prev) => ({ ...prev, supported: false }));
+      return;
+    }
+
+    let active = true;
+    fetch('/api/notifications/subscribe', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: { configured?: boolean; publicKey?: string | null; subscribed?: boolean } | null
+        ) => {
+          if (!active || !data) return;
+          setPushState((prev) => ({
+            ...prev,
+            supported: true,
+            configured: Boolean(data.configured),
+            publicKey: data.publicKey ?? null,
+            subscribed: Boolean(data.subscribed),
+          }));
+        }
+      )
+      .catch(() => null);
+
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  const togglePushAlerts = async () => {
+    if (!pushState.supported || !pushState.configured || !pushState.publicKey || pushState.busy) {
+      return;
+    }
+    setPushState((prev) => ({ ...prev, busy: true, note: '' }));
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const existing = await reg.pushManager.getSubscription();
+
+      if (pushState.subscribed) {
+        if (existing) {
+          const endpoint = existing.endpoint;
+          await existing.unsubscribe();
+          await fetch('/api/notifications/subscribe', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint }),
+          });
+        }
+        setPushState((prev) => ({
+          ...prev,
+          subscribed: false,
+          busy: false,
+          note: 'Push alerts turned off on this device.',
+        }));
+        return;
+      }
+
+      const permission =
+        Notification.permission === 'granted'
+          ? 'granted'
+          : await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setPushState((prev) => ({
+          ...prev,
+          busy: false,
+          note: 'Browser blocked notifications. Enable notifications in site settings.',
+        }));
+        return;
+      }
+
+      const subscription =
+        existing ||
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(pushState.publicKey) as unknown as BufferSource,
+        }));
+
+      const res = await fetch('/api/notifications/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(err?.error || 'Could not enable push alerts.');
+      }
+
+      setPushState((prev) => ({
+        ...prev,
+        subscribed: true,
+        busy: false,
+        note: 'Push alerts enabled for DMs, exam pins & transfers.',
+      }));
+    } catch (cause) {
+      setPushState((prev) => ({
+        ...prev,
+        busy: false,
+        note: cause instanceof Error ? cause.message : 'Could not update push alerts.',
+      }));
+    }
+  };
 
   if (!open) return null;
 
@@ -110,6 +258,36 @@ export function NotificationsDrawer({
           })}
         </div>
 
+        {pushState.supported && pushState.configured && (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-4 py-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-[var(--text-primary)]">
+                {pushState.subscribed ? 'Push alerts active' : 'Get instant phone/browser alerts'}
+              </p>
+              {pushState.note && (
+                <p className="text-[10.5px] text-[var(--text-secondary)]">{pushState.note}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={pushState.busy}
+              onClick={() => void togglePushAlerts()}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-bold disabled:opacity-50 ${
+                pushState.subscribed
+                  ? 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                  : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+              }`}
+            >
+              {pushState.busy ? (
+                <LoaderCircle className="h-3 w-3 animate-spin" />
+              ) : (
+                <BellRing className="h-3 w-3" />
+              )}
+              {pushState.subscribed ? 'Turn off' : 'Enable'}
+            </button>
+          </div>
+        )}
+
         {/* Notification list */}
         <div className="flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto">
           {filtered.length === 0 ? (
@@ -139,6 +317,8 @@ export function NotificationsDrawer({
                 >
                   {item.kind === 'blitz' ? (
                     <Zap className="h-4 w-4" strokeWidth={2.2} />
+                  ) : item.kind === 'payment' ? (
+                    <CreditCard className="h-4 w-4" strokeWidth={2} />
                   ) : item.kind === 'notice' ? (
                     <Megaphone className="h-4 w-4" strokeWidth={2} />
                   ) : item.kind === 'reply' ? (

@@ -5,6 +5,7 @@ import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { db } from '@/lib/db';
 import { isMissingSchemaError, sanitizePlainText } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
+import { notifyPinnedAcademicNotice } from '@/lib/notify';
 
 export const dynamic = 'force-dynamic';
 
@@ -138,6 +139,15 @@ export async function POST(request: Request) {
       category,
       isPinned,
     });
+
+    if (isPinned && (category === 'EXAM' || category === 'DEADLINE')) {
+      void notifyPinnedAcademicNotice({
+        schoolShort: rawSchool,
+        category,
+        title,
+        summary,
+      });
+    }
 
     return NextResponse.json({ update: created }, { status: 201 });
   } catch (error) {

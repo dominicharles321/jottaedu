@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
+import { buildCourseAssessments } from '@/lib/reader/assessments';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
@@ -36,6 +37,8 @@ export async function GET(
               isFreePreview: true,
               verifiedBy: true,
               sizeBytes: true,
+              content: true,
+              gistSummary: true,
             },
           },
         },
@@ -63,8 +66,19 @@ export async function GET(
     const accessCheck = session?.user?.id
       ? await checkUserAccessAndDevice(session.user.id)
       : { hasActivePass: false as const, status: 'NO_PASS' as const };
+
+    const unlockedTopics = course.topics.filter(
+      (topic) => topic.isFreePreview || accessCheck.hasActivePass
+    );
+    const assessments = buildCourseAssessments(unlockedTopics);
+    const sanitizedTopics = course.topics.map(
+      ({ content: _omitContent, gistSummary: _omitGist, ...topic }) => topic
+    );
+
     const response = NextResponse.json({
       ...course,
+      topics: sanitizedTopics,
+      assessments,
       school: course.school
         ? { id: course.school.id, shortName: course.school.shortName, name: course.school.fullName }
         : null,

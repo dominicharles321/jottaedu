@@ -11,7 +11,7 @@ export function invalidateAdminAllowlistCache(): void {
   adminAllowlistCache = null;
 }
 
-export function isAuthorizedAdminEmail(email: string | null | undefined): boolean {
+export function isPrimaryAdminEmail(email: string | null | undefined): boolean {
   if (!email) return false;
   return email.trim().toLowerCase() === SOLE_ADMIN_EMAIL;
 }

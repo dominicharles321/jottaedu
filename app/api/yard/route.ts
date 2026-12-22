@@ -3,11 +3,11 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkTextModeration } from '@/lib/moderation';
 import {
   checkAndRecordRateLimit,
   formatLevelLabel,
   formatRelativeTime,
-  hasDisallowedLinkOrPhone,
   isMissingSchemaError,
   sanitizePlainText,
 } from '@/lib/security';
@@ -398,9 +398,9 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-      if (unique.some((opt) => hasDisallowedLinkOrPhone(opt))) {
+      if (unique.some((opt) => !checkTextModeration(opt).allowed)) {
         return NextResponse.json(
-          { error: 'Links and phone numbers are blocked in poll options.' },
+          { error: 'Links, phone numbers, and prohibited phrases are blocked in poll options.' },
           { status: 400 }
         );
       }
@@ -413,11 +413,14 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    if (content && hasDisallowedLinkOrPhone(content)) {
-      return NextResponse.json(
-        { error: 'Links and phone numbers are blocked to keep scammers out of The Yard.' },
-        { status: 400 }
-      );
+    if (content) {
+      const mod = checkTextModeration(content);
+      if (!mod.allowed) {
+        return NextResponse.json(
+          { error: mod.reason ?? 'This message cannot be published in The Yard.' },
+          { status: 400 }
+        );
+      }
     }
 
     if (typeof parentId === 'string') {

@@ -12,8 +12,10 @@ import {
   ClipboardCheck,
   FileText,
   FolderOpen,
+  Layers,
   Lock,
   Moon,
+  RotateCcw,
   ShieldCheck,
   Sun,
   WifiOff,
@@ -22,6 +24,7 @@ import {
 import BookReader from '@/components/Reader/BookReader';
 import { DeviceLockCard } from '@/components/DeviceLockCard';
 import { useAppTheme } from '@/components/ThemeProvider';
+import { renderInlineText } from '@/lib/reader/inlineText';
 
 interface CourseTopic {
   id: string;
@@ -31,6 +34,28 @@ interface CourseTopic {
   isFreePreview: boolean;
   verifiedBy: string | null;
   sizeBytes: number;
+}
+
+interface ExtractedQuestion {
+  id: string;
+  topicId: string;
+  topicTitle: string;
+  chapter: string;
+  source: 'mcq' | 'check';
+  question: string;
+  options: string[];
+  answer: number;
+  why: string;
+}
+
+interface ExtractedFlashcard {
+  id: string;
+  topicId: string;
+  topicTitle: string;
+  chapter: string;
+  tag: '60s Gist' | 'Simple' | 'Academic' | 'Exam Lens' | 'Key Rule';
+  front: string;
+  back: string;
 }
 
 interface CourseDetails {
@@ -43,6 +68,10 @@ interface CourseDetails {
   school?: { id: string; shortName: string; name: string } | null;
   department?: string;
   topics: CourseTopic[];
+  assessments?: {
+    questions: ExtractedQuestion[];
+    flashcards: ExtractedFlashcard[];
+  };
   hasActivePass: boolean;
   deviceLocked: { movesUsed: number; movesRemaining: number } | null;
 }
@@ -69,6 +98,11 @@ export default function CoursePage() {
   const [offlineTopicIds, setOfflineTopicIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [assessmentMode, setAssessmentMode] = useState<'quiz' | 'flashcards'>('quiz');
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
+  const [flashIndex, setFlashIndex] = useState(0);
+  const [flashFlipped, setFlashFlipped] = useState(false);
 
   useEffect(() => {
     try {
@@ -119,6 +153,10 @@ export default function CoursePage() {
     setSelectedTopicId(null);
     setOpenGistOnLoad(false);
     setLockedTopic(null);
+    setQuizIndex(0);
+    setQuizAnswers({});
+    setFlashIndex(0);
+    setFlashFlipped(false);
     setError('');
 
     const cacheKey = `jotta-course-cache:${courseId}`;
@@ -409,7 +447,7 @@ export default function CoursePage() {
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
-                  className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-bold transition-colors sm:flex-row sm:gap-1.5 sm:text-xs ${
+                  className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[10px] font-bold tracking-tight transition-colors sm:flex-row sm:gap-1.5 sm:text-xs sm:tracking-normal ${
                     active
                       ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -679,51 +717,282 @@ export default function CoursePage() {
                 <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('assessments')}
+              className="jotta-press flex w-full items-center justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-left"
+            >
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]">
+                  <Layers className="h-5 w-5" strokeWidth={2} />
+                </span>
+                <div>
+                  <p className="font-heading text-sm font-bold">Flashcards &amp; CBT Past-Question Drills</p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Revise {course.assessments?.flashcards.length ?? 0} flashcards and{' '}
+                    {course.assessments?.questions.length ?? 0} CBT questions compiled for {course.code}.
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+            </button>
           </div>
         ) : (
-          <section className="space-y-3">
-            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-4 py-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-              Every lesson includes Quick Checks and practice MCQs. Any question you miss is
-              automatically added to your{' '}
-              <span className="font-bold text-[var(--text-primary)]">Weak-Spot Review</span> queue
-              on the Courses tab for spaced revision.
-            </div>
+          <section className="space-y-4">
+            {(() => {
+              const questions = course.assessments?.questions ?? [];
+              const flashcards = course.assessments?.flashcards ?? [];
+              const activeQ = questions[quizIndex];
+              const answeredCount = questions.filter((q) => typeof quizAnswers[q.id] === 'number').length;
+              const correctCount = questions.filter((q) => quizAnswers[q.id] === q.answer).length;
+              const activeCard = flashcards[flashIndex];
 
-            <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-              {course.topics.length === 0 ? (
-                <p className="p-6 text-center text-xs text-[var(--text-secondary)]">
-                  No topic quizzes available yet.
-                </p>
-              ) : (
-                course.topics.map((topic) => {
-                  const canRead = topic.isFreePreview || course.hasActivePass;
-                  return (
+              return (
+                <>
+                  {/* Switcher: CBT Practice Quiz vs Flashcards */}
+                  <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
                     <button
-                      key={topic.id}
                       type="button"
-                      onClick={() => openTopic(topic, false)}
-                      className="jotta-press flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-surface-sub)]"
+                      onClick={() => setAssessmentMode('quiz')}
+                      className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+                        assessmentMode === 'quiz'
+                          ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
-                          {topic.title}
+                      <ClipboardCheck className="h-3.5 w-3.5" />
+                      CBT Practice ({questions.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAssessmentMode('flashcards')}
+                      className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+                        assessmentMode === 'flashcards'
+                          ? 'bg-[var(--accent-violet)] text-white'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      Flashcards ({flashcards.length})
+                    </button>
+                  </div>
+
+                  {assessmentMode === 'quiz' ? (
+                    activeQ ? (
+                      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="rounded-full bg-[var(--accent-cyan-tint)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--accent-cyan)]">
+                            Q{quizIndex + 1} of {questions.length} · {activeQ.topicTitle}
+                          </span>
+                          <div className="flex items-center gap-2 text-xs font-bold tabular-nums text-[var(--text-secondary)]">
+                            <span>
+                              Score: {correctCount}/{answeredCount}
+                            </span>
+                            {answeredCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuizAnswers({});
+                                  setQuizIndex(0);
+                                }}
+                                aria-label="Reset quiz"
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-[11px]"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="mt-3 font-heading text-sm font-bold leading-relaxed text-[var(--text-primary)]">
+                          {renderInlineText(activeQ.question)}
                         </p>
-                        <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                          {topic.chapter} · Practice MCQs &amp; Explain-It-Back
+
+                        <div className="mt-3 space-y-2">
+                          {activeQ.options.map((option, optIdx) => {
+                            const picked = quizAnswers[activeQ.id];
+                            const hasPicked = typeof picked === 'number';
+                            const isPicked = picked === optIdx;
+                            const isCorrectOpt = optIdx === activeQ.answer;
+                            let styleClass =
+                              'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-primary)]';
+                            if (hasPicked) {
+                              if (isCorrectOpt) {
+                                styleClass = 'border-emerald-500/50 bg-emerald-500/12 text-emerald-500';
+                              } else if (isPicked) {
+                                styleClass = 'border-rose-500/50 bg-rose-500/12 text-rose-500';
+                              }
+                            }
+                            return (
+                              <button
+                                key={optIdx}
+                                type="button"
+                                onClick={() =>
+                                  setQuizAnswers((prev) => ({
+                                    ...prev,
+                                    [activeQ.id]: optIdx,
+                                  }))
+                                }
+                                className={`flex w-full items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition-colors ${styleClass}`}
+                              >
+                                <span className="shrink-0 font-mono font-bold">
+                                  {String.fromCharCode(65 + optIdx)}.
+                                </span>
+                                <span className="min-w-0 flex-1">{renderInlineText(option)}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {typeof quizAnswers[activeQ.id] === 'number' && activeQ.why && (
+                          <p className="mt-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                            <strong className="text-[var(--text-primary)]">Explanation: </strong>
+                            {renderInlineText(activeQ.why)}
+                          </p>
+                        )}
+
+                        <div className="mt-4 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            disabled={quizIndex === 0}
+                            onClick={() => setQuizIndex((i) => Math.max(0, i - 1))}
+                            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-2 text-xs font-bold disabled:opacity-40"
+                          >
+                            Previous
+                          </button>
+                          <button
+                            type="button"
+                            disabled={quizIndex >= questions.length - 1}
+                            onClick={() => setQuizIndex((i) => Math.min(questions.length - 1, i + 1))}
+                            className="jotta-btn-cyan rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-40"
+                          >
+                            Next Question
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-center">
+                        <p className="font-heading text-sm font-bold text-[var(--text-primary)]">
+                          {course.hasActivePass
+                            ? 'Open a topic below to take its Quick Checks'
+                            : 'Unlock Semester Pass for full CBT question banks'}
+                        </p>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                          Practice questions from unlocked {course.code} lessons appear here automatically.
                         </p>
                       </div>
-                      {canRead ? (
-                        <span className="shrink-0 rounded-full bg-[var(--accent-cyan-tint)] px-3 py-1 text-[11px] font-bold text-[var(--accent-cyan)]">
-                          Open
-                        </span>
-                      ) : (
-                        <Lock className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                    )
+                  ) : activeCard ? (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setFlashFlipped((f) => !f)}
+                        className="w-full rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-left transition-all"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="rounded-full bg-[var(--accent-violet-tint)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--accent-violet)]">
+                            {activeCard.tag}
+                          </span>
+                          <span className="text-[11px] font-semibold tabular-nums text-[var(--text-muted)]">
+                            Card {flashIndex + 1} of {flashcards.length} · Tap to flip
+                          </span>
+                        </div>
+                        <p className="mt-3 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
+                          {activeCard.topicTitle}
+                        </p>
+                        <div className="mt-3 min-h-[108px]">
+                          {flashFlipped ? (
+                            <p className="text-sm leading-relaxed text-[var(--text-primary)]">
+                              {renderInlineText(activeCard.back)}
+                            </p>
+                          ) : (
+                            <p className="font-heading text-base font-bold leading-snug text-[var(--text-primary)]">
+                              {renderInlineText(activeCard.front)}
+                            </p>
+                          )}
+                        </div>
+                        <p className="mt-3 text-[11px] font-semibold text-[var(--accent-violet)]">
+                          {flashFlipped ? 'Showing Answer — tap to view prompt' : 'Tap card to reveal answer →'}
+                        </p>
+                      </button>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          disabled={flashIndex === 0}
+                          onClick={() => {
+                            setFlashIndex((i) => Math.max(0, i - 1));
+                            setFlashFlipped(false);
+                          }}
+                          className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-bold disabled:opacity-40"
+                        >
+                          Previous Card
+                        </button>
+                        <button
+                          type="button"
+                          disabled={flashIndex >= flashcards.length - 1}
+                          onClick={() => {
+                            setFlashIndex((i) => Math.min(flashcards.length - 1, i + 1));
+                            setFlashFlipped(false);
+                          }}
+                          className="jotta-btn-cyan rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-40"
+                        >
+                          Next Card
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-center text-xs text-[var(--text-secondary)]">
+                      Flashcards build automatically from each unlocked topic&apos;s 60s Gist, Simple, Academic, and Exam Lens takeaways.
+                    </div>
+                  )}
+
+                  <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-4 py-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    Missed questions are saved to your{' '}
+                    <span className="font-bold text-[var(--text-primary)]">Weak-Spot Review</span> queue
+                    on the Courses tab.
+                  </div>
+
+                  <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                    {course.topics.length === 0 ? (
+                      <p className="p-6 text-center text-xs text-[var(--text-secondary)]">
+                        No topic quizzes available yet.
+                      </p>
+                    ) : (
+                      course.topics.map((topic) => {
+                        const canRead = topic.isFreePreview || course.hasActivePass;
+                        return (
+                          <button
+                            key={topic.id}
+                            type="button"
+                            onClick={() => openTopic(topic, false)}
+                            className="jotta-press flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-surface-sub)]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+                                {topic.title}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                                {topic.chapter} · Practice MCQs &amp; Explain-It-Back
+                              </p>
+                            </div>
+                            {canRead ? (
+                              <span className="shrink-0 rounded-full bg-[var(--accent-cyan-tint)] px-3 py-1 text-[11px] font-bold text-[var(--accent-cyan)]">
+                                Open
+                              </span>
+                            ) : (
+                              <Lock className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </section>
         )}
       </div>

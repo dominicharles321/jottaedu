@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { readStoredMediaBytes } from '@/lib/objectStorage';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,6 @@ export async function GET(
   }
 
   try {
-    // Only serve media explicitly tagged as an uploaded admin diagram
     const marker = await db.systemSetting.findUnique({
       where: { key: `admin_diagram:${id}` },
       select: { key: true },
@@ -38,8 +38,12 @@ export async function GET(
       return NextResponse.json({ error: 'Diagram not found.' }, { status: 404 });
     }
 
-    const bytes = Buffer.from(media.dataBase64, 'base64');
-    return new NextResponse(bytes, {
+    const bytes = await readStoredMediaBytes(media.dataBase64);
+    if (!bytes) {
+      return NextResponse.json({ error: 'Diagram not found in storage.' }, { status: 404 });
+    }
+
+    return new NextResponse(new Uint8Array(bytes), {
       status: 200,
       headers: {
         'Content-Type': media.mimeType,

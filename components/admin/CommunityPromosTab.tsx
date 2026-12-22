@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Copy,
   GraduationCap,
+  HardDrive,
   LoaderCircle,
   Megaphone,
   Pause,
@@ -180,6 +181,14 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
 
   // Admin allowlist form state
   const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupReport, setCleanupReport] = useState<{
+    storageBackend: string;
+    scanned: number;
+    orphaned: number;
+    deleted: number;
+    freedBytes: number;
+  } | null>(null);
 
   const palette = useMemo(
     () =>
@@ -422,6 +431,44 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
       `Added ${normalized} to the admin allowlist.`
     );
     if (result) setNewAdminEmail('');
+  };
+
+  const handleOrphanCleanup = async () => {
+    setCleanupBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/media/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minAgeHours: 24 }),
+      });
+      const result = (await response.json()) as {
+        storageBackend?: string;
+        scanned?: number;
+        orphaned?: number;
+        deleted?: number;
+        freedBytes?: number;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(result.error ?? 'Could not run media cleanup.');
+      }
+      setCleanupReport({
+        storageBackend: result.storageBackend ?? 'inline',
+        scanned: result.scanned ?? 0,
+        orphaned: result.orphaned ?? 0,
+        deleted: result.deleted ?? 0,
+        freedBytes: result.freedBytes ?? 0,
+      });
+      setMessage(
+        `Scanned ${result.scanned ?? 0} media file(s); removed ${result.deleted ?? 0} orphaned upload(s).`
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Media cleanup failed.');
+    } finally {
+      setCleanupBusy(false);
+    }
   };
 
   const subTabs: Array<{ id: SubTab; label: string; icon: typeof BarChart2 }> = [
@@ -1170,9 +1217,52 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
           </section>
 
           <section className={`rounded-2xl border p-4 ${palette.surface}`}>
-            <h2 className="font-heading text-base font-bold">Admin allowlist ({admins.length})</h2>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-heading text-base font-bold">
+                  <HardDrive className={`h-4 w-4 ${palette.accent}`} aria-hidden="true" />
+                  Media Storage &amp; Orphan Cleanup
+                </h2>
+                <p className={`mt-1 text-xs ${palette.secondary}`}>
+                  Automatically stores photos, voice notes, and audio in configured object storage (S3/R2, Vercel Blob, or Cloudinary) and purges unreferenced uploads older than 24h.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={cleanupBusy}
+                onClick={() => void handleOrphanCleanup()}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold disabled:opacity-50 ${palette.button}`}
+              >
+                {cleanupBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                {cleanupBusy ? 'Scanning…' : 'Clean Orphaned Media'}
+              </button>
+            </div>
+            {cleanupReport && (
+              <div className={`mt-3 grid grid-cols-2 gap-2 rounded-xl border p-3 text-xs sm:grid-cols-4 ${palette.control}`}>
+                <div>
+                  <span className={palette.secondary}>Backend</span>
+                  <p className="mt-0.5 font-mono font-bold uppercase">{cleanupReport.storageBackend}</p>
+                </div>
+                <div>
+                  <span className={palette.secondary}>Scanned</span>
+                  <p className="mt-0.5 font-bold tabular-nums">{cleanupReport.scanned}</p>
+                </div>
+                <div>
+                  <span className={palette.secondary}>Removed</span>
+                  <p className="mt-0.5 font-bold tabular-nums">{cleanupReport.deleted}</p>
+                </div>
+                <div>
+                  <span className={palette.secondary}>Freed</span>
+                  <p className="mt-0.5 font-bold tabular-nums">{Math.max(0, Math.round(cleanupReport.freedBytes / 1024))} KB</p>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+            <h2 className="font-heading text-base font-bold">Admin &amp; Lecturer Allowlist ({admins.length})</h2>
             <p className={`mt-1 text-xs ${palette.secondary}`}>
-              Only Google accounts listed here can access this dashboard. You cannot remove your own email.
+              Trusted lecturers, editors, and moderators listed here can sign in with Google to curate courses and review reports. You cannot remove your own email.
             </p>
             <form onSubmit={handleAddAdmin} className="mt-3 flex flex-wrap gap-2">
               <input

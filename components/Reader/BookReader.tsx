@@ -112,6 +112,8 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   const [isAudioPaused, setIsAudioPaused] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [audioSource, setAudioSource] = useState<'gemini' | 'device' | null>(null);
+  const [audioCachedHit, setAudioCachedHit] = useState(false);
+  const [ttsNotice, setTtsNotice] = useState('');
   const [audioSpeed, setAudioSpeed] = useState(1.0);
   const [naturalPacing, setNaturalPacing] = useState(true);
   const speechRef = useRef<SpeechEngine | null>(null);
@@ -313,6 +315,100 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   const totalPages = pages.length;
   const currentPage = pages[currentPageIndex];
   const readingMinutes = currentPage?.readingMinutes ?? 1;
+
+  const getPageSpeechText = (page: ReaderPage | undefined): string => {
+    if (!page || !topic) return '';
+    const rawSpeechText =
+      page.type === 'cover'
+        ? `${topic.title}. ${subtitle}`
+        : page.type === 'body'
+          ? `${page.title}. ${page.content ?? ''}`
+          : page.title;
+    return stripMarkdownForSpeech(rawSpeechText);
+  };
+
+  const getLocalTtsClip = (cacheKey: string): string | null => {
+    const inMem = ttsCacheRef.current.get(cacheKey);
+    if (inMem) return inMem;
+    try {
+      const fromSession = window.sessionStorage.getItem(`jotta-tts:${cacheKey}`);
+      if (fromSession && fromSession.startsWith('data:audio/')) {
+        ttsCacheRef.current.set(cacheKey, fromSession);
+        return fromSession;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  };
+
+  const saveLocalTtsClip = (cacheKey: string, dataUrl: string) => {
+    ttsCacheRef.current.set(cacheKey, dataUrl);
+    try {
+      // Keep only a tiny recent window in sessionStorage to avoid quota pressure
+      if (dataUrl.length < 900_000) {
+        window.sessionStorage.setItem(`jotta-tts:${cacheKey}`, dataUrl);
+      }
+    } catch {
+      // Clear stale tts keys if sessionStorage is near capacity and retry once
+      try {
+        for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+          const k = window.sessionStorage.key(i);
+          if (k && k.startsWith('jotta-tts:')) {
+            window.sessionStorage.removeItem(k);
+          }
+        }
+        if (dataUrl.length < 900_000) {
+          window.sessionStorage.setItem(`jotta-tts:${cacheKey}`, dataUrl);
+        }
+      } catch {
+        // ignore quota errors completely
+      }
+    }
+  };
+
+  // Silent cache-only pre-warm for current and next page (zero Gemini synthesis spend)
+  useEffect(() => {
+    if (!session?.user || !topic || topic.locked || pages.length === 0) return;
+    let active = true;
+
+    const warmPage = async (idx: number) => {
+      const page = pages[idx];
+      if (!page) return;
+      const cacheKey = `${topic.id}:${idx}`;
+      if (getLocalTtsClip(cacheKey)) return;
+      const text = getPageSpeechText(page);
+      if (!text) return;
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, cacheOnly: true }),
+        });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as { cached?: boolean; audioBase64?: string; mimeType?: string };
+        if (data.cached && data.audioBase64 && active) {
+          saveLocalTtsClip(cacheKey, `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+        }
+      } catch {
+        // ignore background warm failures
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void warmPage(currentPageIndex).then(() => {
+        if (active && currentPageIndex + 1 < pages.length) {
+          void warmPage(currentPageIndex + 1);
+        }
+      });
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPageIndex, pages, session?.user, topic]);
 
   // Persist reading position & completion locally + debounced server sync
   useEffect(() => {
@@ -578,6 +674,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     setIsPlayingAudio(false);
     setIsAudioPaused(false);
     setAudioSource(null);
+    setAudioCachedHit(false);
   };
 
   const goToPage = (index: number) => {
@@ -615,6 +712,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       setAudioSource(null);
       return;
     }
+    setAudioCachedHit(false);
     setAudioSource('device');
     engine.speak(cleanText, {
       onEnd: () => {
@@ -632,7 +730,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     setIsAudioPaused(false);
   };
 
-  const playAudioDataUrl = (dataUrl: string) => {
+  const playAudioDataUrl = (dataUrl: string, cachedHit = false) => {
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current = null;
@@ -643,15 +741,18 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       setIsPlayingAudio(false);
       setIsAudioPaused(false);
       setAudioSource(null);
+      setAudioCachedHit(false);
       audioElRef.current = null;
     };
     audio.onerror = () => {
       setIsPlayingAudio(false);
       setIsAudioPaused(false);
       setAudioSource(null);
+      setAudioCachedHit(false);
       audioElRef.current = null;
     };
     audioElRef.current = audio;
+    setAudioCachedHit(cachedHit);
     setAudioSource('gemini');
     setIsPlayingAudio(true);
     setIsAudioPaused(false);
@@ -659,6 +760,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       setIsPlayingAudio(false);
       setIsAudioPaused(false);
       setAudioSource(null);
+      setAudioCachedHit(false);
       audioElRef.current = null;
     });
   };
@@ -693,26 +795,27 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       return;
     }
 
-    const rawSpeechText =
-      currentPage.type === 'cover'
-        ? `${topic?.title ?? ''}. ${subtitle}`
-        : currentPage.type === 'body'
-          ? `${currentPage.title}. ${currentPage.content ?? ''}`
-          : currentPage.title;
-
-    const cleanText = stripMarkdownForSpeech(rawSpeechText);
+    const cleanText = getPageSpeechText(currentPage);
     if (!cleanText) return;
 
     const cacheKey = `${topicId}:${currentPageIndex}`;
-    const cachedUrl = ttsCacheRef.current.get(cacheKey);
+    const cachedUrl = getLocalTtsClip(cacheKey);
     if (cachedUrl) {
-      playAudioDataUrl(cachedUrl);
+      playAudioDataUrl(cachedUrl, true);
+      return;
+    }
+
+    if (!session?.user) {
+      setTtsNotice('Playing Device Voice. Sign in to use Jotta Studio Voice.');
+      window.setTimeout(() => setTtsNotice(''), 5500);
+      playDeviceSpeech(cleanText);
       return;
     }
 
     const controller = new AbortController();
     ttsAbortRef.current = controller;
     setIsLoadingAudio(true);
+    setTtsNotice('');
 
     void fetch('/api/tts', {
       method: 'POST',
@@ -721,16 +824,27 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       signal: controller.signal,
     })
       .then(async (response) => {
+        const data = (await response.json().catch(() => null)) as {
+          cached?: boolean;
+          audioBase64?: string;
+          mimeType?: string;
+          code?: string;
+          error?: string;
+        } | null;
+
         if (!response.ok) {
-          throw new Error('TTS unavailable');
+          if (data?.code === 'DAILY_TTS_LIMIT' && data.error) {
+            setTtsNotice(data.error);
+            window.setTimeout(() => setTtsNotice(''), 6500);
+          }
+          throw new Error(data?.error || 'TTS unavailable');
         }
-        const data = (await response.json()) as { audioBase64?: string; mimeType?: string };
-        if (!data.audioBase64) throw new Error('Empty audio');
+        if (!data?.audioBase64) throw new Error('Empty audio');
         const dataUrl = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
-        ttsCacheRef.current.set(cacheKey, dataUrl);
+        saveLocalTtsClip(cacheKey, dataUrl);
         if (controller.signal.aborted) return;
         setIsLoadingAudio(false);
-        playAudioDataUrl(dataUrl);
+        playAudioDataUrl(dataUrl, Boolean(data.cached));
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -1056,6 +1170,23 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
         )}
       </main>
 
+      {/* Unobtrusive Studio Voice Notice */}
+      {ttsNotice && (
+        <div className="fixed inset-x-0 bottom-36 z-30 mx-auto max-w-[26rem] px-4">
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-[var(--bg-surface)] px-3.5 py-2 text-[11px] font-medium text-[var(--text-primary)] shadow-lg">
+            <span>{ttsNotice}</span>
+            <button
+              type="button"
+              onClick={() => setTtsNotice('')}
+              aria-label="Dismiss notice"
+              className="shrink-0 text-[var(--text-secondary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Active Audio Mini-Bar */}
       {(isPlayingAudio || isLoadingAudio) && (
         <div className="fixed inset-x-0 bottom-24 z-30 mx-auto max-w-[26rem] px-4">
@@ -1068,7 +1199,13 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
               )}
               {isLoadingAudio
                 ? 'Preparing natural voice…'
-                : `Reading aloud (${audioSpeed.toFixed(1)}x${audioSource === 'gemini' ? ' · Studio' : ''})`}
+                : `Reading aloud (${audioSpeed.toFixed(1)}x${
+                    audioSource === 'gemini'
+                      ? audioCachedHit
+                        ? ' · Studio Cached'
+                        : ' · Studio'
+                      : ' · Device'
+                  })`}
             </span>
             <button type="button" onClick={stopAudio} className="font-bold text-[var(--accent-cyan)]">
               Stop

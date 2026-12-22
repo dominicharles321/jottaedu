@@ -117,6 +117,8 @@ interface FactOrCapTabProps {
   shieldPercent: number;
   resetCountdown: string;
   copiedResult: boolean;
+  schoolPointsAwarded?: number;
+  canScoreForSchool?: boolean;
   onAnswer: (guessFact: boolean) => void;
   onNextCard: () => void;
   onCopyResult: () => void;
@@ -136,6 +138,8 @@ export function FactOrCapTab({
   streakDays,
   resetCountdown,
   copiedResult,
+  schoolPointsAwarded = 0,
+  canScoreForSchool = false,
   onAnswer,
   onNextCard,
   onCopyResult,
@@ -157,7 +161,6 @@ export function FactOrCapTab({
   const [rfSeconds, setRfSeconds] = useState(10);
   const [rfDone, setRfDone] = useState(false);
 
-  const sessionBonus = correctIds.length * BLITZ_POINTS_PER_CORRECT;
   const activeCard = blitzCards[blitzIdx];
 
   // Track live streak inside Campus Wars session
@@ -271,13 +274,13 @@ export function FactOrCapTab({
     }
   };
 
-  // Build Top 3 Live Campus Standings (always include selectedSchool)
+  // Build Top 3 Live Campus Standings (always include selectedSchool; use server-verified points)
   const topThreeStandings = useMemo(() => {
-    const withBonus = sortedSchools.map((s) => ({
+    const withDisplay = sortedSchools.map((s) => ({
       ...s,
-      displayPoints: s.id === selectedSchool.id ? s.points + sessionBonus : s.points,
+      displayPoints: s.points,
     }));
-    const sorted = [...withBonus].sort((a, b) => b.displayPoints - a.displayPoints);
+    const sorted = [...withDisplay].sort((a, b) => b.displayPoints - a.displayPoints);
     const firstThree = sorted.slice(0, 3);
     if (firstThree.some((s) => s.id === selectedSchool.id)) {
       return firstThree;
@@ -285,7 +288,7 @@ export function FactOrCapTab({
     const mine = sorted.find((s) => s.id === selectedSchool.id);
     if (!mine) return firstThree;
     return [firstThree[0], firstThree[1], mine].filter(Boolean);
-  }, [selectedSchool.id, sessionBonus, sortedSchools]);
+  }, [selectedSchool.id, sortedSchools]);
 
   // Keyboard shortcuts for desktop users (F = Fact, C = Cap, Enter = Next)
   useEffect(() => {
@@ -415,7 +418,9 @@ export function FactOrCapTab({
           <span className="text-[12px] font-semibold tabular-nums text-[var(--accent-violet)]">
             {mode === 'rapid'
               ? `Practice · ${rfCorrect}/${RAPID_FIRE_DECK.length}`
-              : `+${sessionBonus} pts added`}
+              : canScoreForSchool
+                ? `+${schoolPointsAwarded} pts added`
+                : 'Practice · Sign in to score'}
           </span>
         </div>
 
@@ -461,7 +466,7 @@ export function FactOrCapTab({
           <div className="mt-3 space-y-2">
             {sortedSchools.slice(0, 8).map((school, idx) => {
               const isMine = school.id === selectedSchool.id;
-              const pts = isMine ? school.points + sessionBonus : school.points;
+              const pts = school.points;
               return (
                 <div
                   key={school.id}
@@ -657,7 +662,9 @@ export function FactOrCapTab({
               {correctIds.length} / {blitzCards.length} Correct
             </p>
             <p className="mt-1 text-[13px] tabular-nums text-[var(--text-secondary)]">
-              +{sessionBonus} pts added for {selectedSchool.short}
+              {canScoreForSchool
+                ? `+${schoolPointsAwarded} pts added for ${selectedSchool.short}`
+                : `Sign in to score points for ${selectedSchool.short} on Campus Wars`}
             </p>
 
             <div className="mt-4 grid grid-cols-2 gap-2.5">

@@ -5,7 +5,9 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getJottaDayKey } from '@/lib/jottaDay';
 import { BLITZ_POINTS_PER_CORRECT } from '@/lib/blitzConstants';
+import { evaluateBlitzEligibility } from '@/lib/blitzRules';
 import { computeShieldDelta, computeStreakUpdate, XP_REWARDS } from '@/lib/gamification';
+import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +44,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Card not found' }, { status: 404 });
     }
 
+    const userId = session?.user?.id ?? null;
+    if (userId) {
+      const rate = await checkAndRecordRateLimit(userId, 'blitz_answer', 20, 60_000);
+      if (!rate.allowed) {
+        return NextResponse.json({ error: 'Too many submissions. Please wait a moment.' }, { status: 429 });
+      }
+    }
+
     const dayKey = getJottaDayKey();
     const cookieStore = cookies();
     let state: BlitzCookieState = { dayKey, playedIds: [], correctIds: [] };
@@ -75,33 +85,27 @@ export async function POST(req: Request) {
       }
     }
 
-    const userId = session?.user?.id ?? null;
-    let alreadyPlayedInDb = false;
-    if (userId) {
-      const existingAttempt = await db.blitzAttempt
-        .findUnique({
-          where: { userId_cardId_dayKey: { userId, cardId, dayKey } },
-          select: { id: true },
-        })
-        .catch(() => null);
-      alreadyPlayedInDb = Boolean(existingAttempt);
-    }
-
     const isCorrect = pickedFact === card.isFact;
-    const alreadyPlayed = alreadyPlayedInDb || state.playedIds.includes(cardId);
-    let pointsAwarded = 0;
-    let userStats: { totalPoints: number; streakDays: number; carryoverShield: number } | null = null;
 
-    if (!state.playedIds.includes(cardId)) {
-      state.playedIds.push(cardId);
-    }
-    if (isCorrect && !state.correctIds.includes(cardId)) {
-      state.correctIds.push(cardId);
-    }
+    const txResult = await db.$transaction(async (tx) => {
+      let alreadyPlayedInDb = false;
+      let profile: {
+        school: { shortName: string } | null;
+        totalPoints: number;
+        streakDays: number;
+        carryoverShield: number;
+        lastActiveDayKey: string | null;
+      } | null = null;
 
-    if (!alreadyPlayed) {
-      const profile = userId
-        ? await db.profile.findUnique({
+      if (userId) {
+        const [existingAttempt, loadedProfile] = await Promise.all([
+          tx.blitzAttempt
+            .findUnique({
+              where: { userId_cardId_dayKey: { userId, cardId, dayKey } },
+              select: { id: true },
+            })
+            .catch(() => null),
+          tx.profile.findUnique({
             where: { userId },
             select: {
               school: { select: { shortName: true } },
@@ -110,34 +114,48 @@ export async function POST(req: Request) {
               carryoverShield: true,
               lastActiveDayKey: true,
             },
-          })
-        : null;
-
-      if (isCorrect) {
-        const targetSchoolShort = profile?.school?.shortName || schoolShort;
-        const schoolUpdate = await db.school.updateMany({
-          where: { shortName: targetSchoolShort, isActive: true },
-          data: { points: { increment: BLITZ_POINTS_PER_CORRECT } },
-        });
-        if (schoolUpdate.count > 0) pointsAwarded = BLITZ_POINTS_PER_CORRECT;
+          }),
+        ]);
+        alreadyPlayedInDb = Boolean(existingAttempt);
+        profile = loadedProfile;
       }
 
-      if (userId) {
+      const eligibility = evaluateBlitzEligibility({
+        userId,
+        hasProfile: Boolean(profile),
+        alreadyPlayedInDb,
+        isCorrect,
+      });
+
+      let pointsAwarded = 0;
+      let userStats: { totalPoints: number; streakDays: number; carryoverShield: number } | null = null;
+
+      if (userId && eligibility.canRecordUserAttempt) {
         const userPointsDelta = isCorrect
           ? XP_REWARDS.BLITZ_CORRECT
           : XP_REWARDS.BLITZ_PARTICIPATION;
-        await db.blitzAttempt
-          .create({
-            data: {
-              userId,
-              cardId,
-              dayKey,
-              pickedFact,
-              isCorrect,
-              pointsAwarded: userPointsDelta,
-            },
-          })
-          .catch(() => null);
+
+        await tx.blitzAttempt.create({
+          data: {
+            userId,
+            cardId,
+            dayKey,
+            pickedFact,
+            isCorrect,
+            pointsAwarded: userPointsDelta,
+          },
+        });
+
+        // Never trust client-supplied schoolShort for leaderboard inflation; use verified profile school.
+        if (eligibility.canAwardSchoolPoints && profile?.school?.shortName) {
+          const schoolUpdate = await tx.school.updateMany({
+            where: { shortName: profile.school.shortName, isActive: true },
+            data: { points: { increment: eligibility.schoolPointsDelta } },
+          });
+          if (schoolUpdate.count > 0) {
+            pointsAwarded = eligibility.schoolPointsDelta;
+          }
+        }
 
         if (profile) {
           const streak = computeStreakUpdate({
@@ -149,7 +167,7 @@ export async function POST(req: Request) {
             ? computeShieldDelta(profile.carryoverShield, 2)
             : profile.carryoverShield;
 
-          const updated = await db.profile
+          const updated = await tx.profile
             .update({
               where: { userId },
               data: {
@@ -170,16 +188,32 @@ export async function POST(req: Request) {
           };
         }
       }
+
+      return {
+        alreadyPlayedInDb,
+        pointsAwarded,
+        userStats,
+        requiresSignInForPoints: eligibility.requiresSignInForPoints,
+      };
+    });
+
+    const alreadyPlayed = txResult.alreadyPlayedInDb || state.playedIds.includes(cardId);
+    if (!state.playedIds.includes(cardId)) {
+      state.playedIds.push(cardId);
+    }
+    if (isCorrect && !state.correctIds.includes(cardId)) {
+      state.correctIds.push(cardId);
     }
 
     const res = NextResponse.json({
       correct: isCorrect,
       msg: isCorrect ? card.rightMsg : card.wrongMsg,
-      pointsAwarded,
+      pointsAwarded: txResult.pointsAwarded,
       alreadyPlayed,
+      requiresSignInForPoints: txResult.requiresSignInForPoints,
       playedIds: state.playedIds,
       correctIds: state.correctIds,
-      userStats,
+      userStats: txResult.userStats,
     });
     res.cookies.set('jotta_blitz', JSON.stringify(state), {
       httpOnly: true,

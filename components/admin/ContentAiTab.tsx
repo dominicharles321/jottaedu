@@ -139,6 +139,16 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [savingTts, setSavingTts] = useState(false);
   const [previewingTts, setPreviewingTts] = useState(false);
   const [playingPreview, setPlayingPreview] = useState(false);
+  const [generatingDiagram, setGeneratingDiagram] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    active: boolean;
+    label: string;
+    done: number;
+    total: number;
+    skipped: number;
+    failed: number;
+  } | null>(null);
+  const batchCancelRef = useRef(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const diagramFileRef = useRef<HTMLInputElement>(null);
@@ -742,6 +752,162 @@ labels:
     }
   };
 
+  const generateDiagramForNote = async () => {
+    if (!selectedCourse || !title.trim()) {
+      setError('Select a course and enter a topic title before generating a color diagram.');
+      return;
+    }
+    setGeneratingDiagram(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/ai-generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'GENERATE_DIAGRAM',
+          courseCode: selectedCourse.code,
+          courseTitle: selectedCourse.title,
+          chapter: chapter.trim(),
+          topicTitle: title.trim(),
+          existingContent: content,
+        }),
+      });
+      const result = await readJsonSafe<{ svgBlock?: string; error?: string }>(
+        response,
+        'Could not generate a color diagram.'
+      );
+      if (!response.ok || !result.svgBlock) {
+        throw new Error(result.error ?? 'Could not generate a color diagram.');
+      }
+      const nextBlock = result.svgBlock.trim();
+      setContent((prev) => {
+        if (/```svg[\s\S]*?```/i.test(prev)) {
+          return prev.replace(/```svg[\s\S]*?```/i, nextBlock);
+        }
+        const flowEnd = prev.match(/```flow[\s\S]*?```/i);
+        if (flowEnd && flowEnd.index !== undefined) {
+          const insertAt = flowEnd.index + flowEnd[0].length;
+          return `${prev.slice(0, insertAt)}\n\n${nextBlock}\n\n${prev.slice(insertAt).trimStart()}`;
+        }
+        return prev ? `${nextBlock}\n\n${prev}` : nextBlock;
+      });
+      setMessage('Color SVG diagram added to your note editor. Switch to Live Preview to inspect it.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not generate a color diagram.');
+    } finally {
+      setGeneratingDiagram(false);
+    }
+  };
+
+  const runBatchGenerate = async (items: Array<{ chapter: string; topicTitle: string }>) => {
+    if (!selectedCourse) {
+      setError('Choose a course in Step 1 before batch generating topics.');
+      return;
+    }
+    const existingSet = new Set(selectedCourse.topics.map((t) => t.title.trim().toLowerCase()));
+    const pending = items.filter((item) => !existingSet.has(item.topicTitle.trim().toLowerCase()));
+    const skippedCount = items.length - pending.length;
+
+    if (pending.length === 0) {
+      setMessage(`All ${items.length} topics in this selection already exist in ${selectedCourse.code}.`);
+      return;
+    }
+
+    batchCancelRef.current = false;
+    setError('');
+    setMessage('');
+    let done = 0;
+    let failed = 0;
+    let nextOrder = selectedCourse.topics.length;
+
+    setBatchProgress({
+      active: true,
+      label: pending[0].topicTitle,
+      done: 0,
+      total: pending.length,
+      skipped: skippedCount,
+      failed: 0,
+    });
+
+    for (const item of pending) {
+      if (batchCancelRef.current) break;
+      setBatchProgress({
+        active: true,
+        label: item.topicTitle,
+        done,
+        total: pending.length,
+        skipped: skippedCount,
+        failed,
+      });
+
+      try {
+        const genRes = await fetch('/api/admin/ai-generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'GENERATE_NOTE',
+            courseCode: selectedCourse.code,
+            courseTitle: selectedCourse.title,
+            chapter: item.chapter,
+            topicTitle: item.topicTitle,
+            specialInstructions: selectedCourse.specialInstructions,
+            discipline,
+            providerPreference: providerPref,
+            questionCount,
+          }),
+        });
+        const draft = await readJsonSafe<{ content?: string; gistSummary?: string; error?: string }>(
+          genRes,
+          'AI generation failed.'
+        );
+        if (!genRes.ok || !draft.content || !draft.gistSummary) {
+          throw new Error(draft.error ?? 'Draft generation failed.');
+        }
+
+        const saveRes = await fetch('/api/admin/content', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'TOPIC',
+            courseId: selectedCourse.id,
+            title: item.topicTitle,
+            chapter: item.chapter,
+            order: nextOrder,
+            content: draft.content,
+            gistSummary: draft.gistSummary,
+            isFreePreview: false,
+            status: 'DRAFT',
+            verifiedBy: null,
+          }),
+        });
+        if (!saveRes.ok) {
+          throw new Error('Could not save generated draft.');
+        }
+        done += 1;
+        nextOrder += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+
+    const stopped = batchCancelRef.current;
+    setBatchProgress({
+      active: false,
+      label: stopped ? 'Stopped' : 'Complete',
+      done,
+      total: pending.length,
+      skipped: skippedCount,
+      failed,
+    });
+    await loadCourses();
+    setMessage(
+      `Batch ${stopped ? 'stopped' : 'finished'}: ${done} draft${done === 1 ? '' : 's'} created${
+        skippedCount > 0 ? `, ${skippedCount} skipped (already existed)` : ''
+      }${failed > 0 ? `, ${failed} failed` : ''}.`
+    );
+  };
+
   const fieldClass = `mt-1.5 w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-current ${palette.input}`;
 
   return (
@@ -1047,14 +1213,83 @@ labels:
 
         {extractedChapters.length > 0 && (
           <div className="mt-4 space-y-3">
+            <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 ${palette.control}`}>
+              <div className="min-w-0">
+                <p className="text-xs font-bold">
+                  Bulk Draft Queue ({extractedChapters.reduce((n, ch) => n + ch.topics.length, 0)} topics)
+                </p>
+                {batchProgress ? (
+                  <p className={`mt-0.5 text-[11px] tabular-nums ${palette.accent}`}>
+                    {batchProgress.active
+                      ? `Generating ${batchProgress.done + 1}/${batchProgress.total}: ${batchProgress.label}…`
+                      : `Finished: ${batchProgress.done}/${batchProgress.total} drafts saved`}
+                  </p>
+                ) : (
+                  <p className={`mt-0.5 text-[11px] ${palette.secondary}`}>
+                    Generate all missing topics as drafts automatically (skips topics already in {selectedCourse?.code ?? 'course'}).
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {batchProgress?.active ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      batchCancelRef.current = true;
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-500"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    Stop Batch
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!selectedCourse || generating}
+                    onClick={() =>
+                      void runBatchGenerate(
+                        extractedChapters.flatMap((ch) =>
+                          ch.topics.map((topicTitle) => ({ chapter: ch.chapter, topicTitle }))
+                        )
+                      )
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Generate All Drafts
+                  </button>
+                )}
+              </div>
+            </div>
+
             {extractedChapters.map((item, index) => (
               <div key={`${item.chapter}-${index}`} className={`rounded-xl border p-3 ${palette.control}`}>
-                <h3 className="text-sm font-bold">{item.chapter}</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold">{item.chapter}</h3>
+                  <button
+                    type="button"
+                    disabled={!selectedCourse || Boolean(batchProgress?.active) || generating}
+                    onClick={() =>
+                      void runBatchGenerate(
+                        item.topics.map((topicTitle) => ({ chapter: item.chapter, topicTitle }))
+                      )
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold disabled:opacity-50 ${palette.surface} ${palette.accent}`}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    Batch Chapter ({item.topics.length})
+                  </button>
+                </div>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {item.topics.map((topicName) => {
                     const isPicked =
                       chapter.toLowerCase() === item.chapter.toLowerCase() &&
                       title.toLowerCase() === topicName.toLowerCase();
+                    const alreadyExists = Boolean(
+                      selectedCourse?.topics.some(
+                        (t) => t.title.trim().toLowerCase() === topicName.trim().toLowerCase()
+                      )
+                    );
                     return (
                       <button
                         type="button"
@@ -1068,6 +1303,7 @@ labels:
                         }`}
                       >
                         {topicName}
+                        {alreadyExists ? ' ✓' : ''}
                       </button>
                     );
                   })}
@@ -1213,6 +1449,19 @@ labels:
                     <ImagePlus className="h-3 w-3" aria-hidden="true" />
                   )}
                   {uploadingDiagram ? 'Uploading…' : 'Upload Diagram'}
+                </button>
+                <button
+                  type="button"
+                  disabled={generatingDiagram || !selectedCourse || !title.trim()}
+                  onClick={() => void generateDiagramForNote()}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold disabled:opacity-50 ${palette.selected} ${palette.accent}`}
+                >
+                  {generatingDiagram ? (
+                    <LoaderCircle className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  {generatingDiagram ? 'Drawing…' : 'AI Color Diagram'}
                 </button>
                 <button
                   type="button"

@@ -61,6 +61,7 @@ export async function GET() {
       passCheck,
       campusUpdateRows,
       communityRows,
+      dbBlitzAttempts,
     ] = await Promise.all([
       db.school.findMany({ where: { isActive: true }, orderBy: { points: 'desc' } }),
       db.course.findMany({
@@ -344,7 +345,22 @@ export async function GET() {
             })
             .catch(() => null)
         : Promise.resolve(null),
+      session?.user?.id
+        ? db.blitzAttempt
+            .findMany({
+              where: { userId: session.user.id, dayKey },
+              select: { cardId: true, isCorrect: true },
+            })
+            .catch(() => [])
+        : Promise.resolve(null),
     ]);
+
+    if (Array.isArray(dbBlitzAttempts)) {
+      blitzState = {
+        playedIds: dbBlitzAttempts.map((a) => a.cardId),
+        correctIds: dbBlitzAttempts.filter((a) => a.isCorrect).map((a) => a.cardId),
+      };
+    }
 
     const viewerKey = session?.user?.id ?? (voterKey && voterKey.length <= 128 ? voterKey : null);
     const courseMetaKeys = courses.map((c) => `course_meta:${c.id}`);

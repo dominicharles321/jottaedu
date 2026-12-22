@@ -3,6 +3,7 @@ import { requireAdmin } from '@/lib/adminAuth';
 import { AiServiceError } from '@/lib/ai/aiService';
 import {
   extractTocFromImage,
+  generateTopicDiagramSvg,
   generateTopicDraft,
   type AcademicDiscipline,
   type AiProviderPreference,
@@ -110,6 +111,29 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
     }
     const body = input as Record<string, unknown>;
+    if (body.mode === 'GENERATE_DIAGRAM') {
+      const courseCode = typeof body.courseCode === 'string' ? body.courseCode.trim() : '';
+      const courseTitle = typeof body.courseTitle === 'string' ? body.courseTitle.trim() : '';
+      const chapter = typeof body.chapter === 'string' ? body.chapter.trim() : '';
+      const topicTitle = typeof body.topicTitle === 'string' ? body.topicTitle.trim() : '';
+      const existingContent = typeof body.existingContent === 'string' ? body.existingContent.slice(0, 8000) : '';
+      if (!courseCode || !courseTitle || !topicTitle) {
+        return NextResponse.json(
+          { error: 'Choose a course and provide a topic title to generate a diagram.' },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json(
+        await generateTopicDiagramSvg({
+          courseCode,
+          courseTitle,
+          chapter: chapter || undefined,
+          topicTitle,
+          existingContent: existingContent || undefined,
+        })
+      );
+    }
+
     if (body.mode !== 'GENERATE_NOTE') {
       return NextResponse.json({ error: 'Choose a supported AI generation mode.' }, { status: 400 });
     }
