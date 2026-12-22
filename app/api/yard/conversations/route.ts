@@ -277,6 +277,14 @@ export async function GET() {
 
         const timeIso = (latest?.createdAt ?? conv.updatedAt).toISOString();
 
+        const toneSeed = peer?.userId ?? shortName;
+        let toneHash = 0;
+        for (let i = 0; i < toneSeed.length; i++) {
+          toneHash = (toneHash * 31 + toneSeed.charCodeAt(i)) | 0;
+        }
+        const dmTone: 'cyan' | 'violet' = Math.abs(toneHash) % 2 === 0 ? 'cyan' : 'violet';
+        const threadTone: 'cyan' | 'violet' = isDm ? dmTone : 'violet';
+
         return {
           id: conv.id,
           kind: isDm ? ('dm' as const) : ('group' as const),
@@ -286,8 +294,8 @@ export async function GET() {
           initials,
           statusLocation,
           peerUserId: peer?.userId ?? null,
-          ringTone: isDm ? ('cyan' as const) : ('violet' as const),
-          unreadTone: isDm ? ('cyan' as const) : ('violet' as const),
+          ringTone: threadTone,
+          unreadTone: threadTone,
           online: isDm ? peerOnline : conv._count.members > 0,
           preview,
           time: formatChatTimestamp(timeIso),

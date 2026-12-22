@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Award,
   Check,
   ChevronDown,
   Flag,
@@ -18,6 +19,7 @@ import {
   Search,
   Send,
   Share2,
+  Sparkles,
   Square,
   Trash2,
   UserPlus,
@@ -93,6 +95,22 @@ interface DirectoryPerson {
   schoolName: string;
   isFoundingMember: boolean;
   online?: boolean;
+}
+
+interface PublicStudentProfile {
+  userId: string;
+  nickname: string;
+  bio: string;
+  department: string;
+  level: string;
+  schoolShort: string;
+  schoolName: string;
+  isFoundingMember: boolean;
+  streakDays: number;
+  totalPoints: number;
+  online: boolean;
+  lastSeenAt: string | null;
+  joinedAt: string;
 }
 
 interface YardTabProps {
@@ -206,6 +224,12 @@ export function YardTab({
   const [groupTitle, setGroupTitle] = useState('');
   const [groupCourseCode, setGroupCourseCode] = useState('');
   const [groupDescription, setGroupDescription] = useState('');
+
+  // Public peer profile sheet (opened from DM header)
+  const [profileSheetOpen, setProfileSheetOpen] = useState(false);
+  const [profileData, setProfileData] = useState<PublicStudentProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   // Real DB-backed public Trending posts & media upload state
   const [posts, setPosts] = useState<ChatMessage[]>(initialMessages);
@@ -441,6 +465,7 @@ export function YardTab({
 
   const openThread = (id: string) => {
     hasVisitedThreadRef.current = true;
+    setProfileSheetOpen(false);
     setActiveThreadId(id);
     setConversations((prev) => {
       const next = prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item));
@@ -449,6 +474,30 @@ export function YardTab({
     });
     void fetch(`/api/yard/conversations/${id}/read`, { method: 'PATCH' }).catch(() => null);
   };
+
+  const openPeerProfile = useCallback(async (userId: string) => {
+    setProfileSheetOpen(true);
+    setProfileLoading(true);
+    setProfileError('');
+    setProfileData(null);
+    try {
+      const res = await fetch(`/api/yard/people/${encodeURIComponent(userId)}`, {
+        cache: 'no-store',
+      });
+      const data = (await res.json()) as {
+        profile?: PublicStudentProfile;
+        error?: string;
+      };
+      if (!res.ok || !data.profile) {
+        throw new Error(data.error ?? 'Could not load student profile.');
+      }
+      setProfileData(data.profile);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Could not load student profile.');
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
 
   const startOrOpenDm = useCallback(
     async (target: DmTarget) => {
@@ -935,6 +984,15 @@ export function YardTab({
 
   // === ACTIVE REAL DM / GROUP THREAD VIEW ===
   if (activeThread) {
+    const isVioletThread = activeThread.ringTone === 'violet';
+    const canViewPeerProfile = activeThread.kind === 'dm' && Boolean(activeThread.peerUserId);
+    const joinedLabel = profileData?.joinedAt
+      ? new Date(profileData.joinedAt).toLocaleDateString('en-US', {
+          month: 'short',
+          year: 'numeric',
+        })
+      : '';
+
     return (
       <div
         key={activeThread.id}
@@ -946,6 +1004,7 @@ export function YardTab({
             type="button"
             onClick={() => {
               stopAndReleaseMic(true);
+              setProfileSheetOpen(false);
               setActiveThreadId(null);
               void fetchConversations(true);
             }}
@@ -955,40 +1014,85 @@ export function YardTab({
             <ArrowLeft className="h-[18px] w-[18px]" strokeWidth={2.4} />
           </button>
 
-          <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[1.5px] font-heading text-xs font-bold ${
-              activeThread.ringTone === 'violet'
-                ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-            }`}
-          >
-            {activeThread.initials}
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
-              {activeThread.name}
-            </p>
-            <p
-              className={`truncate text-[12px] font-medium ${
-                activeThread.kind === 'group'
-                  ? 'text-[var(--accent-violet)]'
-                  : 'text-[var(--accent-cyan)]'
-              }`}
+          {canViewPeerProfile ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (activeThread.peerUserId) {
+                  void openPeerProfile(activeThread.peerUserId);
+                }
+              }}
+              aria-label={`View profile for ${activeThread.name}`}
+              className="jotta-press flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-0.5 pr-1 text-left transition-colors hover:bg-[var(--bg-surface-sub)] focus:outline-none"
             >
-              {activeThread.kind === 'dm'
-                ? activeThread.online
-                  ? `Active now · ${activeThread.statusLocation}`
-                  : activeThread.statusLocation || 'Direct message'
-                : activeThread.statusLocation}
-            </p>
-          </div>
+              <div
+                className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[1.5px] font-heading text-xs font-bold ${
+                  isVioletThread
+                    ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                    : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                }`}
+              >
+                {activeThread.initials}
+                {activeThread.online && (
+                  <span
+                    className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-surface)] ${
+                      isVioletThread ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
+                    }`}
+                  />
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
+                  {activeThread.name}
+                </p>
+                <p
+                  className={`truncate text-[12px] font-medium ${
+                    isVioletThread ? 'text-[var(--accent-violet)]' : 'text-[var(--accent-cyan)]'
+                  }`}
+                >
+                  {activeThread.online
+                    ? `Active now · ${activeThread.statusLocation}`
+                    : activeThread.statusLocation || 'Tap to view profile'}
+                </p>
+              </div>
+            </button>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[1.5px] font-heading text-xs font-bold ${
+                  isVioletThread
+                    ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                    : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                }`}
+              >
+                {activeThread.initials}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
+                  {activeThread.name}
+                </p>
+                <p
+                  className={`truncate text-[12px] font-medium ${
+                    isVioletThread ? 'text-[var(--accent-violet)]' : 'text-[var(--accent-cyan)]'
+                  }`}
+                >
+                  {activeThread.kind === 'dm'
+                    ? activeThread.online
+                      ? `Active now · ${activeThread.statusLocation}`
+                      : activeThread.statusLocation || 'Direct message'
+                    : activeThread.statusLocation}
+                </p>
+              </div>
+            </div>
+          )}
 
           <span
             className={`inline-flex h-7 shrink-0 items-center rounded-full border px-3 text-[11.5px] font-semibold leading-none ${
-              activeThread.kind === 'group'
-                ? 'border-[var(--accent-violet)]/55 bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                : 'border-[var(--accent-cyan)]/55 bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+              isVioletThread
+                ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
             }`}
           >
             {activeThread.kind === 'group' ? 'Group' : 'Direct'}
@@ -1053,6 +1157,7 @@ export function YardTab({
                           url={bubble.voiceUrl}
                           durationSeconds={bubble.voiceSeconds ?? 1}
                           isMe={isMe}
+                          tone={activeThread.ringTone}
                           activeId={playingVoiceId}
                           onActiveChange={setPlayingVoiceId}
                         />
@@ -1140,7 +1245,9 @@ export function YardTab({
                         onClick={() => void toggleBubbleReaction(bubble.id, rx.emoji)}
                         className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[12px] font-semibold tabular-nums transition-transform active:scale-95 ${
                           rx.reactedByMe
-                            ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                            ? isVioletThread
+                              ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                              : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                             : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -1259,6 +1366,184 @@ export function YardTab({
             </form>
           )}
         </div>
+
+        {/* Public Student Profile Sheet (opened from DM header) */}
+        {profileSheetOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Student profile"
+            onClick={() => setProfileSheetOpen(false)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 px-3 pb-4 pt-12 sm:items-center"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[400px] overflow-hidden rounded-[24px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 jotta-sheen-surface"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Student Profile
+                </p>
+                <button
+                  type="button"
+                  aria-label="Close profile"
+                  onClick={() => setProfileSheetOpen(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={2.2} />
+                </button>
+              </div>
+
+              {profileLoading ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-xs text-[var(--text-secondary)]">
+                  <LoaderCircle
+                    className={`h-5 w-5 animate-spin ${
+                      isVioletThread ? 'text-[var(--accent-violet)]' : 'text-[var(--accent-cyan)]'
+                    }`}
+                  />
+                  Loading profile…
+                </div>
+              ) : profileError ? (
+                <div className="space-y-3 py-8 text-center">
+                  <p className="text-xs font-semibold text-rose-500">{profileError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeThread.peerUserId) {
+                        void openPeerProfile(activeThread.peerUserId);
+                      }
+                    }}
+                    className={`inline-flex min-h-[36px] items-center rounded-full px-4 text-xs font-bold ${
+                      isVioletThread
+                        ? 'bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                        : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                    }`}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : profileData ? (
+                <div className="mt-3 space-y-4">
+                  <div className="flex flex-col items-center text-center">
+                    <div
+                      className={`relative flex h-[72px] w-[72px] items-center justify-center rounded-full border-2 font-heading text-xl font-extrabold ${
+                        isVioletThread
+                          ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                          : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                      }`}
+                    >
+                      {activeThread.initials}
+                      {profileData.online && (
+                        <span
+                          className={`absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] ${
+                            isVioletThread ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
+                          }`}
+                        />
+                      )}
+                    </div>
+
+                    <h3 className="mt-3 font-heading text-lg font-extrabold text-[var(--text-primary)]">
+                      @{profileData.nickname}
+                    </h3>
+
+                    {profileData.isFoundingMember && (
+                      <span
+                        className={`mt-1.5 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold ${
+                          isVioletThread
+                            ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                            : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                        }`}
+                      >
+                        <Sparkles className="h-3 w-3" strokeWidth={2.2} />
+                        Founding Member
+                      </span>
+                    )}
+
+                    <p className="mt-2 text-xs font-semibold text-[var(--text-primary)]">
+                      {[profileData.schoolShort, profileData.level, profileData.department]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                    {profileData.schoolName && (
+                      <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+                        {profileData.schoolName}
+                      </p>
+                    )}
+                    <p
+                      className={`mt-1 text-[11px] font-semibold ${
+                        profileData.online
+                          ? isVioletThread
+                            ? 'text-[var(--accent-violet)]'
+                            : 'text-[var(--accent-cyan)]'
+                          : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {profileData.online
+                        ? 'Active now'
+                        : joinedLabel
+                          ? `Member since ${joinedLabel}`
+                          : 'Campus student'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-3">
+                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Bio
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--text-primary)]">
+                      {profileData.bio ? profileData.bio : (
+                        <span className="text-[var(--text-muted)]">No bio added yet.</span>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-3">
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        <Flame
+                          className={`h-3.5 w-3.5 ${
+                            isVioletThread ? 'text-[var(--accent-violet)]' : 'text-[var(--accent-cyan)]'
+                          }`}
+                          strokeWidth={2.2}
+                        />
+                        Streak
+                      </div>
+                      <p className="mt-1 font-heading text-base font-extrabold tabular-nums text-[var(--text-primary)]">
+                        {profileData.streakDays} {profileData.streakDays === 1 ? 'day' : 'days'}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-3">
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        <Award
+                          className={`h-3.5 w-3.5 ${
+                            isVioletThread ? 'text-[var(--accent-violet)]' : 'text-[var(--accent-cyan)]'
+                          }`}
+                          strokeWidth={2.2}
+                        />
+                        Points
+                      </div>
+                      <p className="mt-1 font-heading text-base font-extrabold tabular-nums text-[var(--text-primary)]">
+                        {profileData.totalPoints.toLocaleString()} PTS
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={() => setProfileSheetOpen(false)}
+                className={`mt-4 flex h-11 w-full items-center justify-center rounded-full font-heading text-xs font-extrabold transition-transform active:scale-[0.99] ${
+                  isVioletThread
+                    ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
+                    : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                }`}
+              >
+                Back to Chat
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1277,7 +1562,7 @@ export function YardTab({
               key={room.id}
               type="button"
               onClick={() => openThread(room.id)}
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--accent-violet)]/55 bg-[var(--accent-violet-tint)] px-3.5 text-[12.5px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] px-3.5 text-[12.5px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
             >
               <span>{room.liveLabel ?? room.name}</span>
               <span className="font-bold tabular-nums text-[var(--accent-violet)]">
@@ -1294,27 +1579,40 @@ export function YardTab({
           aria-label="Direct message contacts"
           className="no-scrollbar flex items-start gap-3 overflow-x-auto border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 pb-3.5 pt-1"
         >
-          {radarPeople.map((person) => (
-            <button
-              key={person.id}
-              type="button"
-              onClick={() => openThread(person.id)}
-              className="flex w-[64px] shrink-0 flex-col items-center gap-1.5 text-center"
-            >
-              <span className="jotta-ring-cyan relative flex h-[54px] w-[54px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] font-heading text-[14px] font-bold text-[var(--accent-cyan)]">
-                {person.initials}
-                {person.online && (
-                  <span className="absolute -bottom-0.5 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-cyan)]" />
-                )}
-              </span>
-              <span className="w-full truncate font-heading text-[12px] font-bold leading-tight text-[var(--text-primary)]">
-                {person.shortName}
-              </span>
-              <span className="-mt-1 w-full truncate text-[10.5px] leading-tight text-[var(--text-secondary)]">
-                {person.statusLocation || 'Student'}
-              </span>
-            </button>
-          ))}
+          {radarPeople.map((person) => {
+            const isVioletPerson = person.ringTone === 'violet';
+            return (
+              <button
+                key={person.id}
+                type="button"
+                onClick={() => openThread(person.id)}
+                className="flex w-[64px] shrink-0 flex-col items-center gap-1.5 text-center"
+              >
+                <span
+                  className={`relative flex h-[54px] w-[54px] items-center justify-center rounded-full border-2 font-heading text-[14px] font-bold ${
+                    isVioletPerson
+                      ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                      : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                  }`}
+                >
+                  {person.initials}
+                  {person.online && (
+                    <span
+                      className={`absolute -bottom-0.5 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
+                        isVioletPerson ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
+                      }`}
+                    />
+                  )}
+                </span>
+                <span className="w-full truncate font-heading text-[12px] font-bold leading-tight text-[var(--text-primary)]">
+                  {person.shortName}
+                </span>
+                <span className="-mt-1 w-full truncate text-[10.5px] leading-tight text-[var(--text-secondary)]">
+                  {person.statusLocation || 'Student'}
+                </span>
+              </button>
+            );
+          })}
         </section>
       )}
 
@@ -1466,13 +1764,17 @@ export function YardTab({
                   <div
                     className={`relative flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full border-[1.5px] font-heading text-[14px] font-bold ${
                       isVioletRing
-                        ? 'border-[var(--accent-violet)]/80 bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                        : 'border-[var(--accent-cyan)]/80 bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                        ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                        : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                     }`}
                   >
                     {item.initials}
                     {item.kind === 'dm' && item.online && (
-                      <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-cyan)]" />
+                      <span
+                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
+                          isVioletRing ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
+                        }`}
+                      />
                     )}
                   </div>
 
@@ -1483,7 +1785,7 @@ export function YardTab({
                           {item.name}
                         </p>
                         {item.kind === 'group' && (
-                          <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-[var(--accent-violet)]/55 bg-[var(--accent-violet-tint)] px-2 text-[10.5px] font-semibold leading-none text-[var(--accent-violet)]">
+                          <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] px-2 text-[10.5px] font-semibold leading-none text-[var(--accent-violet)]">
                             Group
                           </span>
                         )}
@@ -2000,7 +2302,7 @@ export function YardTab({
                               type="button"
                               disabled={startingDm}
                               onClick={() => void startOrOpenDm(person)}
-                              className="shrink-0 rounded-full border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-cyan)] disabled:opacity-55"
+                              className="shrink-0 rounded-full border border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-cyan)] disabled:opacity-55"
                             >
                               Message
                             </button>
