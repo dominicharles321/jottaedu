@@ -45,13 +45,13 @@ export function CampusUpdatesManager({ isDarkMode, schools }: CampusUpdatesManag
   const [isPinned, setIsPinned] = useState(false);
 
   const surface = isDarkMode
-    ? 'border-[#1E2534] bg-[#121722] text-[#F8FAFC]'
-    : 'border-[#E2E8F0] bg-white text-[#0F172A]';
+    ? 'border-[rgba(148,163,184,0.14)] bg-[#070A0F] text-[#F8FAFC]'
+    : 'border-[#DCE3EE] bg-white text-[#0F172A]';
   const inputCls = isDarkMode
-    ? 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] placeholder:text-[#94A3B8]'
-    : 'border-[#E2E8F0] bg-[#F4F6F9] text-[#0F172A] placeholder:text-[#64748B]';
-  const muted = isDarkMode ? 'text-[#94A3B8]' : 'text-[#64748B]';
-  const btnPrimary = isDarkMode ? 'bg-[#38BDF8] text-[#04131E]' : 'bg-[#0284C7] text-white';
+    ? 'border-[rgba(148,163,184,0.14)] bg-[#0F141E] text-[#F8FAFC] placeholder:text-[#64748B]'
+    : 'border-[#DCE3EE] bg-[#F2F5F9] text-[#0F172A] placeholder:text-[#64748B]';
+  const muted = isDarkMode ? 'text-[#9AA7BA]' : 'text-[#475569]';
+  const btnPrimary = isDarkMode ? 'bg-[#22D3EE] text-[#01131A]' : 'bg-[#0284C7] text-white';
 
   const loadUpdates = useCallback(async () => {
     setLoading(true);
@@ -154,7 +154,7 @@ export function CampusUpdatesManager({ isDarkMode, schools }: CampusUpdatesManag
 
       <form onSubmit={handlePublish} className={`space-y-3 rounded-2xl border p-4 ${surface}`}>
         <div className="flex items-center gap-2">
-          <Megaphone className={`h-4 w-4 ${isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'}`} />
+          <Megaphone className={`h-4 w-4 ${isDarkMode ? 'text-[#22D3EE]' : 'text-[#0284C7]'}`} />
           <h3 className="font-heading text-sm font-bold">Publish Campus Update</h3>
         </div>
 
@@ -232,7 +232,7 @@ export function CampusUpdatesManager({ isDarkMode, schools }: CampusUpdatesManag
               type="checkbox"
               checked={isPinned}
               onChange={(e) => setIsPinned(e.target.checked)}
-              className="h-4 w-4 accent-[#0284C7]"
+              className={`h-4 w-4 ${isDarkMode ? 'accent-[#22D3EE]' : 'accent-[#0284C7]'}`}
             />
             Pin to top of school feed
           </label>
@@ -259,12 +259,12 @@ export function CampusUpdatesManager({ isDarkMode, schools }: CampusUpdatesManag
               <div
                 key={item.id}
                 className={`flex items-start justify-between gap-3 rounded-xl border p-3 ${
-                  isDarkMode ? 'border-[#1E2534] bg-[#19202E]' : 'border-[#E2E8F0] bg-[#F4F6F9]'
+                  isDarkMode ? 'border-[rgba(148,163,184,0.14)] bg-[#0F141E]' : 'border-[#DCE3EE] bg-[#F2F5F9]'
                 }`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-                    <span className={isDarkMode ? 'text-[#38BDF8]' : 'text-[#0284C7]'}>
+                    <span className={isDarkMode ? 'text-[#22D3EE]' : 'text-[#0284C7]'}>
                       {item.schoolShort}
                     </span>
                     <span className={muted}>· {item.category}</span>

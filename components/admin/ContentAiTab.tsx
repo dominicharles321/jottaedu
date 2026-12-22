@@ -5,6 +5,7 @@ import {
   Archive,
   BookOpen,
   FileImage,
+  ImagePlus,
   LoaderCircle,
   Plus,
   Save,
@@ -72,32 +73,35 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [extracting, setExtracting] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingDiagram, setUploadingDiagram] = useState(false);
+  const [seedingCourses, setSeedingCourses] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const diagramFileRef = useRef<HTMLInputElement>(null);
 
   const palette = useMemo(
     () =>
       isDarkMode
         ? {
-            surface: 'border-[#1E2534] bg-[#121722]',
-            control: 'border-[#1E2534] bg-[#19202E]',
+            surface: 'border-[rgba(148,163,184,0.14)] bg-[#070A0F]',
+            control: 'border-[rgba(148,163,184,0.14)] bg-[#0F141E]',
             primary: 'text-[#F8FAFC]',
-            secondary: 'text-[#94A3B8]',
-            accent: 'text-[#38BDF8]',
-            button: 'bg-[#38BDF8] text-[#04131E]',
-            selected: 'border-[#38BDF8] bg-[rgba(56,189,248,0.14)]',
-            input: 'border-[#1E2534] bg-[#19202E] text-[#F8FAFC] placeholder:text-[#64748B]',
+            secondary: 'text-[#9AA7BA]',
+            accent: 'text-[#22D3EE]',
+            button: 'bg-[#22D3EE] text-[#01131A]',
+            selected: 'border-[#22D3EE] bg-[rgba(34,211,238,0.14)]',
+            input: 'border-[rgba(148,163,184,0.14)] bg-[#0F141E] text-[#F8FAFC] placeholder:text-[#64748B]',
           }
         : {
-            surface: 'border-[#E2E8F0] bg-white',
-            control: 'border-[#E2E8F0] bg-[#E9EEF5]',
+            surface: 'border-[#DCE3EE] bg-white',
+            control: 'border-[#DCE3EE] bg-[#EAF0F6]',
             primary: 'text-[#0F172A]',
-            secondary: 'text-[#64748B]',
+            secondary: 'text-[#475569]',
             accent: 'text-[#0284C7]',
             button: 'bg-[#0284C7] text-white',
-            selected: 'border-[#0284C7] bg-[rgba(2,132,199,0.10)]',
-            input: 'border-[#E2E8F0] bg-white text-[#0F172A] placeholder:text-[#94A3B8]',
+            selected: 'border-[#0284C7] bg-[rgba(2,132,199,0.12)]',
+            input: 'border-[#DCE3EE] bg-white text-[#0F172A] placeholder:text-[#64748B]',
           },
     [isDarkMode]
   );
@@ -292,6 +296,66 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     setMessage('Extracted topic selected. Save it as a new draft or generate a note.');
   };
 
+  const seedStarterCourses = async () => {
+    setSeedingCourses(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/content/seed', { method: 'POST' });
+      const result = (await response.json()) as {
+        summary?: string;
+        coursesCreated?: number;
+        topicsCreated?: number;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(result.error ?? 'Could not add starter courses.');
+      }
+      await loadCourses();
+      setMessage(result.summary ?? 'Starter courses added.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not add starter courses.');
+    } finally {
+      setSeedingCourses(false);
+    }
+  };
+
+  const uploadDiagramImage = async (file: File) => {
+    setUploadingDiagram(true);
+    setError('');
+    setMessage('');
+    try {
+      const formData = new FormData();
+      formData.set('image', file);
+      const response = await fetch('/api/admin/media', { method: 'POST', body: formData });
+      const result = (await response.json()) as { url?: string; error?: string };
+      if (!response.ok || !result.url) {
+        throw new Error(result.error ?? 'Could not upload diagram image.');
+      }
+      const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      const labelTitle = cleanName ? cleanName.slice(0, 60) : 'Uploaded Study Diagram';
+      setContent((prev) =>
+        `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`diagram
+title: ${labelTitle}
+discipline: ${selectedCourse?.code || 'Study Note'}
+image: ${result.url}
+paper: true
+caption: Explain what students should notice in this diagram.
+labels:
+- 1 | Key Part | Describe what this part does | 45,35
+\`\`\``
+      );
+      setMessage('Diagram uploaded and inserted into your note editor. Update the labels and save when ready.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not upload diagram image.');
+    } finally {
+      setUploadingDiagram(false);
+      if (diagramFileRef.current) {
+        diagramFileRef.current.value = '';
+      }
+    }
+  };
+
   const fieldClass = `mt-1.5 w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-current ${palette.input}`;
 
   return (
@@ -300,15 +364,26 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       {error && <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-600" role="alert">{error}</p>}
 
       <section className={`rounded-2xl border p-4 ${palette.surface}`}>
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-heading text-base font-bold">Course library</h2>
             <p className={`mt-1 text-xs ${palette.secondary}`}>Choose a course and edit an existing topic or start a new draft.</p>
           </div>
-          <button type="button" onClick={() => setShowCourseForm((show) => !show)} className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold ${palette.control}`}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            New course
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void seedStarterCourses()}
+              disabled={seedingCourses}
+              className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-60 ${palette.control} ${palette.accent}`}
+            >
+              {seedingCourses ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+              {seedingCourses ? 'Adding…' : 'Add Starter Courses'}
+            </button>
+            <button type="button" onClick={() => setShowCourseForm((show) => !show)} className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold ${palette.control}`}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              New course
+            </button>
+          </div>
         </div>
 
         {showCourseForm && (
@@ -464,7 +539,12 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
         </div>
 
         <label className={`mt-3 flex items-center gap-2 text-sm ${palette.secondary}`}>
-          <input type="checkbox" checked={isFreePreview} onChange={(event) => setIsFreePreview(event.target.checked)} className="h-4 w-4 accent-[#0284C7]" />
+          <input
+            type="checkbox"
+            checked={isFreePreview}
+            onChange={(event) => setIsFreePreview(event.target.checked)}
+            className={`h-4 w-4 ${isDarkMode ? 'accent-[#22D3EE]' : 'accent-[#0284C7]'}`}
+          />
           Free Preview
         </label>
 
@@ -472,6 +552,29 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className={`text-xs font-semibold ${palette.secondary}`}>Note content</span>
             <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                ref={diagramFileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={(event) => {
+                  const chosen = event.target.files?.[0];
+                  if (chosen) void uploadDiagramImage(chosen);
+                }}
+                className="sr-only"
+              />
+              <button
+                type="button"
+                disabled={uploadingDiagram}
+                onClick={() => diagramFileRef.current?.click()}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold disabled:opacity-60 ${palette.selected} ${palette.accent}`}
+              >
+                {uploadingDiagram ? (
+                  <LoaderCircle className="h-3 w-3 animate-spin" />
+                ) : (
+                  <ImagePlus className="h-3 w-3" aria-hidden="true" />
+                )}
+                {uploadingDiagram ? 'Uploading…' : 'Upload Diagram'}
+              </button>
               <button
                 type="button"
                 onClick={() =>
