@@ -497,7 +497,7 @@ export default function HomePage() {
     let active = true;
     const syncUnread = async () => {
       try {
-        const res = await fetch('/api/yard/conversations', { cache: 'no-store' });
+        const res = await fetch('/api/yard/conversations?summary=1', { cache: 'no-store' });
         if (!res.ok) return;
         const data = (await res.json()) as { totalUnread?: number };
         if (active && typeof data.totalUnread === 'number') {

@@ -9,103 +9,126 @@ import {
   sanitizePlainText,
 } from '@/lib/security';
 import {
+  buildDefaultCampusRoomSpecs,
+  findMissingCampusRoomSpecs,
+  type CampusRoomSpec,
+} from '@/lib/yard/chatCache';
+import {
   formatChatTimestamp,
   formatMessagePreview,
   makeDmSlug,
-  makeSlugPart,
 } from '@/lib/yard/chatFormat';
 
 export const dynamic = 'force-dynamic';
 
 const ONLINE_WINDOW_MS = 5 * 60_000;
+const LAST_SEEN_THROTTLE_MS = 60_000;
 
-async function ensureDefaultCampusRooms(
+async function ensureMissingCampusRooms(
   userId: string,
-  schoolId: string,
-  schoolShort: string,
-  department: string
+  missingSpecs: CampusRoomSpec[]
 ) {
-  const schoolPart = makeSlugPart(schoolShort);
-  const deptPart = makeSlugPart(department || 'general');
+  if (missingSpecs.length === 0) return;
 
-  const specs: Array<{
-    slug: string;
-    type: ConversationType;
-    title: string;
-    description: string;
-    schoolId: string | null;
-    schoolShort: string | null;
-    department: string | null;
-  }> = [
-    {
-      slug: `uni-${schoolPart}`,
-      type: 'UNIVERSITY',
-      title: `${schoolShort} Campus Lounge`,
-      description: `Live campus room for verified ${schoolShort} students.`,
-      schoolId,
-      schoolShort,
-      department: null,
-    },
-    ...(deptPart
-      ? [
-          {
-            slug: `dept-${schoolPart}-${deptPart}`,
-            type: 'DEPARTMENT' as const,
-            title: `${schoolShort} · ${department}`,
-            description: `Study notes, timetable updates & Q&A for ${department}.`,
-            schoolId,
-            schoolShort,
-            department,
-          },
-        ]
-      : []),
-    {
-      slug: 'campus-national-commons',
-      type: 'STUDY_GROUP',
-      title: 'All-Campus Study Commons',
-      description: 'Cross-university exam prep, past questions & study tips.',
-      schoolId: null,
-      schoolShort: 'ALL',
-      department: null,
-    },
-  ];
+  await db.conversation.createMany({
+    data: missingSpecs.map((spec) => ({
+      slug: spec.slug,
+      type: spec.type as ConversationType,
+      title: spec.title,
+      description: spec.description,
+      schoolId: spec.schoolId,
+      schoolShort: spec.schoolShort,
+      department: spec.department,
+      isPublic: true,
+      isActive: true,
+    })),
+    skipDuplicates: true,
+  });
 
-  for (const spec of specs) {
-    const room = await db.conversation.upsert({
-      where: { slug: spec.slug },
-      create: {
-        slug: spec.slug,
-        type: spec.type,
-        title: spec.title,
-        description: spec.description,
-        schoolId: spec.schoolId,
-        schoolShort: spec.schoolShort,
-        department: spec.department,
-        isPublic: true,
-        isActive: true,
-      },
-      update: {},
-      select: { id: true },
-    });
+  const rooms = await db.conversation.findMany({
+    where: { slug: { in: missingSpecs.map((spec) => spec.slug) } },
+    select: { id: true },
+  });
 
-    await db.conversationMember.upsert({
-      where: {
-        conversationId_userId: {
-          conversationId: room.id,
-          userId,
-        },
-      },
-      create: {
+  if (rooms.length > 0) {
+    await db.conversationMember.createMany({
+      data: rooms.map((room) => ({
         conversationId: room.id,
         userId,
         role: 'MEMBER',
-      },
-      update: {},
+      })),
+      skipDuplicates: true,
     });
   }
 }
 
-export async function GET() {
+async function fetchMemberships(userId: string) {
+  return db.conversationMember.findMany({
+    where: {
+      userId,
+      conversation: { isActive: true },
+    },
+    select: {
+      lastReadAt: true,
+      conversation: {
+        select: {
+          id: true,
+          slug: true,
+          type: true,
+          title: true,
+          description: true,
+          schoolShort: true,
+          department: true,
+          courseCode: true,
+          updatedAt: true,
+          _count: { select: { members: true } },
+          members: {
+            where: { userId: { not: userId } },
+            take: 3,
+            select: {
+              userId: true,
+              lastReadAt: true,
+              user: {
+                select: {
+                  profile: {
+                    select: {
+                      nickname: true,
+                      department: true,
+                      level: true,
+                      lastSeenAt: true,
+                      school: { select: { shortName: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          messages: {
+            where: { isDeleted: false },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              content: true,
+              senderId: true,
+              createdAt: true,
+              sender: {
+                select: {
+                  profile: { select: { nickname: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    orderBy: {
+      conversation: { updatedAt: 'desc' },
+    },
+  });
+}
+
+export async function GET(request: Request) {
   try {
     const session = await getServerSession(authOptions);
     const userId = session?.user?.id;
@@ -116,197 +139,177 @@ export async function GET() {
       );
     }
 
-    const myProfile = await db.profile.findUnique({
-      where: { userId },
-      select: {
-        id: true,
-        schoolId: true,
-        department: true,
-        level: true,
-        nickname: true,
-        school: { select: { shortName: true } },
-      },
-    });
+    const url = new URL(request.url);
+    if (url.searchParams.get('summary') === '1') {
+      const summaryRows = await db.$queryRaw<Array<{ totalUnread: number }>>`
+        SELECT COUNT(*)::int AS "totalUnread"
+        FROM "ChatMessage" m
+        INNER JOIN "ConversationMember" cm
+          ON cm."conversationId" = m."conversationId"
+         AND cm."userId" = ${userId}
+        INNER JOIN "Conversation" c
+          ON c."id" = m."conversationId"
+        WHERE c."isActive" = true
+          AND m."isDeleted" = false
+          AND m."senderId" <> ${userId}
+          AND m."createdAt" > cm."lastReadAt"
+      `;
+      return NextResponse.json({
+        totalUnread: Number(summaryRows[0]?.totalUnread ?? 0),
+      });
+    }
+
+    const [myProfile, initialMemberships, unreadRows] = await Promise.all([
+      db.profile.findUnique({
+        where: { userId },
+        select: {
+          id: true,
+          schoolId: true,
+          department: true,
+          level: true,
+          nickname: true,
+          lastSeenAt: true,
+          school: { select: { shortName: true } },
+        },
+      }),
+      fetchMemberships(userId),
+      db.$queryRaw<Array<{ conversationId: string; unread: number }>>`
+        SELECT m."conversationId" AS "conversationId", COUNT(*)::int AS unread
+        FROM "ChatMessage" m
+        INNER JOIN "ConversationMember" cm
+          ON cm."conversationId" = m."conversationId"
+         AND cm."userId" = ${userId}
+        WHERE m."isDeleted" = false
+          AND m."senderId" <> ${userId}
+          AND m."createdAt" > cm."lastReadAt"
+        GROUP BY m."conversationId"
+      `,
+    ]);
+
+    let memberships = initialMemberships;
 
     if (myProfile) {
-      // Touch real online presence timestamp (best-effort)
-      void db.profile
-        .update({
-          where: { userId },
-          data: { lastSeenAt: new Date() },
-        })
-        .catch(() => null);
+      if (
+        !myProfile.lastSeenAt ||
+        Date.now() - myProfile.lastSeenAt.getTime() >= LAST_SEEN_THROTTLE_MS
+      ) {
+        void db.profile
+          .update({
+            where: { userId },
+            data: { lastSeenAt: new Date() },
+          })
+          .catch(() => null);
+      }
 
-      await ensureDefaultCampusRooms(
-        userId,
+      const expectedSpecs = buildDefaultCampusRoomSpecs(
         myProfile.schoolId,
         myProfile.school.shortName,
         myProfile.department
       );
+      const missingSpecs = findMissingCampusRoomSpecs(
+        expectedSpecs,
+        memberships.map((m) => m.conversation.slug)
+      );
+      if (missingSpecs.length > 0) {
+        await ensureMissingCampusRooms(userId, missingSpecs);
+        memberships = await fetchMemberships(userId);
+      }
     }
 
-    const memberships = await db.conversationMember.findMany({
-      where: {
-        userId,
-        conversation: { isActive: true },
-      },
-      select: {
-        lastReadAt: true,
-        conversation: {
-          select: {
-            id: true,
-            type: true,
-            title: true,
-            description: true,
-            schoolShort: true,
-            department: true,
-            courseCode: true,
-            updatedAt: true,
-            _count: { select: { members: true } },
-            members: {
-              where: { userId: { not: userId } },
-              take: 3,
-              select: {
-                userId: true,
-                lastReadAt: true,
-                user: {
-                  select: {
-                    profile: {
-                      select: {
-                        nickname: true,
-                        department: true,
-                        level: true,
-                        lastSeenAt: true,
-                        school: { select: { shortName: true } },
-                      },
-                    },
-                  },
-                },
-              },
-            },
-            messages: {
-              where: { isDeleted: false },
-              orderBy: { createdAt: 'desc' },
-              take: 1,
-              select: {
-                id: true,
-                content: true,
-                senderId: true,
-                createdAt: true,
-                sender: {
-                  select: {
-                    profile: { select: { nickname: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      orderBy: {
-        conversation: { updatedAt: 'desc' },
-      },
-    });
+    const unreadMap = new Map<string, number>();
+    for (const row of unreadRows) {
+      unreadMap.set(row.conversationId, Number(row.unread ?? 0));
+    }
 
     const onlineThreshold = Date.now() - ONLINE_WINDOW_MS;
 
-    const conversations = await Promise.all(
-      memberships.map(async (membership) => {
-        const conv = membership.conversation;
-        const latest = conv.messages[0] ?? null;
+    const conversations = memberships.map((membership) => {
+      const conv = membership.conversation;
+      const latest = conv.messages[0] ?? null;
+      const unreadCount = unreadMap.get(conv.id) ?? 0;
 
-        const unreadCount = await db.chatMessage.count({
-          where: {
-            conversationId: conv.id,
-            isDeleted: false,
-            senderId: { not: userId },
-            createdAt: { gt: membership.lastReadAt },
-          },
-        });
+      const isDm = conv.type === 'DM';
+      const peer = isDm ? conv.members[0] : null;
+      const peerProfile = peer?.user.profile ?? null;
+      const peerOnline = Boolean(
+        peerProfile?.lastSeenAt && peerProfile.lastSeenAt.getTime() >= onlineThreshold
+      );
 
-        const isDm = conv.type === 'DM';
-        const peer = isDm ? conv.members[0] : null;
-        const peerProfile = peer?.user.profile ?? null;
-        const peerOnline = Boolean(
-          peerProfile?.lastSeenAt && peerProfile.lastSeenAt.getTime() >= onlineThreshold
-        );
+      const displayName = isDm
+        ? peerProfile
+          ? `@${peerProfile.nickname}`
+          : 'Student'
+        : conv.title ?? 'Study Room';
+      const shortName = isDm
+        ? peerProfile?.nickname ?? 'Student'
+        : (conv.courseCode || conv.title || 'Room').slice(0, 16);
+      const initials = isDm
+        ? (peerProfile?.nickname ?? 'ST').slice(0, 2).toUpperCase()
+        : (conv.title ?? 'RM')
+            .split(/\s+/)
+            .map((w) => w[0])
+            .filter(Boolean)
+            .slice(0, 2)
+            .join('')
+            .toUpperCase();
 
-        const displayName = isDm
-          ? peerProfile
-            ? `@${peerProfile.nickname}`
-            : 'Student'
-          : conv.title ?? 'Study Room';
-        const shortName = isDm
-          ? peerProfile?.nickname ?? 'Student'
-          : (conv.courseCode || conv.title || 'Room').slice(0, 16);
-        const initials = isDm
-          ? (peerProfile?.nickname ?? 'ST').slice(0, 2).toUpperCase()
-          : (conv.title ?? 'RM')
-              .split(/\s+/)
-              .map((w) => w[0])
-              .filter(Boolean)
-              .slice(0, 2)
-              .join('')
-              .toUpperCase();
+      const statusLocation = isDm
+        ? [
+            peerProfile?.school.shortName,
+            peerProfile ? formatLevelLabel(peerProfile.level) : null,
+            peerProfile?.department,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : `${conv._count.members} ${conv._count.members === 1 ? 'member' : 'members'}`;
 
-        const statusLocation = isDm
-          ? [
-              peerProfile?.school.shortName,
-              peerProfile ? formatLevelLabel(peerProfile.level) : null,
-              peerProfile?.department,
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          : `${conv._count.members} ${conv._count.members === 1 ? 'member' : 'members'}`;
-
-        let preview = isDm
-          ? 'New conversation — say hi!'
-          : conv.description || 'Start the study chat!';
-        if (latest) {
-          const textPreview = formatMessagePreview(latest.content);
-          if (isDm) {
-            preview = latest.senderId === userId ? `You: ${textPreview}` : textPreview;
-          } else {
-            const author =
-              latest.senderId === userId
-                ? 'You'
-                : latest.sender.profile?.nickname ?? 'Student';
-            preview = `${author}: ${textPreview}`;
-          }
+      let preview = isDm
+        ? 'New conversation — say hi!'
+        : conv.description || 'Start the study chat!';
+      if (latest) {
+        const textPreview = formatMessagePreview(latest.content);
+        if (isDm) {
+          preview = latest.senderId === userId ? `You: ${textPreview}` : textPreview;
+        } else {
+          const author =
+            latest.senderId === userId
+              ? 'You'
+              : latest.sender.profile?.nickname ?? 'Student';
+          preview = `${author}: ${textPreview}`;
         }
+      }
 
-        const timeIso = (latest?.createdAt ?? conv.updatedAt).toISOString();
+      const timeIso = (latest?.createdAt ?? conv.updatedAt).toISOString();
 
-        const toneSeed = peer?.userId ?? shortName;
-        let toneHash = 0;
-        for (let i = 0; i < toneSeed.length; i++) {
-          toneHash = (toneHash * 31 + toneSeed.charCodeAt(i)) | 0;
-        }
-        const dmTone: 'cyan' | 'violet' = Math.abs(toneHash) % 2 === 0 ? 'cyan' : 'violet';
-        const threadTone: 'cyan' | 'violet' = isDm ? dmTone : 'violet';
+      const toneSeed = peer?.userId ?? shortName;
+      let toneHash = 0;
+      for (let i = 0; i < toneSeed.length; i++) {
+        toneHash = (toneHash * 31 + toneSeed.charCodeAt(i)) | 0;
+      }
+      const dmTone: 'cyan' | 'violet' = Math.abs(toneHash) % 2 === 0 ? 'cyan' : 'violet';
+      const threadTone: 'cyan' | 'violet' = isDm ? dmTone : 'violet';
 
-        return {
-          id: conv.id,
-          kind: isDm ? ('dm' as const) : ('group' as const),
-          type: conv.type,
-          name: displayName,
-          shortName,
-          initials,
-          statusLocation,
-          peerUserId: peer?.userId ?? null,
-          ringTone: threadTone,
-          unreadTone: threadTone,
-          online: isDm ? peerOnline : conv._count.members > 0,
-          preview,
-          time: formatChatTimestamp(timeIso),
-          updatedAt: timeIso,
-          unread: unreadCount,
-          pinned: !isDm ? conv.description ?? undefined : undefined,
-          memberCount: !isDm ? conv._count.members : undefined,
-          liveLabel: !isDm ? shortName : undefined,
-        };
-      })
-    );
+      return {
+        id: conv.id,
+        kind: isDm ? ('dm' as const) : ('group' as const),
+        type: conv.type,
+        name: displayName,
+        shortName,
+        initials,
+        statusLocation,
+        peerUserId: peer?.userId ?? null,
+        ringTone: threadTone,
+        unreadTone: threadTone,
+        online: isDm ? peerOnline : conv._count.members > 0,
+        preview,
+        time: formatChatTimestamp(timeIso),
+        updatedAt: timeIso,
+        unread: unreadCount,
+        pinned: !isDm ? conv.description ?? undefined : undefined,
+        memberCount: !isDm ? conv._count.members : undefined,
+        liveLabel: !isDm ? shortName : undefined,
+      };
+    });
 
     const totalUnread = conversations.reduce((sum, item) => sum + item.unread, 0);
 

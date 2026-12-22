@@ -29,6 +29,11 @@ import type { ChatMessage, CurrentUser, School } from '@/components/shell/types'
 import { compressYardImage } from '@/components/yard/imageUtils';
 import { VoiceNotePlayer } from '@/components/yard/VoiceNotePlayer';
 import {
+  mergeThreadMessages,
+  trimCachedMessages,
+  type CacheableThreadBubble,
+} from '@/lib/yard/chatCache';
+import {
   ALLOWED_REACTIONS,
   formatDuration,
   MAX_VOICE_BYTES,
@@ -39,22 +44,7 @@ import { getYardTagLabel, YARD_TAGS } from '@/lib/yardMedia';
 
 type YardFilterTab = 'all' | 'dms' | 'groups' | 'trending';
 
-interface ThreadBubble {
-  id: string;
-  clientMessageId?: string | null;
-  sender: 'me' | 'them';
-  author: string;
-  text: string;
-  time: string;
-  createdAt: string;
-  read?: boolean;
-  isVoice?: boolean;
-  voiceSeconds?: number;
-  voiceUrl?: string;
-  reactions: NormalizedReaction[];
-  pending?: boolean;
-  failed?: boolean;
-}
+type ThreadBubble = CacheableThreadBubble;
 
 interface ConversationSummary {
   id: string;
@@ -164,6 +154,81 @@ function formatNowShort(): string {
   return `${h12}:${String(now.getMinutes()).padStart(2, '0')} ${ampm}`;
 }
 
+const memoryInboxCache = new Map<string, ConversationSummary[]>();
+const memoryThreadCache = new Map<string, ThreadBubble[]>();
+
+function inboxStorageKey(userId: string): string {
+  return `jotta-yard-inbox-v1:${userId}`;
+}
+
+function threadStorageKey(userId: string, conversationId: string): string {
+  return `jotta-yard-thread-v1:${userId}:${conversationId}`;
+}
+
+function readCachedInbox(userId: string): ConversationSummary[] {
+  const inMemory = memoryInboxCache.get(userId);
+  if (inMemory) return inMemory;
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(inboxStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed as ConversationSummary[];
+    memoryInboxCache.set(userId, valid);
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedInbox(userId: string, list: ConversationSummary[]): void {
+  memoryInboxCache.set(userId, list);
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(inboxStorageKey(userId), JSON.stringify(list.slice(0, 60)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readCachedThread(userId: string, conversationId: string): ThreadBubble[] {
+  const cacheKey = `${userId}:${conversationId}`;
+  const inMemory = memoryThreadCache.get(cacheKey);
+  if (inMemory) return inMemory;
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(threadStorageKey(userId, conversationId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed as ThreadBubble[];
+    memoryThreadCache.set(cacheKey, valid);
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedThread(
+  userId: string,
+  conversationId: string,
+  messages: ThreadBubble[]
+): void {
+  const trimmed = trimCachedMessages(messages, 40);
+  const cacheKey = `${userId}:${conversationId}`;
+  memoryThreadCache.set(cacheKey, trimmed);
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      threadStorageKey(userId, conversationId),
+      JSON.stringify(trimmed)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function YardTab({
   selectedSchool,
   currentUser,
@@ -185,8 +250,10 @@ export function YardTab({
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Real server-backed conversations & messages
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  // Real server-backed conversations & messages (hydrated instantly from SWR cache)
+  const [conversations, setConversations] = useState<ConversationSummary[]>(() =>
+    currentUser?.id ? readCachedInbox(currentUser.id) : []
+  );
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState('');
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -245,6 +312,11 @@ export function YardTab({
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const hasVisitedThreadRef = useRef(false);
   const lastMessageIsoRef = useRef<string | null>(null);
+  const lastScrolledThreadRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setPosts(initialMessages);
+  }, [initialMessages]);
 
   const fetchConversations = useCallback(
     async (silent = false) => {
@@ -264,6 +336,7 @@ export function YardTab({
         if (!res.ok) throw new Error(data.error ?? 'Could not load conversations.');
         const list = Array.isArray(data.conversations) ? data.conversations : [];
         setConversations(list);
+        writeCachedInbox(currentUser.id, list);
         setInboxError('');
         const total =
           typeof data.totalUnread === 'number'
@@ -289,7 +362,12 @@ export function YardTab({
       onUnreadChange?.(0);
       return;
     }
-    void fetchConversations(false);
+    const cached = readCachedInbox(currentUser.id);
+    if (cached.length > 0) {
+      setConversations(cached);
+      onUnreadChange?.(cached.reduce((sum, item) => sum + item.unread, 0));
+    }
+    void fetchConversations(cached.length > 0);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchConversations(true);
@@ -299,9 +377,9 @@ export function YardTab({
   }, [currentUser, fetchConversations, onUnreadChange]);
 
   const fetchThreadMessages = useCallback(
-    async (conversationId: string, delta: boolean) => {
+    async (conversationId: string, delta: boolean, silent = delta) => {
       if (!currentUser) return;
-      if (!delta) setThreadLoading(true);
+      if (!silent) setThreadLoading(true);
       try {
         const params = new URLSearchParams();
         if (delta && lastMessageIsoRef.current) {
@@ -320,39 +398,22 @@ export function YardTab({
         };
         if (!res.ok) throw new Error(data.error ?? 'Could not load messages.');
         const incoming = Array.isArray(data.messages) ? data.messages : [];
-        const peerReadMs = data.peerReadAt ? Date.parse(data.peerReadAt) : 0;
+        const peerReadAtMs = data.peerReadAt ? Date.parse(data.peerReadAt) : 0;
         if (Array.isArray(data.peerReaders)) {
           setPeerReaders(data.peerReaders);
         }
 
         setThreadError('');
         setThreadMessages((prev) => {
-          const base = delta ? [...prev] : [];
-          const seenIds = new Set(base.map((m) => m.id));
-          const seenClientIds = new Set(
-            base.map((m) => m.clientMessageId).filter((id): id is string => Boolean(id))
+          const { messages: reconciled, latestSettledCreatedAt } = mergeThreadMessages(
+            prev,
+            incoming,
+            { delta, peerReadAtMs }
           );
-
-          for (const msg of incoming) {
-            if (seenIds.has(msg.id)) continue;
-            if (msg.clientMessageId && seenClientIds.has(msg.clientMessageId)) {
-              const idx = base.findIndex((m) => m.clientMessageId === msg.clientMessageId);
-              if (idx >= 0) base[idx] = msg;
-              continue;
-            }
-            base.push(msg);
+          if (latestSettledCreatedAt) {
+            lastMessageIsoRef.current = latestSettledCreatedAt;
           }
-
-          const reconciled = peerReadMs
-            ? base.map((m) =>
-                m.sender === 'me' && !m.pending && Date.parse(m.createdAt) <= peerReadMs
-                  ? { ...m, read: true }
-                  : m
-              )
-            : base;
-
-          const newest = reconciled.filter((m) => !m.pending).at(-1);
-          if (newest?.createdAt) lastMessageIsoRef.current = newest.createdAt;
+          writeCachedThread(currentUser.id, conversationId, reconciled);
           return reconciled;
         });
 
@@ -361,34 +422,37 @@ export function YardTab({
             const next = prev.map((item) =>
               item.id === conversationId ? { ...item, unread: 0 } : item
             );
+            writeCachedInbox(currentUser.id, next);
             onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
             return next;
           });
         }
       } catch (err) {
-        if (!delta) {
+        if (!silent) {
           setThreadError(err instanceof Error ? err.message : 'Could not load messages.');
         }
       } finally {
-        if (!delta) setThreadLoading(false);
+        if (!silent) setThreadLoading(false);
       }
     },
     [currentUser, onUnreadChange]
   );
 
-  // Sync active thread messages on open + lightweight 4s visible-tab polling
+  // Sync active thread messages on open (hydrate cache in 0ms) + 4s visible-tab delta polling
   useEffect(() => {
     if (!activeThreadId || !currentUser) return;
-    lastMessageIsoRef.current = null;
-    setThreadMessages([]);
+    const cached = readCachedThread(currentUser.id, activeThreadId);
+    const newestCached = cached.filter((m) => !m.pending).at(-1);
+    lastMessageIsoRef.current = newestCached?.createdAt ?? null;
+    setThreadMessages(cached);
     setPeerReaders([]);
     setThreadError('');
     setReactionPickerFor(null);
-    void fetchThreadMessages(activeThreadId, false);
+    void fetchThreadMessages(activeThreadId, false, cached.length > 0);
 
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void fetchThreadMessages(activeThreadId, true);
+        void fetchThreadMessages(activeThreadId, true, true);
       }
     }, 4_000);
     return () => window.clearInterval(timer);
@@ -469,10 +533,10 @@ export function YardTab({
     setActiveThreadId(id);
     setConversations((prev) => {
       const next = prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item));
+      if (currentUser) writeCachedInbox(currentUser.id, next);
       onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
       return next;
     });
-    void fetch(`/api/yard/conversations/${id}/read`, { method: 'PATCH' }).catch(() => null);
   };
 
   const openPeerProfile = useCallback(async (userId: string) => {
@@ -667,23 +731,27 @@ export function YardTab({
       }
       const confirmed = data.message;
       lastMessageIsoRef.current = confirmed.createdAt;
-      setThreadMessages((prev) =>
-        prev.map((m) => (m.clientMessageId === clientMessageId ? confirmed : m))
-      );
-      setConversations((prev) =>
-        prev
+      setThreadMessages((prev) => {
+        const next = prev.map((m) => (m.clientMessageId === clientMessageId ? confirmed : m));
+        if (currentUser) writeCachedThread(currentUser.id, activeThreadId, next);
+        return next;
+      });
+      setConversations((prev) => {
+        const next = prev
           .map((item) =>
             item.id === activeThreadId
               ? {
                   ...item,
-                  preview: item.kind === 'dm' ? `You: ${confirmed.text}` : `You: ${confirmed.text}`,
+                  preview: `You: ${confirmed.text}`,
                   time: confirmed.time,
                   updatedAt: confirmed.createdAt,
                 }
               : item
           )
-          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-      );
+          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+        if (currentUser) writeCachedInbox(currentUser.id, next);
+        return next;
+      });
     } catch (err) {
       setThreadError(err instanceof Error ? err.message : 'Message failed to send.');
       setThreadMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId));
@@ -722,9 +790,13 @@ export function YardTab({
         }
         const confirmed = data.message;
         lastMessageIsoRef.current = confirmed.createdAt;
-        setThreadMessages((prev) => [...prev, confirmed]);
-        setConversations((prev) =>
-          prev
+        setThreadMessages((prev) => {
+          const next = [...prev, confirmed];
+          if (currentUser) writeCachedThread(currentUser.id, conversationId, next);
+          return next;
+        });
+        setConversations((prev) => {
+          const next = prev
             .map((item) =>
               item.id === conversationId
                 ? {
@@ -735,15 +807,17 @@ export function YardTab({
                   }
                 : item
             )
-            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-        );
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+          if (currentUser) writeCachedInbox(currentUser.id, next);
+          return next;
+        });
       } catch (err) {
         setThreadError(err instanceof Error ? err.message : 'Voice note upload failed.');
       } finally {
         setUploadingVoice(false);
       }
     },
-    []
+    [currentUser]
   );
 
   const startVoiceRecording = async () => {
@@ -833,9 +907,11 @@ export function YardTab({
       );
       const data = (await res.json()) as { reactions?: NormalizedReaction[] };
       if (!res.ok || !Array.isArray(data.reactions)) return;
-      setThreadMessages((prev) =>
-        prev.map((m) => (m.id === bubbleId ? { ...m, reactions: data.reactions! } : m))
-      );
+      setThreadMessages((prev) => {
+        const next = prev.map((m) => (m.id === bubbleId ? { ...m, reactions: data.reactions! } : m));
+        if (currentUser) writeCachedThread(currentUser.id, activeThreadId, next);
+        return next;
+      });
     } catch {
       // leave existing reactions unchanged on transient error
     }
@@ -945,11 +1021,21 @@ export function YardTab({
     };
   }, [activeThread?.kind, peerReaders, threadMessages]);
 
-  // Smooth scroll to latest bubble when opening a thread or receiving a new message
+  // Snap instantly on thread open, smooth scroll on newly arriving messages
   useEffect(() => {
-    if (!activeThreadId) return;
+    if (!activeThreadId) {
+      lastScrolledThreadRef.current = null;
+      return;
+    }
+    const isInitialForThread = lastScrolledThreadRef.current !== activeThreadId;
+    if (threadMessages.length > 0) {
+      lastScrolledThreadRef.current = activeThreadId;
+    }
     const raf = window.requestAnimationFrame(() => {
-      threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      threadEndRef.current?.scrollIntoView({
+        behavior: isInitialForThread ? 'auto' : 'smooth',
+        block: 'end',
+      });
     });
     return () => window.cancelAnimationFrame(raf);
   }, [activeThreadId, threadMessages.length]);

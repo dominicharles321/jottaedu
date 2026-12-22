@@ -62,26 +62,38 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid conversation ID.' }, { status: 400 });
     }
 
-    const conversation = await db.conversation.findUnique({
-      where: { id: conversationId },
-      select: { id: true, type: true, isPublic: true, isActive: true },
-    });
-    if (!conversation || !conversation.isActive) {
-      return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
-    }
-
-    let member = await db.conversationMember.findUnique({
+    const existingMember = await db.conversationMember.findUnique({
       where: { conversationId_userId: { conversationId, userId } },
-      select: { id: true },
+      select: {
+        id: true,
+        lastReadAt: true,
+        conversation: {
+          select: { id: true, type: true, isPublic: true, isActive: true },
+        },
+      },
     });
-    if (!member) {
+
+    let lastReadAt = existingMember?.lastReadAt ?? null;
+    if (existingMember) {
+      if (!existingMember.conversation.isActive) {
+        return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
+      }
+    } else {
+      const conversation = await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { id: true, type: true, isPublic: true, isActive: true },
+      });
+      if (!conversation || !conversation.isActive) {
+        return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
+      }
       if (!conversation.isPublic) {
         return NextResponse.json({ error: 'You do not have access to this chat.' }, { status: 403 });
       }
-      member = await db.conversationMember.create({
+      const createdMember = await db.conversationMember.create({
         data: { conversationId, userId, role: 'MEMBER' },
-        select: { id: true },
+        select: { lastReadAt: true },
       });
+      lastReadAt = createdMember.lastReadAt;
     }
 
     const url = new URL(request.url);
@@ -141,13 +153,18 @@ export async function GET(
       };
     });
 
-    // Best-effort mark viewer as read & active when fetching messages
-    void db.conversationMember
-      .update({
-        where: { conversationId_userId: { conversationId, userId } },
-        data: { lastReadAt: new Date() },
-      })
-      .catch(() => null);
+    // Only write lastReadAt when there are actually unread incoming messages to clear
+    const hasUnreadIncoming =
+      !lastReadAt ||
+      ordered.some((msg) => msg.senderId !== userId && msg.createdAt > lastReadAt);
+    if (hasUnreadIncoming) {
+      void db.conversationMember
+        .update({
+          where: { conversationId_userId: { conversationId, userId } },
+          data: { lastReadAt: new Date() },
+        })
+        .catch(() => null);
+    }
 
     return NextResponse.json({
       messages: ordered.map((msg) => serializeMessage(msg, userId, peerMaxLastReadAt)),
