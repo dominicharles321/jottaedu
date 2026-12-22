@@ -26,51 +26,64 @@ function sanitizeHistory(raw: unknown): HistoryMessage[] {
     });
 }
 
+const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGE_?ME|ENTER_|INSERT_|XXX)/i;
+
+function getValidGroqKey(): string | null {
+  const raw = process.env.GROQ_API_KEY?.trim();
+  if (!raw || raw.length < 16 || PLACEHOLDER_KEY_RE.test(raw)) return null;
+  return raw;
+}
+
 export async function POST(request: Request) {
-  const session = await getServerSession(authOptions);
-  const userId = session?.user?.id;
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sign in with Google to ask Jotta Tutor questions.' },
-      { status: 401 }
-    );
-  }
-
-  const rate = await checkAndRecordRateLimit(userId, 'topic_ask_tutor', 25, 60_000 * 10);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: 'Tutor limit reached for now. Take a quick breather and try again in a few minutes.' },
-      { status: 429 }
-    );
-  }
-
-  let body: Record<string, unknown>;
   try {
-    const parsed: unknown = await request.json();
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const session = await getServerSession(authOptions);
+    const userId = session?.user?.id;
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Sign in with Google to ask Jotta Tutor questions.' },
+        { status: 401 }
+      );
+    }
+
+    try {
+      const rate = await checkAndRecordRateLimit(userId, 'topic_ask_tutor', 25, 60_000 * 10);
+      if (!rate.allowed) {
+        return NextResponse.json(
+          { error: 'Tutor limit reached for now. Take a quick breather and try again in a few minutes.' },
+          { status: 429 }
+        );
+      }
+    } catch (rateErr) {
+      console.warn('Ask Jotta rate-limit check skipped:', rateErr);
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
       return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
     }
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
-  }
 
-  const question = typeof body.question === 'string' ? body.question.trim() : '';
-  const courseCode = typeof body.courseCode === 'string' ? body.courseCode.trim().slice(0, 40) : '';
-  const topicTitle = typeof body.topicTitle === 'string' ? body.topicTitle.trim().slice(0, 160) : '';
-  const sectionTitle = typeof body.sectionTitle === 'string' ? body.sectionTitle.trim().slice(0, 160) : '';
-  const excerpt = typeof body.excerpt === 'string' ? body.excerpt.trim().slice(0, 2500) : '';
-  const mode = typeof body.mode === 'string' ? body.mode.trim() : 'TUTOR';
-  const history = sanitizeHistory(body.history);
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    const courseCode = typeof body.courseCode === 'string' ? body.courseCode.trim().slice(0, 40) : '';
+    const topicTitle = typeof body.topicTitle === 'string' ? body.topicTitle.trim().slice(0, 160) : '';
+    const sectionTitle = typeof body.sectionTitle === 'string' ? body.sectionTitle.trim().slice(0, 160) : '';
+    const excerpt = typeof body.excerpt === 'string' ? body.excerpt.trim().slice(0, 2500) : '';
+    const mode = typeof body.mode === 'string' ? body.mode.trim() : 'TUTOR';
+    const history = sanitizeHistory(body.history);
 
-  if (!question || question.length > 700) {
-    return NextResponse.json(
-      { error: 'Ask a clear question (under 700 characters).' },
-      { status: 400 }
-    );
-  }
+    if (!question || question.length > 700) {
+      return NextResponse.json(
+        { error: 'Ask a clear question (under 700 characters).' },
+        { status: 400 }
+      );
+    }
 
-  const systemInstruction = `You are Jotta Tutor, a calm, sharp university tutor helping Nigerian undergraduates truly understand concepts fast.
+    const systemInstruction = `You are Jotta Tutor, a calm, sharp university tutor helping Nigerian undergraduates truly understand concepts fast.
 Rules:
 - Keep answers concise, structured, and easy to read on a phone (usually 90–200 words).
 - Start directly with the explanation (no fluff or "Great question!").
@@ -80,28 +93,28 @@ Rules:
 - If the student changes subject away from the lesson excerpt, answer their actual question naturally.
 - Use plain text with short bullet points ("- ") if helpful. No raw HTML, no decorative emoji.`;
 
-  const contextBlock = [
-    courseCode ? `Course: ${courseCode}` : '',
-    topicTitle ? `Lesson: ${topicTitle}` : '',
-    sectionTitle ? `Section: ${sectionTitle}` : '',
-    excerpt ? `Lesson excerpt:\n"""\n${excerpt}\n"""` : '',
-    mode !== 'TUTOR' ? `Requested style: ${mode}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+    const contextBlock = [
+      courseCode ? `Course: ${courseCode}` : '',
+      topicTitle ? `Lesson: ${topicTitle}` : '',
+      sectionTitle ? `Section: ${sectionTitle}` : '',
+      excerpt ? `Lesson excerpt:\n"""\n${excerpt}\n"""` : '',
+      mode !== 'TUTOR' ? `Requested style: ${mode}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
 
-  const historyBlock = history.length
-    ? `\nRecent conversation:\n${history
-        .map((m) => `${m.role === 'user' ? 'Student' : 'Jotta'}: ${m.text}`)
-        .join('\n')}`
-    : '';
+    const historyBlock = history.length
+      ? `\nRecent conversation:\n${history
+          .map((m) => `${m.role === 'user' ? 'Student' : 'Jotta'}: ${m.text}`)
+          .join('\n')}`
+      : '';
 
-  const fullPrompt = `${contextBlock}${historyBlock}\n\nStudent question: ${question}`;
+    const fullPrompt = `${contextBlock}${historyBlock}\n\nStudent question: ${question}`;
 
-  try {
-    if (process.env.GROQ_API_KEY?.trim()) {
+    const groqKey = getValidGroqKey();
+    if (groqKey) {
       try {
-        const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+        const groq = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
         const completion = await groq.chat.completions.create({
           model: 'llama-3.3-70b-versatile',
           temperature: 0.35,
@@ -120,7 +133,10 @@ Rules:
       }
     }
 
-    const reply = await generateAiAnswer(fullPrompt, undefined, { systemInstruction });
+    const reply = await generateAiAnswer(fullPrompt, undefined, {
+      systemInstruction,
+      thinkingLevel: 'low',
+    });
     return NextResponse.json({ reply, provider: 'GEMINI' });
   } catch (error) {
     if (error instanceof AiServiceError) {

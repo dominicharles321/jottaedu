@@ -64,7 +64,17 @@ export function AskJottaSheet({
           history: historySnapshot,
         }),
       });
-      const data = (await res.json()) as { reply?: string; error?: string };
+      const rawText = await res.text();
+      let data: { reply?: string; error?: string } = {};
+      try {
+        data = JSON.parse(rawText) as { reply?: string; error?: string };
+      } catch {
+        throw new Error(
+          res.status === 504
+            ? 'Jotta Tutor took too long to reply. Please try again.'
+            : 'Jotta Tutor hit a temporary server error. Please try again in a moment.'
+        );
+      }
       if (!res.ok || !data.reply) {
         throw new Error(data.error ?? 'Could not reach Jotta Tutor right now.');
       }

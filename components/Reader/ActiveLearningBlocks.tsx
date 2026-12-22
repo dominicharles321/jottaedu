@@ -247,11 +247,26 @@ export function ExplainItBackCard({
           excerpt: excerpt.slice(0, 2000),
         }),
       });
-      const data = (await res.json()) as FeedbackPayload & { error?: string };
-      if (!res.ok) {
+      const rawText = await res.text();
+      let data: Partial<FeedbackPayload> & { error?: string } = {};
+      try {
+        data = JSON.parse(rawText) as Partial<FeedbackPayload> & { error?: string };
+      } catch {
+        throw new Error(
+          res.status === 504
+            ? 'Checking took too long. Please try again.'
+            : 'Could not check your explanation right now. Please try again in a moment.'
+        );
+      }
+      if (!res.ok || !data.verdict || !data.strengths || !data.gap || !data.sharperLine) {
         throw new Error(data.error ?? 'Could not check your explanation right now.');
       }
-      setFeedback(data);
+      setFeedback({
+        verdict: data.verdict,
+        strengths: data.strengths,
+        gap: data.gap,
+        sharperLine: data.sharperLine,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not check your explanation.');
     } finally {

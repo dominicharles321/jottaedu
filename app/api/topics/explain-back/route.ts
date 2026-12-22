@@ -38,49 +38,62 @@ function parseFeedback(raw: string): ExplainBackResult {
   return { verdict, strengths, gap, sharperLine };
 }
 
+const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGE_?ME|ENTER_|INSERT_|XXX)/i;
+
+function getValidGroqKey(): string | null {
+  const raw = process.env.GROQ_API_KEY?.trim();
+  if (!raw || raw.length < 16 || PLACEHOLDER_KEY_RE.test(raw)) return null;
+  return raw;
+}
+
 export async function POST(request: Request) {
-  const session = await getServerSession(authOptions);
-  const userId = session?.user?.id;
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Sign in with Google to get feedback on your explanation.' },
-      { status: 401 }
-    );
-  }
-
-  const rate = await checkAndRecordRateLimit(userId, 'topic_explain_back', 20, 60_000 * 10);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: 'Feedback limit reached for now. Try again in a few minutes.' },
-      { status: 429 }
-    );
-  }
-
-  let body: Record<string, unknown>;
   try {
-    const parsed: unknown = await request.json();
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const session = await getServerSession(authOptions);
+    const userId = session?.user?.id;
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Sign in with Google to get feedback on your explanation.' },
+        { status: 401 }
+      );
+    }
+
+    try {
+      const rate = await checkAndRecordRateLimit(userId, 'topic_explain_back', 20, 60_000 * 10);
+      if (!rate.allowed) {
+        return NextResponse.json(
+          { error: 'Feedback limit reached for now. Try again in a few minutes.' },
+          { status: 429 }
+        );
+      }
+    } catch (rateErr) {
+      console.warn('Explain It Back rate-limit check skipped:', rateErr);
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
       return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
     }
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
-  }
 
-  const promptText = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 500) : '';
-  const studentAnswer = typeof body.answer === 'string' ? body.answer.trim() : '';
-  const excerpt = typeof body.excerpt === 'string' ? body.excerpt.trim().slice(0, 2200) : '';
-  const courseCode = typeof body.courseCode === 'string' ? body.courseCode.trim().slice(0, 40) : '';
-  const topicTitle = typeof body.topicTitle === 'string' ? body.topicTitle.trim().slice(0, 160) : '';
+    const promptText = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 500) : '';
+    const studentAnswer = typeof body.answer === 'string' ? body.answer.trim() : '';
+    const excerpt = typeof body.excerpt === 'string' ? body.excerpt.trim().slice(0, 2200) : '';
+    const courseCode = typeof body.courseCode === 'string' ? body.courseCode.trim().slice(0, 40) : '';
+    const topicTitle = typeof body.topicTitle === 'string' ? body.topicTitle.trim().slice(0, 160) : '';
 
-  if (studentAnswer.length < 8 || studentAnswer.length > 1000) {
-    return NextResponse.json(
-      { error: 'Write at least a short sentence (8–1000 characters) so Jotta can check your understanding.' },
-      { status: 400 }
-    );
-  }
+    if (studentAnswer.length < 8 || studentAnswer.length > 1000) {
+      return NextResponse.json(
+        { error: 'Write at least a short sentence (8–1000 characters) so Jotta can check your understanding.' },
+        { status: 400 }
+      );
+    }
 
-  const aiPrompt = `Evaluate a university student's Feynman ("Explain It Back") answer accurately and kindly.
+    const aiPrompt = `Evaluate a university student's Feynman ("Explain It Back") answer accurately and kindly.
 Course: ${courseCode} — ${topicTitle}
 Prompt asked: ${promptText || 'Explain the main idea in your own words.'}
 Lesson context:
@@ -101,10 +114,10 @@ Return ONLY valid JSON with these exact keys:
 }
 No markdown fences, no emoji.`;
 
-  try {
-    if (process.env.GROQ_API_KEY?.trim()) {
+    const groqKey = getValidGroqKey();
+    if (groqKey) {
       try {
-        const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+        const groq = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
         const completion = await groq.chat.completions.create({
           model: 'llama-3.3-70b-versatile',
           temperature: 0.25,
@@ -120,7 +133,23 @@ No markdown fences, no emoji.`;
       }
     }
 
-    const raw = await generateAiAnswer(aiPrompt);
+    const raw = await generateAiAnswer(aiPrompt, undefined, {
+      thinkingLevel: 'low',
+      responseFormat: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            verdict: { type: 'string' },
+            strengths: { type: 'string' },
+            gap: { type: 'string' },
+            sharperLine: { type: 'string' },
+          },
+          required: ['verdict', 'strengths', 'gap', 'sharperLine'],
+        },
+      },
+    });
     return NextResponse.json({ ...parseFeedback(raw), provider: 'GEMINI' });
   } catch (error) {
     if (error instanceof AiServiceError) {

@@ -118,8 +118,12 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [previewLens, setPreviewLens] = useState<LessonLens>('all');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [tocMode, setTocMode] = useState<'scan' | 'manual'>('scan');
+  const [manualChapter, setManualChapter] = useState('');
+  const [manualTopics, setManualTopics] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const diagramFileRef = useRef<HTMLInputElement>(null);
+  const step3Ref = useRef<HTMLElement>(null);
 
   const palette = useMemo(
     () =>
@@ -204,6 +208,77 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     setStatus(selectedTopic.status);
   }, [selectedTopic, selectedCourse]);
 
+  const readJsonSafe = async <T,>(response: Response, fallback: string): Promise<T> => {
+    const text = await response.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      if (response.status === 413) {
+        throw new Error('Image is too large for the server. Try a smaller photo or switch to Type Manually.');
+      }
+      if (response.status === 504) {
+        throw new Error('The AI request timed out. Please try again with a clearer, cropped image.');
+      }
+      throw new Error(
+        text.trim().length > 0 && text.trim().length < 180
+          ? text.trim()
+          : fallback
+      );
+    }
+  };
+
+  const compressImageForToc = async (file: File): Promise<File> => {
+    if (file.type === 'image/gif' || file.size < 450_000) return file;
+    return new Promise((resolve) => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1600;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = maxDim / Math.max(width, height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            URL.revokeObjectURL(objectUrl);
+            resolve(file);
+            return;
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob(
+            (blob) => {
+              URL.revokeObjectURL(objectUrl);
+              if (!blob) {
+                resolve(file);
+                return;
+              }
+              const baseName = file.name.replace(/\.[^/.]+$/, '') || 'toc';
+              resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' }));
+            },
+            'image/jpeg',
+            0.82
+          );
+        } catch {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      };
+      img.src = objectUrl;
+    });
+  };
+
   const runTocExtraction = async () => {
     if (!image) {
       setError('Choose a textbook table-of-contents image first.');
@@ -213,20 +288,67 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     setError('');
     setMessage('');
     try {
+      const optimized = await compressImageForToc(image);
       const formData = new FormData();
       formData.set('mode', 'EXTRACT_TOC');
-      formData.set('image', image);
+      formData.set('image', optimized);
       if (selectedCourse) formData.set('courseCode', selectedCourse.code);
       const response = await fetch('/api/admin/ai-generate', { method: 'POST', body: formData });
-      const result = (await response.json()) as { chapters?: ExtractedChapter[]; error?: string };
-      if (!response.ok || !result.chapters) throw new Error(result.error ?? 'Could not extract the table of contents.');
+      const result = await readJsonSafe<{ chapters?: ExtractedChapter[]; error?: string }>(
+        response,
+        'Could not extract the table of contents. You can switch to Type Manually instead.'
+      );
+      if (!response.ok || !result.chapters) {
+        throw new Error(result.error ?? 'Could not extract the table of contents.');
+      }
       setExtractedChapters(result.chapters);
-      setMessage(`Extracted ${result.chapters.length} chapter${result.chapters.length === 1 ? '' : 's'}. Select a topic below to use it.`);
+      setMessage(`Extracted ${result.chapters.length} chapter${result.chapters.length === 1 ? '' : 's'}. Tap a topic below to open it in Step 3.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not extract the table of contents.');
     } finally {
       setExtracting(false);
     }
+  };
+
+  const addManualChapterTopics = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleanChapter = manualChapter.trim();
+    const cleanTopics = manualTopics
+      .split(/\r?\n|,/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    if (!cleanChapter || cleanTopics.length === 0) {
+      setError('Enter a chapter heading and at least one topic title.');
+      return;
+    }
+
+    setError('');
+    setExtractedChapters((prev) => {
+      const existingIdx = prev.findIndex(
+        (entry) => entry.chapter.toLowerCase() === cleanChapter.toLowerCase()
+      );
+      if (existingIdx >= 0) {
+        const next = [...prev];
+        const existingSet = new Set(next[existingIdx].topics.map((t) => t.toLowerCase()));
+        const merged = [
+          ...next[existingIdx].topics,
+          ...cleanTopics.filter((t) => !existingSet.has(t.toLowerCase())),
+        ];
+        next[existingIdx] = { ...next[existingIdx], topics: merged };
+        return next;
+      }
+      return [...prev, { chapter: cleanChapter, topics: cleanTopics }];
+    });
+
+    selectExtractedTopic(cleanChapter, cleanTopics[0]);
+    setManualTopics('');
+    setMessage(
+      cleanTopics.length === 1
+        ? `Added "${cleanTopics[0]}" under ${cleanChapter}. Ready to generate or write in Step 3.`
+        : `Added ${cleanTopics.length} topics under ${cleanChapter}. "${cleanTopics[0]}" is selected in Step 3.`
+    );
+    step3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const generateDraft = async () => {
@@ -253,13 +375,13 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           questionCount,
         }),
       });
-      const result = (await response.json()) as {
+      const result = await readJsonSafe<{
         content?: string;
         gistSummary?: string;
         provider?: string;
         discipline?: string;
         error?: string;
-      };
+      }>(response, 'Could not generate the note draft. Please try again.');
       if (!response.ok || !result.content || !result.gistSummary) {
         throw new Error(result.error ?? 'Could not generate the note draft.');
       }
@@ -635,47 +757,113 @@ labels:
       </section>
 
       <section className={`rounded-2xl border p-4 ${palette.surface}`}>
-        <div className="flex items-center gap-2">
-          <FileImage className={`h-5 w-5 ${palette.accent}`} aria-hidden="true" />
-          <div>
-            <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 2 · Table of Contents Photo</p>
-            <h2 className="mt-0.5 font-heading text-base font-bold">Extract a table of contents</h2>
-            <p className={`mt-0.5 text-xs ${palette.secondary}`}>Upload a clear photo to extract chapter and topic headings.</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FileImage className={`h-5 w-5 shrink-0 ${palette.accent}`} aria-hidden="true" />
+            <div>
+              <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 2 · Add Chapters &amp; Topics</p>
+              <h2 className="mt-0.5 font-heading text-base font-bold">Scan table of contents or type manually</h2>
+              <p className={`mt-0.5 text-xs ${palette.secondary}`}>Upload a clear photo (auto-resized for fast upload) or type your chapter and topic titles directly.</p>
+            </div>
+          </div>
+
+          <div className={`flex shrink-0 items-center rounded-xl border p-0.5 ${palette.control}`}>
+            <button
+              type="button"
+              onClick={() => setTocMode('scan')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                tocMode === 'scan' ? `${palette.button}` : palette.secondary
+              }`}
+            >
+              Scan Photo
+            </button>
+            <button
+              type="button"
+              onClick={() => setTocMode('manual')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                tocMode === 'manual' ? `${palette.button}` : palette.secondary
+              }`}
+            >
+              Type Manually
+            </button>
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
-            onChange={(event) => setImage(event.target.files?.[0] ?? null)}
-            className="sr-only"
-          />
-          <button type="button" onClick={() => fileRef.current?.click()} className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${palette.control}`}>
-            {image ? image.name : 'Choose image'}
-          </button>
-          <button type="button" onClick={() => void runTocExtraction()} disabled={!image || extracting} className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
-            {extracting ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            Extract chapters and topics
-          </button>
-          <span className={`text-[11px] ${palette.secondary}`}>JPEG, PNG, WebP or GIF · up to 8 MB</span>
-        </div>
+
+        {tocMode === 'scan' ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              onChange={(event) => setImage(event.target.files?.[0] ?? null)}
+              className="sr-only"
+            />
+            <button type="button" onClick={() => fileRef.current?.click()} className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${palette.control}`}>
+              {image ? image.name : 'Choose image'}
+            </button>
+            <button type="button" onClick={() => void runTocExtraction()} disabled={!image || extracting} className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
+              {extracting ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+              {extracting ? 'Extracting…' : 'Extract chapters and topics'}
+            </button>
+            <span className={`text-[11px] ${palette.secondary}`}>Auto-compressed before upload · JPEG, PNG, WebP, HEIC</span>
+          </div>
+        ) : (
+          <form onSubmit={addManualChapterTopics} className={`mt-3 grid gap-3 rounded-xl border p-3 ${palette.control}`}>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Chapter
+              <input
+                required
+                maxLength={200}
+                value={manualChapter}
+                onChange={(event) => setManualChapter(event.target.value)}
+                placeholder="e.g. Chapter 1: Parts of Speech"
+                className={fieldClass}
+              />
+            </label>
+            <label className={`text-xs font-semibold ${palette.secondary}`}>
+              Topic title(s) — one per line (or comma-separated)
+              <textarea
+                required
+                rows={3}
+                value={manualTopics}
+                onChange={(event) => setManualTopics(event.target.value)}
+                placeholder={'Nouns and Pronouns\nSubject-Verb Agreement\nActive and Passive Voice'}
+                className={`${fieldClass} resize-y`}
+              />
+            </label>
+            <button type="submit" className={`inline-flex items-center gap-1.5 justify-self-start rounded-xl px-4 py-2.5 text-xs font-bold ${palette.button}`}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add &amp; Select Topic
+            </button>
+          </form>
+        )}
+
         {extractedChapters.length > 0 && (
           <div className="mt-4 space-y-3">
             {extractedChapters.map((item, index) => (
               <div key={`${item.chapter}-${index}`} className={`rounded-xl border p-3 ${palette.control}`}>
                 <h3 className="text-sm font-bold">{item.chapter}</h3>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {item.topics.map((topicName) => (
-                    <button
-                      type="button"
-                      key={`${item.chapter}-${topicName}`}
-                      onClick={() => selectExtractedTopic(item.chapter, topicName)}
-                      className={`rounded-full border px-3 py-1.5 text-xs ${palette.surface} ${palette.secondary}`}
-                    >
-                      {topicName}
-                    </button>
-                  ))}
+                  {item.topics.map((topicName) => {
+                    const isPicked =
+                      chapter.toLowerCase() === item.chapter.toLowerCase() &&
+                      title.toLowerCase() === topicName.toLowerCase();
+                    return (
+                      <button
+                        type="button"
+                        key={`${item.chapter}-${topicName}`}
+                        onClick={() => {
+                          selectExtractedTopic(item.chapter, topicName);
+                          step3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                          isPicked ? `${palette.selected} ${palette.accent}` : `${palette.surface} ${palette.secondary}`
+                        }`}
+                      >
+                        {topicName}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ))}
@@ -683,7 +871,7 @@ labels:
         )}
       </section>
 
-      <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+      <section ref={step3Ref} className={`rounded-2xl border p-4 ${palette.surface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 3 · Generate, Preview &amp; Publish</p>

@@ -10,6 +10,8 @@ export interface AiImage {
 
 export interface GenerateAiOptions {
   systemInstruction?: string;
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  responseFormat?: Interactions.TextResponseFormat;
 }
 
 export type AiServiceErrorCode =
@@ -125,12 +127,17 @@ export async function generateAiAnswer(
     );
   }
 
+  const normalizedMime =
+    image?.mimeType?.toLowerCase() === 'image/jpg'
+      ? 'image/jpeg'
+      : image?.mimeType?.toLowerCase() || 'image/jpeg';
+
   const input: string | Array<Interactions.Content> = image
     ? [
         {
           type: 'image',
           data: image.data,
-          mime_type: image.mimeType,
+          mime_type: normalizedMime,
         },
         {
           type: 'text',
@@ -154,7 +161,11 @@ export async function generateAiAnswer(
       const interaction = await ai.interactions.create({
         model: GEMINI_MODEL,
         input,
-        system_instruction: options?.systemInstruction,
+        ...(options?.systemInstruction ? { system_instruction: options.systemInstruction } : {}),
+        ...(options?.thinkingLevel
+          ? { generation_config: { thinking_level: options.thinkingLevel } }
+          : {}),
+        ...(options?.responseFormat ? { response_format: options.responseFormat } : {}),
         store: false,
       });
 

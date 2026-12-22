@@ -107,11 +107,40 @@ function stripCodeFence(value: string): string {
   return value.trim().replace(/^```(?:json|markdown|md)?\s*/i, '').replace(/\s*```$/, '').trim();
 }
 
-function parseToc(value: string): ExtractedTocChapter[] {
-  const parsed: unknown = JSON.parse(stripCodeFence(value));
-  if (!Array.isArray(parsed)) throw new Error('The AI response did not contain a chapter list.');
+function extractJsonValue(raw: string): unknown {
+  const cleaned = stripCodeFence(raw);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBracket = cleaned.indexOf('[');
+    const lastBracket = cleaned.lastIndexOf(']');
+    if (firstBracket >= 0 && lastBracket > firstBracket) {
+      try {
+        return JSON.parse(cleaned.slice(firstBracket, lastBracket + 1));
+      } catch {
+        // fall through to object extraction
+      }
+    }
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error('The AI response did not contain valid JSON.');
+  }
+}
 
-  const chapters = parsed.flatMap((entry): ExtractedTocChapter[] => {
+function parseToc(value: string): ExtractedTocChapter[] {
+  const parsed = extractJsonValue(value);
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { chapters?: unknown }).chapters)
+      ? (parsed as { chapters: unknown[] }).chapters
+      : null;
+
+  if (!rawList) throw new Error('The AI response did not contain a chapter list.');
+
+  const chapters = rawList.flatMap((entry): ExtractedTocChapter[] => {
     if (!entry || typeof entry !== 'object') return [];
     const item = entry as Record<string, unknown>;
     const chapter = typeof item.chapter === 'string' ? item.chapter.trim() : '';
@@ -132,7 +161,7 @@ function parseDraft(
   provider: TopicDraft['provider'],
   discipline: Exclude<AcademicDiscipline, 'AUTO'>
 ): TopicDraft {
-  const parsed: unknown = JSON.parse(stripCodeFence(value));
+  const parsed = extractJsonValue(value);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${provider} returned an invalid note draft.`);
   }
@@ -150,10 +179,35 @@ export async function extractTocFromImage(
 ): Promise<ExtractedTocChapter[]> {
   const prompt = `Read this textbook table-of-contents image and extract its chapter headings and topic titles.
 ${courseCode ? `Course code for context: ${courseCode}` : ''}
-Return only valid JSON in exactly this shape:
+Return only valid JSON as an array in this shape:
 [{"chapter":"Chapter 1: Introduction","topics":["Topic title one","Topic title two"]}]
 Do not invent unreadable titles. Omit page numbers. Keep the chapter labels and topic wording faithful to the image.`;
-  const response = await generateAiAnswer(prompt, { data: imageBase64, mimeType });
+
+  const response = await generateAiAnswer(
+    prompt,
+    { data: imageBase64, mimeType },
+    {
+      thinkingLevel: 'low',
+      responseFormat: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              chapter: { type: 'string' },
+              topics: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['chapter', 'topics'],
+          },
+        },
+      },
+    }
+  );
   return parseToc(response);
 }
 
@@ -222,11 +276,23 @@ The "gistSummary" field must be 4 concise bullet points (each starting with "- "
 Do not use decorative emoji. Do not wrap the JSON in outer code fences.`;
 }
 
+const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGE_?ME|ENTER_|INSERT_|XXX)/i;
+
+function getValidGroqKey(): string | null {
+  const raw = process.env.GROQ_API_KEY?.trim();
+  if (!raw || raw.length < 16 || PLACEHOLDER_KEY_RE.test(raw)) return null;
+  return raw;
+}
+
 async function callGroqDraft(
   prompt: string,
   discipline: Exclude<AcademicDiscipline, 'AUTO'>
 ): Promise<TopicDraft> {
-  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  const apiKey = getValidGroqKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on this server.');
+  }
+  const groq = new Groq({ apiKey, timeout: 25_000, maxRetries: 0 });
   const response = await groq.chat.completions.create({
     model: 'llama-3.3-70b-versatile',
     temperature: 0.3,
@@ -240,13 +306,26 @@ async function callGroqDraft(
   return parseDraft(content, 'GROQ', discipline);
 }
 
+const DRAFT_RESPONSE_FORMAT = {
+  type: 'text' as const,
+  mime_type: 'application/json' as const,
+  schema: {
+    type: 'object' as const,
+    properties: {
+      content: { type: 'string' as const },
+      gistSummary: { type: 'string' as const },
+    },
+    required: ['content', 'gistSummary'],
+  },
+};
+
 export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicDraft> {
   const discipline = inferDiscipline(input.courseCode, input.courseTitle, input.discipline);
   const questionCount =
     input.questionCount && [3, 5, 8].includes(input.questionCount) ? input.questionCount : 5;
   const preference = input.providerPreference ?? 'AUTO';
   const prompt = topicDraftPrompt(input, discipline, questionCount);
-  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+  const hasGroq = Boolean(getValidGroqKey());
 
   if (preference === 'GROQ') {
     if (!hasGroq) {
@@ -256,7 +335,10 @@ export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicD
   }
 
   if (preference === 'GEMINI') {
-    const response = await generateAiAnswer(prompt);
+    const response = await generateAiAnswer(prompt, undefined, {
+      thinkingLevel: 'low',
+      responseFormat: DRAFT_RESPONSE_FORMAT,
+    });
     return parseDraft(response, 'GEMINI', discipline);
   }
 
@@ -264,18 +346,18 @@ export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicD
   if (hasGroq) {
     try {
       return await callGroqDraft(prompt, discipline);
-    } catch (groqError) {
-      try {
-        const response = await generateAiAnswer(prompt);
-        return parseDraft(response, 'GEMINI', discipline);
-      } catch (geminiError) {
-        throw new Error('Groq and Gemini could not generate a valid note draft.', {
-          cause: { groqError, geminiError },
-        });
-      }
+    } catch {
+      const response = await generateAiAnswer(prompt, undefined, {
+        thinkingLevel: 'low',
+        responseFormat: DRAFT_RESPONSE_FORMAT,
+      });
+      return parseDraft(response, 'GEMINI', discipline);
     }
   }
 
-  const response = await generateAiAnswer(prompt);
+  const response = await generateAiAnswer(prompt, undefined, {
+    thinkingLevel: 'low',
+    responseFormat: DRAFT_RESPONSE_FORMAT,
+  });
   return parseDraft(response, 'GEMINI', discipline);
 }

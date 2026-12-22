@@ -13,7 +13,30 @@ export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+]);
+
+function resolveImageMimeType(file: File): string | null {
+  const raw = (file.type || '').trim().toLowerCase();
+  if (raw === 'image/jpg') return 'image/jpeg';
+  if (IMAGE_TYPES.has(raw)) return raw;
+  const name = (file.name || '').toLowerCase();
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+  if (name.endsWith('.png')) return 'image/png';
+  if (name.endsWith('.webp')) return 'image/webp';
+  if (name.endsWith('.gif')) return 'image/gif';
+  if (name.endsWith('.heic')) return 'image/heic';
+  if (name.endsWith('.heif')) return 'image/heif';
+  return null;
+}
+
 const ALLOWED_DISCIPLINES = new Set<AcademicDiscipline>([
   'AUTO',
   'MEDICINE_NURSING',
@@ -28,26 +51,32 @@ const ALLOWED_DISCIPLINES = new Set<AcademicDiscipline>([
 const ALLOWED_PROVIDERS = new Set<AiProviderPreference>(['AUTO', 'GROQ', 'GEMINI']);
 
 export async function POST(request: Request) {
-  const admin = await requireAdmin();
-  if (!admin.ok) {
-    return NextResponse.json({ error: admin.error }, { status: admin.status });
-  }
-
-  const rate = await checkAndRecordRateLimit(
-    admin.userId || admin.email,
-    'admin_ai_generate',
-    30,
-    60_000 * 10
-  );
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: 'AI generation limit reached. Please wait a few minutes and try again.' },
-      { status: 429 }
-    );
-  }
-
-  const contentType = request.headers.get('content-type') ?? '';
   try {
+    const admin = await requireAdmin();
+    if (!admin.ok) {
+      return NextResponse.json({ error: admin.error }, { status: admin.status });
+    }
+
+    if (admin.userId) {
+      try {
+        const rate = await checkAndRecordRateLimit(
+          admin.userId,
+          'admin_ai_generate',
+          30,
+          60_000 * 10
+        );
+        if (!rate.allowed) {
+          return NextResponse.json(
+            { error: 'AI generation limit reached. Please wait a few minutes and try again.' },
+            { status: 429 }
+          );
+        }
+      } catch (rateErr) {
+        console.warn('Admin AI rate-limit check skipped:', rateErr);
+      }
+    }
+
+    const contentType = request.headers.get('content-type') ?? '';
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
       const mode = formData.get('mode');
@@ -58,13 +87,14 @@ export async function POST(request: Request) {
       if (image.size <= 0 || image.size > MAX_IMAGE_BYTES) {
         return NextResponse.json({ error: 'The image must be smaller than 8 MB.' }, { status: 400 });
       }
-      if (!IMAGE_TYPES.has(image.type)) {
-        return NextResponse.json({ error: 'Use a JPEG, PNG, WebP, or GIF image.' }, { status: 400 });
+      const normalizedMime = resolveImageMimeType(image);
+      if (!normalizedMime) {
+        return NextResponse.json({ error: 'Use a JPEG, PNG, WebP, GIF, or HEIC image.' }, { status: 400 });
       }
       const courseCode = formData.get('courseCode');
       const chapters = await extractTocFromImage(
         Buffer.from(await image.arrayBuffer()).toString('base64'),
-        image.type,
+        normalizedMime,
         typeof courseCode === 'string' ? courseCode.trim() : undefined
       );
       return NextResponse.json({ chapters });
