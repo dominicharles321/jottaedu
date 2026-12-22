@@ -1,0 +1,292 @@
+import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { checkAndRecordRateLimit, sanitizePlainText } from '@/lib/security';
+import {
+  formatChatTimestamp,
+  normalizeReactions,
+  parseVoiceContent,
+} from '@/lib/yard/chatFormat';
+
+export const dynamic = 'force-dynamic';
+
+function serializeMessage(
+  msg: {
+    id: string;
+    conversationId: string;
+    senderId: string;
+    clientMessageId: string | null;
+    content: string;
+    reactions: unknown;
+    createdAt: Date;
+    sender: { profile: { nickname: string } | null };
+  },
+  viewerUserId: string,
+  peerMaxLastReadAt: Date | null
+) {
+  const voice = parseVoiceContent(msg.content);
+  const createdIso = msg.createdAt.toISOString();
+  const isMe = msg.senderId === viewerUserId;
+  return {
+    id: msg.id,
+    clientMessageId: msg.clientMessageId,
+    sender: isMe ? ('me' as const) : ('them' as const),
+    author: isMe ? 'You' : msg.sender.profile?.nickname ?? 'Student',
+    text: voice ? 'Voice note' : msg.content,
+    time: formatChatTimestamp(createdIso),
+    createdAt: createdIso,
+    read: isMe && peerMaxLastReadAt ? peerMaxLastReadAt >= msg.createdAt : false,
+    isVoice: Boolean(voice),
+    voiceSeconds: voice?.seconds,
+    voiceUrl: voice
+      ? `/api/yard/conversations/${msg.conversationId}/voice/${voice.mediaId}`
+      : undefined,
+    reactions: normalizeReactions(msg.reactions, viewerUserId),
+  };
+}
+
+export async function GET(
+  request: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const session = await getServerSession(authOptions);
+    const userId = session?.user?.id;
+    if (!userId) {
+      return NextResponse.json({ error: 'Sign in to view messages.' }, { status: 401 });
+    }
+
+    const conversationId = (params.id ?? '').trim();
+    if (!conversationId) {
+      return NextResponse.json({ error: 'Invalid conversation ID.' }, { status: 400 });
+    }
+
+    const conversation = await db.conversation.findUnique({
+      where: { id: conversationId },
+      select: { id: true, type: true, isPublic: true, isActive: true },
+    });
+    if (!conversation || !conversation.isActive) {
+      return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
+    }
+
+    let member = await db.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId, userId } },
+      select: { id: true },
+    });
+    if (!member) {
+      if (!conversation.isPublic) {
+        return NextResponse.json({ error: 'You do not have access to this chat.' }, { status: 403 });
+      }
+      member = await db.conversationMember.create({
+        data: { conversationId, userId, role: 'MEMBER' },
+        select: { id: true },
+      });
+    }
+
+    const url = new URL(request.url);
+    const afterParam = url.searchParams.get('after');
+    let afterDate: Date | null = null;
+    if (afterParam) {
+      const parsed = new Date(afterParam);
+      if (Number.isFinite(parsed.getTime())) afterDate = parsed;
+    }
+
+    const [peerMembers, rawMessages] = await Promise.all([
+      db.conversationMember.findMany({
+        where: { conversationId, userId: { not: userId } },
+        select: { lastReadAt: true },
+      }),
+      db.chatMessage.findMany({
+        where: {
+          conversationId,
+          isDeleted: false,
+          ...(afterDate ? { createdAt: { gt: afterDate } } : {}),
+        },
+        orderBy: { createdAt: afterDate ? 'asc' : 'desc' },
+        take: 60,
+        select: {
+          id: true,
+          conversationId: true,
+          senderId: true,
+          clientMessageId: true,
+          content: true,
+          reactions: true,
+          createdAt: true,
+          sender: { select: { profile: { select: { nickname: true } } } },
+        },
+      }),
+    ]);
+
+    const ordered = afterDate ? rawMessages : [...rawMessages].reverse();
+    const peerMaxLastReadAt = peerMembers.reduce<Date | null>(
+      (max, row) => (!max || row.lastReadAt > max ? row.lastReadAt : max),
+      null
+    );
+
+    // Best-effort mark viewer as read & active when fetching messages
+    void db.conversationMember
+      .update({
+        where: { conversationId_userId: { conversationId, userId } },
+        data: { lastReadAt: new Date() },
+      })
+      .catch(() => null);
+
+    return NextResponse.json({
+      messages: ordered.map((msg) => serializeMessage(msg, userId, peerMaxLastReadAt)),
+      peerReadAt: peerMaxLastReadAt?.toISOString() ?? null,
+    });
+  } catch (error) {
+    console.error('Yard messages GET error:', error);
+    return NextResponse.json({ error: 'Could not load messages.' }, { status: 500 });
+  }
+}
+
+export async function POST(
+  request: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const session = await getServerSession(authOptions);
+    const userId = session?.user?.id;
+    if (!userId) {
+      return NextResponse.json({ error: 'Sign in to send messages.' }, { status: 401 });
+    }
+
+    const conversationId = (params.id ?? '').trim();
+    if (!conversationId) {
+      return NextResponse.json({ error: 'Invalid conversation ID.' }, { status: 400 });
+    }
+
+    const rate = await checkAndRecordRateLimit(userId, 'yard_chat_send', 30, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Sending too fast — wait a moment and try again.' },
+        { status: 429 }
+      );
+    }
+
+    const member = await db.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId, userId } },
+      select: {
+        id: true,
+        conversation: {
+          select: {
+            id: true,
+            type: true,
+            isActive: true,
+            members: {
+              where: { userId: { not: userId } },
+              select: { userId: true, lastReadAt: true },
+            },
+          },
+        },
+      },
+    });
+    if (!member || !member.conversation.isActive) {
+      return NextResponse.json({ error: 'You cannot post in this conversation.' }, { status: 403 });
+    }
+
+    if (member.conversation.type === 'DM' && member.conversation.members[0]) {
+      const peerId = member.conversation.members[0].userId;
+      const blocked = await db.userBlock.findFirst({
+        where: {
+          OR: [
+            { blockerId: userId, blockedId: peerId },
+            { blockerId: peerId, blockedId: userId },
+          ],
+        },
+        select: { id: true },
+      });
+      if (blocked) {
+        return NextResponse.json({ error: 'You cannot message this student.' }, { status: 403 });
+      }
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('bad body');
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return NextResponse.json({ error: 'Invalid message body.' }, { status: 400 });
+    }
+
+    const rawContent = typeof body.content === 'string' ? body.content : '';
+    const content = sanitizePlainText(rawContent, 1500);
+    if (!content) {
+      return NextResponse.json({ error: 'Write a message before sending.' }, { status: 400 });
+    }
+    // Block spoofing raw voice note tokens from plain text sends
+    if (/^\[\[voice:/i.test(content)) {
+      return NextResponse.json({ error: 'Invalid message format.' }, { status: 400 });
+    }
+
+    const rawClientId =
+      typeof body.clientMessageId === 'string' ? body.clientMessageId.trim().slice(0, 64) : '';
+    const clientMessageId = rawClientId || null;
+
+    if (clientMessageId) {
+      const existing = await db.chatMessage.findUnique({
+        where: {
+          conversationId_clientMessageId: { conversationId, clientMessageId },
+        },
+        select: {
+          id: true,
+          conversationId: true,
+          senderId: true,
+          clientMessageId: true,
+          content: true,
+          reactions: true,
+          createdAt: true,
+          sender: { select: { profile: { select: { nickname: true } } } },
+        },
+      });
+      if (existing) {
+        return NextResponse.json({
+          message: serializeMessage(existing, userId, null),
+        });
+      }
+    }
+
+    const created = await db.chatMessage.create({
+      data: {
+        conversationId,
+        senderId: userId,
+        clientMessageId,
+        content,
+      },
+      select: {
+        id: true,
+        conversationId: true,
+        senderId: true,
+        clientMessageId: true,
+        content: true,
+        reactions: true,
+        createdAt: true,
+        sender: { select: { profile: { select: { nickname: true } } } },
+      },
+    });
+
+    await Promise.all([
+      db.conversation.update({
+        where: { id: conversationId },
+        data: { updatedAt: new Date() },
+      }),
+      db.conversationMember.update({
+        where: { conversationId_userId: { conversationId, userId } },
+        data: { lastReadAt: new Date() },
+      }),
+    ]);
+
+    return NextResponse.json(
+      { message: serializeMessage(created, userId, null) },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error('Yard messages POST error:', error);
+    return NextResponse.json({ error: 'Could not send message.' }, { status: 500 });
+  }
+}

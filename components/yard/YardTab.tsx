@@ -14,264 +14,70 @@ import {
   MessageCircle,
   MessageSquarePlus,
   Mic,
-  Pause,
   Pin,
-  Play,
+  Plus,
   Search,
   Send,
   Share2,
+  Square,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import type { ChatMessage, CurrentUser, School } from '@/components/shell/types';
 import { compressYardImage } from '@/components/yard/imageUtils';
+import { VoiceNotePlayer } from '@/components/yard/VoiceNotePlayer';
+import {
+  ALLOWED_REACTIONS,
+  formatDuration,
+  MAX_VOICE_BYTES,
+  MAX_VOICE_SECONDS,
+  type NormalizedReaction,
+} from '@/lib/yard/chatFormat';
 import { getYardTagLabel, YARD_TAGS } from '@/lib/yardMedia';
 
 type YardFilterTab = 'all' | 'dms' | 'groups' | 'trending';
 
 interface ThreadBubble {
   id: string;
+  clientMessageId?: string | null;
   sender: 'me' | 'them';
   author: string;
   text: string;
   time: string;
+  createdAt: string;
   read?: boolean;
   isVoice?: boolean;
   voiceSeconds?: number;
-  reactions?: string[];
+  voiceUrl?: string;
+  reactions: NormalizedReaction[];
+  pending?: boolean;
+  failed?: boolean;
 }
 
-interface ConversationItem {
+interface ConversationSummary {
   id: string;
   kind: 'dm' | 'group';
+  type: string;
   name: string;
   shortName: string;
   initials: string;
   statusLocation: string;
+  peerUserId?: string | null;
   ringTone: 'cyan' | 'violet';
   unreadTone: 'cyan' | 'violet';
   online: boolean;
   preview: string;
   time: string;
+  updatedAt: string;
   unread: number;
   pinned?: string;
   memberCount?: number;
   liveLabel?: string;
-  messages: ThreadBubble[];
-}
-
-const STORAGE_THREADS_KEY = 'jotta-yard-threads-v3';
-const VOICE_WAVE = [8, 16, 10, 22, 14, 24, 18, 12, 24, 20, 14, 18, 10, 16, 8];
-
-function makeSeedConversations(schoolShort: string): ConversationItem[] {
-  return [
-    {
-      id: 'dm-chidinma',
-      kind: 'dm',
-      name: 'Chidinma Okafor',
-      shortName: 'Chidinma',
-      initials: 'CO',
-      statusLocation: 'ETF Hall B',
-      ringTone: 'cyan',
-      unreadTone: 'cyan',
-      online: true,
-      preview: 'Saved you a front-row socket seat right...',
-      time: '1:04 PM',
-      unread: 2,
-      messages: [
-        {
-          id: 'c1',
-          sender: 'them',
-          author: 'Chidinma',
-          text: 'Yo! Data Structures lab just got moved to ETF Hall B.',
-          time: '12:58 PM',
-          reactions: ['🔥'],
-        },
-        {
-          id: 'c2',
-          sender: 'me',
-          author: 'You',
-          text: 'Good catch, grabbing my charger now. Are back rows full?',
-          time: '1:00 PM',
-          read: true,
-        },
-        {
-          id: 'c3',
-          sender: 'them',
-          author: 'Chidinma',
-          text: 'Voice note',
-          time: '1:02 PM',
-          isVoice: true,
-          voiceSeconds: 14,
-          reactions: ['🙌'],
-        },
-        {
-          id: 'c4',
-          sender: 'them',
-          author: 'Chidinma',
-          text: 'Saved you a front-row socket seat right near the window.',
-          time: '1:04 PM',
-        },
-      ],
-    },
-    {
-      id: 'grp-csc301',
-      kind: 'group',
-      name: 'CSC 301 Study Squad',
-      shortName: 'CSC 301',
-      initials: 'CS',
-      statusLocation: '18 live',
-      ringTone: 'violet',
-      unreadTone: 'violet',
-      online: true,
-      preview: 'Chidinma: Dropped the annotated...',
-      time: '12:55 PM',
-      unread: 4,
-      memberCount: 18,
-      liveLabel: 'CSC 301 Lab Drop',
-      pinned: 'Exam timetable & 2024 past questions pinned',
-      messages: [
-        {
-          id: 'g1',
-          sender: 'them',
-          author: 'Chidinma',
-          text: 'Dropped the annotated recursion & tree traversal PDF in Notes.',
-          time: '12:51 PM',
-          reactions: ['🔥'],
-        },
-        {
-          id: 'g2',
-          sender: 'me',
-          author: 'You',
-          text: 'Life saver! Going through the 60s Gist before 2 PM lab.',
-          time: '12:53 PM',
-          read: true,
-        },
-      ],
-    },
-    {
-      id: 'dm-emeka',
-      kind: 'dm',
-      name: 'Emeka Nwosu',
-      shortName: 'Emeka',
-      initials: 'EN',
-      statusLocation: 'MTH 204',
-      ringTone: 'violet',
-      unreadTone: 'violet',
-      online: true,
-      preview: 'Pull up by 4 PM so we lock Pod 3 before...',
-      time: '12:41 PM',
-      unread: 1,
-      messages: [
-        {
-          id: 'e1',
-          sender: 'them',
-          author: 'Emeka',
-          text: 'Pull up by 4 PM so we lock Pod 3 before night readers fill up.',
-          time: '12:41 PM',
-          reactions: ['🙌'],
-        },
-      ],
-    },
-    {
-      id: 'dm-zainab',
-      kind: 'dm',
-      name: 'Zainab Musa',
-      shortName: 'Zainab',
-      initials: 'ZM',
-      statusLocation: '24h Library',
-      ringTone: 'cyan',
-      unreadTone: 'cyan',
-      online: true,
-      preview: 'Yep! Confirmed at the front desk through...',
-      time: '11:20 AM',
-      unread: 0,
-      messages: [
-        {
-          id: 'z1',
-          sender: 'them',
-          author: 'Zainab',
-          text: `Yep! Confirmed at the front desk through ${schoolShort} exam week.`,
-          time: '11:20 AM',
-        },
-      ],
-    },
-    {
-      id: 'grp-mth204',
-      kind: 'group',
-      name: 'MTH 204 Night Revision',
-      shortName: 'MTH 204',
-      initials: 'M2',
-      statusLocation: '27 live',
-      ringTone: 'cyan',
-      unreadTone: 'cyan',
-      online: true,
-      preview: 'Amara: Bringing extra graph sheets for...',
-      time: '10:48 AM',
-      unread: 3,
-      memberCount: 27,
-      liveLabel: 'MTH 204 Night Prep',
-      pinned: 'Eigenvalues & Laplace worked examples tonight 8 PM',
-      messages: [
-        {
-          id: 'm1',
-          sender: 'them',
-          author: 'Amara',
-          text: 'Bringing extra graph sheets for tonight’s revision session.',
-          time: '10:48 AM',
-        },
-      ],
-    },
-    {
-      id: 'dm-tobi',
-      kind: 'dm',
-      name: 'Tobi Adeyemi',
-      shortName: 'Tobi',
-      initials: 'TA',
-      statusLocation: 'Tech Club',
-      ringTone: 'violet',
-      unreadTone: 'violet',
-      online: false,
-      preview: 'Ready for the 5 PM Jotta prototype demo on...',
-      time: 'Yesterday',
-      unread: 0,
-      messages: [
-        {
-          id: 't1',
-          sender: 'them',
-          author: 'Tobi',
-          text: 'Ready for the 5 PM campus tech club demo today.',
-          time: 'Yesterday',
-        },
-      ],
-    },
-    {
-      id: 'dm-amara',
-      kind: 'dm',
-      name: 'Amara Okeke',
-      shortName: 'Amara',
-      initials: 'AO',
-      statusLocation: 'Shuttle Park',
-      ringTone: 'cyan',
-      unreadTone: 'cyan',
-      online: true,
-      preview: 'No queue at Main Gate right now!',
-      time: 'Yesterday',
-      unread: 0,
-      messages: [
-        {
-          id: 'ao1',
-          sender: 'them',
-          author: 'Amara',
-          text: 'No queue at Main Gate shuttle stand right now.',
-          time: 'Yesterday',
-        },
-      ],
-    },
-  ];
 }
 
 export interface DmTarget {
+  userId?: string;
   nickname: string;
   school: string;
   level?: string;
@@ -280,12 +86,14 @@ export interface DmTarget {
 
 interface DirectoryPerson {
   id: string;
+  userId?: string;
   nickname: string;
   department: string;
   level: string;
   schoolShort: string;
   schoolName: string;
   isFoundingMember: boolean;
+  online?: boolean;
 }
 
 interface YardTabProps {
@@ -309,6 +117,36 @@ interface YardTabProps {
   onUnreadChange?: (count: number) => void;
 }
 
+function pickSupportedRecorderMime(): string {
+  if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return '';
+}
+
+function makeClientMessageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cm-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function formatNowShort(): string {
+  const now = new Date();
+  const hrs = now.getHours();
+  const ampm = hrs >= 12 ? 'PM' : 'AM';
+  const h12 = hrs % 12 === 0 ? 12 : hrs % 12;
+  return `${h12}:${String(now.getMinutes()).padStart(2, '0')} ${ampm}`;
+}
+
 export function YardTab({
   selectedSchool,
   currentUser,
@@ -329,20 +167,43 @@ export function YardTab({
   const [filterTab, setFilterTab] = useState<YardFilterTab>('all');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [conversations, setConversations] = useState<ConversationItem[]>(() =>
-    makeSeedConversations(selectedSchool.short)
-  );
+
+  // Real server-backed conversations & messages
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxError, setInboxError] = useState('');
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [threadMessages, setThreadMessages] = useState<ThreadBubble[]>([]);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [threadError, setThreadError] = useState('');
   const [threadDraft, setThreadDraft] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(null);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Student discovery / New DM modal state
+  // Real voice note recording state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [uploadingVoice, setUploadingVoice] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartedAtRef = useRef<number>(0);
+  const discardRecordingRef = useRef<boolean>(false);
+
+  // Find classmates / New DM / New Group modal state
   const [findPeopleOpen, setFindPeopleOpen] = useState(false);
+  const [sheetMode, setSheetMode] = useState<'dm' | 'group'>('dm');
   const [peopleQuery, setPeopleQuery] = useState('');
   const [peopleResults, setPeopleResults] = useState<DirectoryPerson[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(false);
   const [peopleError, setPeopleError] = useState('');
+  const [startingDm, setStartingDm] = useState(false);
+  const [groupTitle, setGroupTitle] = useState('');
+  const [groupCourseCode, setGroupCourseCode] = useState('');
+  const [groupDescription, setGroupDescription] = useState('');
 
   // Real DB-backed public Trending posts & media upload state
   const [posts, setPosts] = useState<ChatMessage[]>(initialMessages);
@@ -357,32 +218,180 @@ export function YardTab({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const hasVisitedThreadRef = useRef(false);
+  const lastMessageIsoRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(`${STORAGE_THREADS_KEY}-${selectedSchool.short}`);
-      if (saved) {
-        setConversations(JSON.parse(saved) as ConversationItem[]);
-      } else {
-        setConversations(makeSeedConversations(selectedSchool.short));
+  const fetchConversations = useCallback(
+    async (silent = false) => {
+      if (!currentUser) {
+        setConversations([]);
+        onUnreadChange?.(0);
+        return;
       }
-    } catch {
-      setConversations(makeSeedConversations(selectedSchool.short));
-    }
-  }, [selectedSchool.short]);
+      if (!silent) setInboxLoading(true);
+      try {
+        const res = await fetch('/api/yard/conversations', { cache: 'no-store' });
+        const data = (await res.json()) as {
+          conversations?: ConversationSummary[];
+          totalUnread?: number;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(data.error ?? 'Could not load conversations.');
+        const list = Array.isArray(data.conversations) ? data.conversations : [];
+        setConversations(list);
+        setInboxError('');
+        const total =
+          typeof data.totalUnread === 'number'
+            ? data.totalUnread
+            : list.reduce((sum, item) => sum + item.unread, 0);
+        onUnreadChange?.(total);
+      } catch (err) {
+        if (!silent) {
+          setInboxError(err instanceof Error ? err.message : 'Could not load conversations.');
+        }
+      } finally {
+        if (!silent) setInboxLoading(false);
+      }
+    },
+    [currentUser, onUnreadChange]
+  );
 
   useEffect(() => {
-    const unread = conversations.reduce((sum, item) => sum + item.unread, 0);
-    onUnreadChange?.(unread);
-    try {
-      window.localStorage.setItem(
-        `${STORAGE_THREADS_KEY}-${selectedSchool.short}`,
-        JSON.stringify(conversations)
-      );
-    } catch {
-      // ignore storage quota
+    if (!currentUser) {
+      setConversations([]);
+      setActiveThreadId(null);
+      setThreadMessages([]);
+      onUnreadChange?.(0);
+      return;
     }
-  }, [conversations, onUnreadChange, selectedSchool.short]);
+    void fetchConversations(false);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchConversations(true);
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [currentUser, fetchConversations, onUnreadChange]);
+
+  const fetchThreadMessages = useCallback(
+    async (conversationId: string, delta: boolean) => {
+      if (!currentUser) return;
+      if (!delta) setThreadLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (delta && lastMessageIsoRef.current) {
+          params.set('after', lastMessageIsoRef.current);
+        }
+        const query = params.toString();
+        const res = await fetch(
+          `/api/yard/conversations/${conversationId}/messages${query ? `?${query}` : ''}`,
+          { cache: 'no-store' }
+        );
+        const data = (await res.json()) as {
+          messages?: ThreadBubble[];
+          peerReadAt?: string | null;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(data.error ?? 'Could not load messages.');
+        const incoming = Array.isArray(data.messages) ? data.messages : [];
+        const peerReadMs = data.peerReadAt ? Date.parse(data.peerReadAt) : 0;
+
+        setThreadError('');
+        setThreadMessages((prev) => {
+          const base = delta ? [...prev] : [];
+          const seenIds = new Set(base.map((m) => m.id));
+          const seenClientIds = new Set(
+            base.map((m) => m.clientMessageId).filter((id): id is string => Boolean(id))
+          );
+
+          for (const msg of incoming) {
+            if (seenIds.has(msg.id)) continue;
+            if (msg.clientMessageId && seenClientIds.has(msg.clientMessageId)) {
+              const idx = base.findIndex((m) => m.clientMessageId === msg.clientMessageId);
+              if (idx >= 0) base[idx] = msg;
+              continue;
+            }
+            base.push(msg);
+          }
+
+          const reconciled = peerReadMs
+            ? base.map((m) =>
+                m.sender === 'me' && !m.pending && Date.parse(m.createdAt) <= peerReadMs
+                  ? { ...m, read: true }
+                  : m
+              )
+            : base;
+
+          const newest = reconciled.filter((m) => !m.pending).at(-1);
+          if (newest?.createdAt) lastMessageIsoRef.current = newest.createdAt;
+          return reconciled;
+        });
+
+        if (incoming.length > 0 || !delta) {
+          setConversations((prev) => {
+            const next = prev.map((item) =>
+              item.id === conversationId ? { ...item, unread: 0 } : item
+            );
+            onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
+            return next;
+          });
+        }
+      } catch (err) {
+        if (!delta) {
+          setThreadError(err instanceof Error ? err.message : 'Could not load messages.');
+        }
+      } finally {
+        if (!delta) setThreadLoading(false);
+      }
+    },
+    [currentUser, onUnreadChange]
+  );
+
+  // Sync active thread messages on open + lightweight 4s visible-tab polling
+  useEffect(() => {
+    if (!activeThreadId || !currentUser) return;
+    lastMessageIsoRef.current = null;
+    setThreadMessages([]);
+    setThreadError('');
+    setReactionPickerFor(null);
+    void fetchThreadMessages(activeThreadId, false);
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchThreadMessages(activeThreadId, true);
+      }
+    }, 4_000);
+    return () => window.clearInterval(timer);
+  }, [activeThreadId, currentUser, fetchThreadMessages]);
+
+  // Stop any active mic recording cleanly if leaving thread or unmounting
+  const stopAndReleaseMic = useCallback((discard: boolean) => {
+    discardRecordingRef.current = discard;
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // ignore recorder stop errors
+      }
+    } else if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (discard) {
+      setIsRecording(false);
+      setRecordingSeconds(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopAndReleaseMic(true);
+    };
+  }, [stopAndReleaseMic]);
 
   useEffect(() => {
     if (!filterMenuOpen) return;
@@ -426,65 +435,102 @@ export function YardTab({
   const openThread = (id: string) => {
     hasVisitedThreadRef.current = true;
     setActiveThreadId(id);
-    setConversations((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item))
-    );
+    setConversations((prev) => {
+      const next = prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item));
+      onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
+      return next;
+    });
+    void fetch(`/api/yard/conversations/${id}/read`, { method: 'PATCH' }).catch(() => null);
   };
 
   const startOrOpenDm = useCallback(
-    (target: DmTarget) => {
+    async (target: DmTarget) => {
+      if (!onRequireAuth('Sign in with Google to send direct messages in The Yard.')) return;
       const cleanHandle = target.nickname.replace(/^@/, '').trim();
-      if (!cleanHandle) return;
-      const threadId = `dm-user-${cleanHandle.toLowerCase()}`;
-      setConversations((prev) => {
-        const exists = prev.find(
-          (item) =>
-            item.id === threadId ||
-            (item.kind === 'dm' && item.shortName.toLowerCase() === cleanHandle.toLowerCase())
-        );
-        if (exists) {
-          return prev.map((item) => (item.id === exists.id ? { ...item, unread: 0 } : item));
+      if (!cleanHandle && !target.userId) return;
+
+      setStartingDm(true);
+      setPeopleError('');
+      try {
+        const res = await fetch('/api/yard/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'dm',
+            targetUserId: target.userId,
+            targetNickname: cleanHandle,
+          }),
+        });
+        const data = (await res.json()) as { conversationId?: string; error?: string };
+        if (!res.ok || !data.conversationId) {
+          throw new Error(data.error ?? 'Could not open that DM.');
         }
-        const initials = cleanHandle.slice(0, 2).toUpperCase();
-        const meta = [target.school, target.level, target.department].filter(Boolean).join(' · ');
-        const created: ConversationItem = {
-          id: threadId,
-          kind: 'dm',
-          name: `@${cleanHandle}`,
-          shortName: cleanHandle,
-          initials,
-          statusLocation: meta || selectedSchool.short,
-          ringTone: 'cyan',
-          unreadTone: 'cyan',
-          online: true,
-          preview: 'New conversation — say hi!',
-          time: 'Now',
-          unread: 0,
-          messages: [],
-        };
-        return [created, ...prev];
-      });
-      hasVisitedThreadRef.current = true;
-      setFilterTab('dms');
-      setFindPeopleOpen(false);
-      setActiveThreadId(threadId);
+        await fetchConversations(true);
+        hasVisitedThreadRef.current = true;
+        setFilterTab('dms');
+        setFindPeopleOpen(false);
+        setActiveThreadId(data.conversationId);
+      } catch (err) {
+        setPeopleError(err instanceof Error ? err.message : 'Could not open that DM.');
+      } finally {
+        setStartingDm(false);
+      }
     },
-    [selectedSchool.short]
+    [fetchConversations, onRequireAuth]
   );
+
+  const handleCreateGroup = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!onRequireAuth('Sign in with Google to create a study room.')) return;
+    if (groupTitle.trim().length < 3) {
+      setPeopleError('Enter a room name (at least 3 characters).');
+      return;
+    }
+    setStartingDm(true);
+    setPeopleError('');
+    try {
+      const res = await fetch('/api/yard/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'group',
+          title: groupTitle.trim(),
+          courseCode: groupCourseCode.trim() || undefined,
+          description: groupDescription.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as { conversationId?: string; error?: string };
+      if (!res.ok || !data.conversationId) {
+        throw new Error(data.error ?? 'Could not create study room.');
+      }
+      setGroupTitle('');
+      setGroupCourseCode('');
+      setGroupDescription('');
+      await fetchConversations(true);
+      hasVisitedThreadRef.current = true;
+      setFilterTab('groups');
+      setFindPeopleOpen(false);
+      setActiveThreadId(data.conversationId);
+    } catch (err) {
+      setPeopleError(err instanceof Error ? err.message : 'Could not create study room.');
+    } finally {
+      setStartingDm(false);
+    }
+  };
 
   // Consume external DM triggers (from HomeFeed or ReplySheet)
   useEffect(() => {
     if (!pendingDmTarget) return;
-    startOrOpenDm(pendingDmTarget);
+    void startOrOpenDm(pendingDmTarget);
     onPendingDmConsumed?.();
   }, [onPendingDmConsumed, pendingDmTarget, startOrOpenDm]);
 
   // Live student search against /api/yard/people when Find Classmates sheet is open
   useEffect(() => {
-    if (!findPeopleOpen) return;
+    if (!findPeopleOpen || sheetMode !== 'dm') return;
     if (!currentUser) {
       setPeopleResults([]);
-      setPeopleError('Sign in to search registered Jotta students, or tap a classmate below.');
+      setPeopleError('Sign in to search registered Jotta students.');
       return;
     }
     let active = true;
@@ -511,9 +557,8 @@ export function YardTab({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [currentUser, findPeopleOpen, peopleQuery]);
+  }, [currentUser, findPeopleOpen, peopleQuery, sheetMode]);
 
-  // Unique recent classmates derived from real public Yard/Home posts (instant suggestions!)
   const recentPosters = useMemo(() => {
     const seen = new Set<string>();
     const myNick = currentUser?.profile?.nickname?.toLowerCase();
@@ -523,62 +568,217 @@ export function YardTab({
       if (!key || key === myNick || seen.has(key)) continue;
       seen.add(key);
       list.push({ nickname: post.nickname, school: post.school, level: post.level });
-      if (list.length >= 12) break;
+      if (list.length >= 10) break;
     }
     return list;
   }, [currentUser?.profile?.nickname, posts]);
 
-  const sendThreadMessage = (event: React.FormEvent) => {
+  const sendThreadMessage = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!activeThreadId || !threadDraft.trim()) return;
+    if (!activeThreadId || !threadDraft.trim() || sendingMessage) return;
+    if (!onRequireAuth('Sign in with Google to send messages.')) return;
+
     const text = threadDraft.trim();
-    const now = new Date();
-    const hrs = now.getHours();
-    const ampm = hrs >= 12 ? 'PM' : 'AM';
-    const h12 = hrs % 12 === 0 ? 12 : hrs % 12;
-    const timeLabel = `${h12}:${String(now.getMinutes()).padStart(2, '0')} ${ampm}`;
-    const newBubble: ThreadBubble = {
-      id: `msg-${Date.now()}`,
+    const clientMessageId = makeClientMessageId();
+    const nowIso = new Date().toISOString();
+    const optimistic: ThreadBubble = {
+      id: `temp-${clientMessageId}`,
+      clientMessageId,
       sender: 'me',
-      author: currentUser?.profile?.nickname ?? 'You',
+      author: 'You',
       text,
-      time: timeLabel,
-      read: true,
+      time: formatNowShort(),
+      createdAt: nowIso,
+      read: false,
+      reactions: [],
+      pending: true,
     };
-    setConversations((prev) =>
-      prev.map((item) =>
-        item.id === activeThreadId
-          ? {
-              ...item,
-              preview: text,
-              time: timeLabel,
-              messages: [...item.messages, newBubble],
-            }
-          : item
-      )
-    );
+
+    setThreadMessages((prev) => [...prev, optimistic]);
     setThreadDraft('');
+    setThreadError('');
+    setSendingMessage(true);
+
+    try {
+      const res = await fetch(`/api/yard/conversations/${activeThreadId}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: text, clientMessageId }),
+      });
+      const data = (await res.json()) as { message?: ThreadBubble; error?: string };
+      if (!res.ok || !data.message) {
+        throw new Error(data.error ?? 'Could not send message.');
+      }
+      const confirmed = data.message;
+      lastMessageIsoRef.current = confirmed.createdAt;
+      setThreadMessages((prev) =>
+        prev.map((m) => (m.clientMessageId === clientMessageId ? confirmed : m))
+      );
+      setConversations((prev) =>
+        prev
+          .map((item) =>
+            item.id === activeThreadId
+              ? {
+                  ...item,
+                  preview: item.kind === 'dm' ? `You: ${confirmed.text}` : `You: ${confirmed.text}`,
+                  time: confirmed.time,
+                  updatedAt: confirmed.createdAt,
+                }
+              : item
+          )
+          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      );
+    } catch (err) {
+      setThreadError(err instanceof Error ? err.message : 'Message failed to send.');
+      setThreadMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId));
+      setThreadDraft(text);
+    } finally {
+      setSendingMessage(false);
+    }
   };
 
-  const toggleBubbleReaction = (threadId: string, bubbleId: string, emoji: string) => {
-    setConversations((prev) =>
-      prev.map((item) =>
-        item.id !== threadId
-          ? item
-          : {
-              ...item,
-              messages: item.messages.map((bubble) => {
-                if (bubble.id !== bubbleId) return bubble;
-                const current = bubble.reactions ?? [];
-                const exists = current.includes(emoji);
-                return {
-                  ...bubble,
-                  reactions: exists ? current.filter((e) => e !== emoji) : [...current, emoji],
-                };
-              }),
-            }
-      )
-    );
+  const uploadRecordedVoice = useCallback(
+    async (conversationId: string, blob: Blob, durationSecs: number) => {
+      if (blob.size <= 0) return;
+      if (blob.size > MAX_VOICE_BYTES) {
+        setThreadError('Voice note was too large (max 750 KB). Keep it under 45 seconds.');
+        return;
+      }
+
+      setUploadingVoice(true);
+      setThreadError('');
+      try {
+        const mime = blob.type || 'audio/webm';
+        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mime });
+        const formData = new FormData();
+        formData.append('audio', file);
+        formData.append('durationSeconds', String(Math.max(1, Math.min(MAX_VOICE_SECONDS, durationSecs))));
+        formData.append('clientMessageId', makeClientMessageId());
+
+        const res = await fetch(`/api/yard/conversations/${conversationId}/voice`, {
+          method: 'POST',
+          body: formData,
+        });
+        const data = (await res.json()) as { message?: ThreadBubble; error?: string };
+        if (!res.ok || !data.message) {
+          throw new Error(data.error ?? 'Could not upload voice note.');
+        }
+        const confirmed = data.message;
+        lastMessageIsoRef.current = confirmed.createdAt;
+        setThreadMessages((prev) => [...prev, confirmed]);
+        setConversations((prev) =>
+          prev
+            .map((item) =>
+              item.id === conversationId
+                ? {
+                    ...item,
+                    preview: `You: Voice note (${formatDuration(confirmed.voiceSeconds ?? durationSecs)})`,
+                    time: confirmed.time,
+                    updatedAt: confirmed.createdAt,
+                  }
+                : item
+            )
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+        );
+      } catch (err) {
+        setThreadError(err instanceof Error ? err.message : 'Voice note upload failed.');
+      } finally {
+        setUploadingVoice(false);
+      }
+    },
+    []
+  );
+
+  const startVoiceRecording = async () => {
+    if (!activeThreadId || isRecording || uploadingVoice) return;
+    if (!onRequireAuth('Sign in with Google to send voice notes.')) return;
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setThreadError('Voice recording is not supported on this browser.');
+      return;
+    }
+
+    setThreadError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = pickSupportedRecorderMime();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 32_000 })
+        : new MediaRecorder(stream, { audioBitsPerSecond: 32_000 });
+
+      recordedChunksRef.current = [];
+      discardRecordingRef.current = false;
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordStartedAtRef.current = Date.now();
+      const targetConvId = activeThreadId;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          recordedChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        if (recordTimerRef.current !== null) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        setIsRecording(false);
+        const elapsedSecs = Math.max(1, Math.round((Date.now() - recordStartedAtRef.current) / 1000));
+        setRecordingSeconds(0);
+
+        if (discardRecordingRef.current) {
+          recordedChunksRef.current = [];
+          return;
+        }
+        const mime = recorder.mimeType || preferredMime || 'audio/webm';
+        const blob = new Blob(recordedChunksRef.current, { type: mime });
+        recordedChunksRef.current = [];
+        void uploadRecordedVoice(targetConvId, blob, elapsedSecs);
+      };
+
+      recorder.start(250);
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        const secs = Math.floor((Date.now() - recordStartedAtRef.current) / 1000);
+        setRecordingSeconds(secs);
+        if (secs >= MAX_VOICE_SECONDS) {
+          stopAndReleaseMic(false);
+        }
+      }, 250);
+    } catch {
+      setThreadError('Allow microphone permission to record a voice note.');
+    }
+  };
+
+  const toggleBubbleReaction = async (bubbleId: string, emoji: string) => {
+    if (!activeThreadId || bubbleId.startsWith('temp-')) return;
+    setReactionPickerFor(null);
+    try {
+      const res = await fetch(
+        `/api/yard/conversations/${activeThreadId}/messages/${bubbleId}/react`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emoji }),
+        }
+      );
+      const data = (await res.json()) as { reactions?: NormalizedReaction[] };
+      if (!res.ok || !Array.isArray(data.reactions)) return;
+      setThreadMessages((prev) =>
+        prev.map((m) => (m.id === bubbleId ? { ...m, reactions: data.reactions! } : m))
+      );
+    } catch {
+      // leave existing reactions unchanged on transient error
+    }
   };
 
   const handleSelectPhoto = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -647,14 +847,14 @@ export function YardTab({
     [activeThreadId, conversations]
   );
 
-  // Smooth scroll to latest bubble when opening a thread or sending a message
+  // Smooth scroll to latest bubble when opening a thread or receiving a new message
   useEffect(() => {
     if (!activeThreadId) return;
     const raf = window.requestAnimationFrame(() => {
       threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [activeThreadId, activeThread?.messages.length]);
+  }, [activeThreadId, threadMessages.length]);
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
 
@@ -688,7 +888,7 @@ export function YardTab({
           ? 'Trending'
           : 'All';
 
-  // === ACTIVE DM / GROUP THREAD VIEW (matches screenshots 3 & 4) ===
+  // === ACTIVE REAL DM / GROUP THREAD VIEW ===
   if (activeThread) {
     return (
       <div
@@ -699,7 +899,11 @@ export function YardTab({
         <div className="sticky top-[50px] z-20 flex items-center gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 jotta-sheen-surface">
           <button
             type="button"
-            onClick={() => setActiveThreadId(null)}
+            onClick={() => {
+              stopAndReleaseMic(true);
+              setActiveThreadId(null);
+              void fetchConversations(true);
+            }}
             aria-label="Back to The Yard"
             className="jotta-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)]"
           >
@@ -727,7 +931,11 @@ export function YardTab({
                   : 'text-[var(--accent-cyan)]'
               }`}
             >
-              {activeThread.online ? `Online · ${activeThread.statusLocation}` : activeThread.statusLocation}
+              {activeThread.kind === 'dm'
+                ? activeThread.online
+                  ? `Active now · ${activeThread.statusLocation}`
+                  : activeThread.statusLocation || 'Direct message'
+                : activeThread.statusLocation}
             </p>
           </div>
 
@@ -753,233 +961,281 @@ export function YardTab({
         )}
 
         {/* Messages Stream */}
-        <div className="flex-1 space-y-3.5 overflow-y-auto px-3.5 pb-[76px] pt-4" style={{ overscrollBehaviorY: 'contain' }}>
-          {activeThread.messages.map((bubble) => {
-            const isMe = bubble.sender === 'me';
-            const isPlaying = playingVoiceId === bubble.id;
-            return (
-              <div
-                key={bubble.id}
-                className={`jotta-msg-in flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
-              >
+        <div
+          className="flex-1 space-y-3.5 overflow-y-auto px-3.5 pb-[92px] pt-4"
+          style={{ overscrollBehaviorY: 'contain' }}
+        >
+          {threadLoading && threadMessages.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--text-secondary)]">
+              <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
+              Loading messages…
+            </div>
+          ) : threadMessages.length === 0 ? (
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-8 text-center">
+              <p className="font-heading text-sm font-bold text-[var(--text-primary)]">
+                No messages yet
+              </p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Say hello or send a quick voice note to start the conversation.
+              </p>
+            </div>
+          ) : (
+            threadMessages.map((bubble) => {
+              const isMe = bubble.sender === 'me';
+              const showPicker = reactionPickerFor === bubble.id;
+              return (
                 <div
-                  className={`max-w-[85%] px-4 py-3 text-[14px] leading-[1.45] ${
-                    isMe
-                      ? 'jotta-btn-cyan rounded-[20px] rounded-tr-[6px]'
-                      : 'jotta-sheen-surface rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                  }`}
+                  key={bubble.id}
+                  className={`jotta-msg-in flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                 >
-                  {activeThread.kind === 'group' && !isMe && (
-                    <p className="mb-1 text-[11px] font-semibold text-[var(--accent-violet)]">
-                      {bubble.author}
-                    </p>
-                  )}
-
-                  {bubble.isVoice ? (
-                    <button
-                      type="button"
-                      onClick={() => setPlayingVoiceId(isPlaying ? null : bubble.id)}
-                      className="flex min-w-[205px] items-center gap-3 py-0.5"
-                    >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]">
-                        {isPlaying ? (
-                          <Pause className="h-4 w-4 fill-current" />
-                        ) : (
-                          <Play className="ml-0.5 h-4 w-4 fill-current" />
-                        )}
-                      </span>
-                      <span className="flex flex-1 items-center gap-[3px]">
-                        {VOICE_WAVE.map((h, i) => (
-                          <span
-                            key={i}
-                            style={{ height: `${h}px` }}
-                            className={`w-[3px] rounded-full transition-opacity ${
-                              isPlaying && i % 2 === 0
-                                ? 'bg-[var(--accent-cyan)]'
-                                : 'bg-[var(--accent-violet)]'
-                            }`}
-                          />
-                        ))}
-                      </span>
-                      <span className="text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                        0:{bubble.voiceSeconds ?? 14}
-                      </span>
-                    </button>
-                  ) : (
-                    <p className="break-words">{bubble.text}</p>
-                  )}
-
                   <div
-                    className={`mt-1.5 flex items-center justify-end gap-1 text-[11px] tabular-nums ${
-                      isMe ? 'opacity-85' : 'text-[var(--text-secondary)]'
-                    }`}
+                    className={`max-w-[85%] px-4 py-3 text-[14px] leading-[1.45] ${
+                      isMe
+                        ? 'jotta-btn-cyan rounded-[20px] rounded-tr-[6px]'
+                        : 'jotta-sheen-surface rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                    } ${bubble.pending ? 'opacity-75' : ''}`}
                   >
-                    <span>{bubble.time}</span>
-                    {isMe && bubble.read && (
-                      <CheckCheck className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    {activeThread.kind === 'group' && !isMe && (
+                      <p className="mb-1 text-[11px] font-semibold text-[var(--accent-violet)]">
+                        @{bubble.author}
+                      </p>
                     )}
-                  </div>
-                </div>
 
-                {/* Floating Reaction Pills underneath received bubbles */}
-                {(bubble.reactions ?? []).length > 0 ? (
-                  <div className="mt-1.5 flex items-center gap-1.5 px-1">
-                    {bubble.reactions!.map((emoji) => (
+                    {bubble.isVoice && bubble.voiceUrl ? (
+                      <VoiceNotePlayer
+                        id={bubble.id}
+                        url={bubble.voiceUrl}
+                        durationSeconds={bubble.voiceSeconds ?? 1}
+                        isMe={isMe}
+                        activeId={playingVoiceId}
+                        onActiveChange={setPlayingVoiceId}
+                      />
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words">{bubble.text}</p>
+                    )}
+
+                    <div
+                      className={`mt-1.5 flex items-center justify-end gap-1 text-[11px] tabular-nums ${
+                        isMe ? 'opacity-85' : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <span>{bubble.pending ? 'Sending…' : bubble.time}</span>
+                      {isMe && !bubble.pending && (
+                        bubble.read ? (
+                          <CheckCheck className="h-3.5 w-3.5" strokeWidth={2.2} />
+                        ) : (
+                          <Check className="h-3.5 w-3.5 opacity-80" strokeWidth={2.2} />
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Reaction pills & picker */}
+                  <div className="mt-1 flex flex-wrap items-center gap-1 px-1">
+                    {bubble.reactions.map((rx) => (
                       <button
-                        key={emoji}
+                        key={rx.emoji}
                         type="button"
-                        onClick={() => toggleBubbleReaction(activeThread.id, bubble.id, emoji)}
-                        className="inline-flex h-7 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] transition-transform active:scale-95"
-                        aria-label={`Remove ${emoji} reaction`}
+                        onClick={() => void toggleBubbleReaction(bubble.id, rx.emoji)}
+                        className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[12px] font-semibold tabular-nums transition-transform active:scale-95 ${
+                          rx.reactedByMe
+                            ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                        }`}
                       >
-                        {emoji}
+                        <span>{rx.emoji}</span>
+                        {rx.count > 1 && <span className="text-[10.5px]">{rx.count}</span>}
                       </button>
                     ))}
+                    {!bubble.pending && (
+                      <button
+                        type="button"
+                        onClick={() => setReactionPickerFor(showPicker ? null : bubble.id)}
+                        className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                      >
+                        + React
+                      </button>
+                    )}
                   </div>
-                ) : (
-                  !isMe && (
-                    <button
-                      type="button"
-                      onClick={() => toggleBubbleReaction(activeThread.id, bubble.id, '🔥')}
-                      className="mt-1 px-2 text-[11px] text-[var(--text-muted)] opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"
-                    >
-                      React
-                    </button>
-                  )
-                )}
-              </div>
-            );
-          })}
+
+                  {showPicker && (
+                    <div className="mt-1 flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1">
+                      {ALLOWED_REACTIONS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => void toggleBubbleReaction(bubble.id, emoji)}
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-sm hover:bg-[var(--bg-surface-sub)]"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
           <div ref={threadEndRef} className="h-1" />
         </div>
 
-        {/* Sticky Bottom Composer Bar (matches screenshots 3 & 4) */}
+        {/* Sticky Bottom Composer Bar with Real Audio Voice Recording */}
         <div className="fixed bottom-[60px] left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-x border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] jotta-sheen-surface">
-          <form onSubmit={sendThreadMessage} className="flex items-center gap-2.5">
-            <button
-              type="button"
-              aria-label="Record voice note"
-              onClick={() => setThreadDraft('🎤 Voice note (0:12)')}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
-            >
-              <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
-            </button>
+          {threadError && (
+            <p role="alert" className="mb-1.5 px-1 text-[11px] font-semibold text-rose-500">
+              {threadError}
+            </p>
+          )}
 
-            <input
-              type="text"
-              value={threadDraft}
-              onChange={(e) => setThreadDraft(e.target.value)}
-              placeholder="Message The Yard..."
-              className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[14px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none"
-            />
+          {isRecording ? (
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                aria-label="Cancel recording"
+                onClick={() => stopAndReleaseMic(true)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rose-500/15 text-rose-500"
+              >
+                <Trash2 className="h-[18px] w-[18px]" strokeWidth={2.2} />
+              </button>
+              <div className="flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-4">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
+                <span className="font-heading text-xs font-bold tabular-nums text-[var(--text-primary)]">
+                  Recording {formatDuration(recordingSeconds)}
+                </span>
+                <span className="ml-auto text-[10.5px] tabular-nums text-[var(--text-secondary)]">
+                  / 1:00
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Stop and send voice note"
+                onClick={() => stopAndReleaseMic(false)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]"
+              >
+                <Square className="h-4 w-4 fill-current" />
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void sendThreadMessage(e)} className="flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={uploadingVoice}
+                aria-label="Record voice note"
+                onClick={() => void startVoiceRecording()}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95 disabled:opacity-50"
+              >
+                {uploadingVoice ? (
+                  <LoaderCircle className="h-[18px] w-[18px] animate-spin text-[var(--accent-cyan)]" />
+                ) : (
+                  <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
+                )}
+              </button>
 
-            <button
-              type="submit"
-              aria-label="Send message"
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 ${
-                threadDraft.trim()
-                  ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                  : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-              }`}
-            >
-              <Send className="h-[18px] w-[18px]" strokeWidth={2.2} />
-            </button>
-          </form>
+              <input
+                type="text"
+                value={threadDraft}
+                onChange={(e) => setThreadDraft(e.target.value)}
+                placeholder={uploadingVoice ? 'Sending voice note…' : 'Message The Yard...'}
+                className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[14px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none"
+              />
+
+              <button
+                type="submit"
+                disabled={sendingMessage || uploadingVoice || !threadDraft.trim()}
+                aria-label="Send message"
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-55 ${
+                  threadDraft.trim()
+                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                }`}
+              >
+                {sendingMessage ? (
+                  <LoaderCircle className="h-[18px] w-[18px] animate-spin" />
+                ) : (
+                  <Send className="h-[18px] w-[18px]" strokeWidth={2.2} />
+                )}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     );
   }
 
-  // === MAIN YARD INBOX & RADAR VIEW (matches screenshots 1 & 2) ===
+  // === MAIN YARD INBOX & RADAR VIEW (100% Real Server Data) ===
   return (
     <div className={`-mx-3 pb-4 ${hasVisitedThreadRef.current ? 'jotta-inbox-enter' : ''}`}>
-      {/* TIER 1 — Live Course Drop Pills */}
-      <section
-        aria-label="Live study rooms"
-        className="no-scrollbar flex items-center gap-2.5 overflow-x-auto bg-[var(--bg-surface)] px-3.5 pb-3 pt-3"
-      >
-        {liveRooms.map((room) => {
-          const isViolet = room.ringTone === 'violet';
-          return (
+      {/* TIER 1 — Real Study Rooms Strip */}
+      {liveRooms.length > 0 && (
+        <section
+          aria-label="Campus study rooms"
+          className="no-scrollbar flex items-center gap-2.5 overflow-x-auto bg-[var(--bg-surface)] px-3.5 pb-3 pt-3"
+        >
+          {liveRooms.map((room) => (
             <button
               key={room.id}
               type="button"
               onClick={() => openThread(room.id)}
-              className={`inline-flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-[12.5px] font-semibold transition-transform active:scale-95 ${
-                isViolet
-                  ? 'border-[var(--accent-violet)]/55 bg-[var(--accent-violet-tint)] text-[var(--text-primary)]'
-                  : 'border-[var(--accent-cyan)]/55 bg-[var(--accent-cyan-tint)] text-[var(--text-primary)]'
-              }`}
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--accent-violet)]/55 bg-[var(--accent-violet-tint)] px-3.5 text-[12.5px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
             >
               <span>{room.liveLabel ?? room.name}</span>
-              <span
-                className={`font-bold tabular-nums ${
-                  isViolet ? 'text-[var(--accent-violet)]' : 'text-[var(--accent-cyan)]'
-                }`}
-              >
-                {room.memberCount ?? 18} live
+              <span className="font-bold tabular-nums text-[var(--accent-violet)]">
+                {room.memberCount ?? 1}
               </span>
             </button>
-          );
-        })}
-      </section>
+          ))}
+        </section>
+      )}
 
-      {/* TIER 2 — Active Peers / Visual Campus Radar Rings */}
-      <section
-        aria-label="Active classmates"
-        className="no-scrollbar flex items-start gap-3 overflow-x-auto border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 pb-3.5 pt-1"
-      >
-        {radarPeople.map((person) => {
-          const isViolet = person.ringTone === 'violet';
-          return (
+      {/* TIER 2 — Real DM Contacts Radar Rings */}
+      {radarPeople.length > 0 && (
+        <section
+          aria-label="Direct message contacts"
+          className="no-scrollbar flex items-start gap-3 overflow-x-auto border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 pb-3.5 pt-1"
+        >
+          {radarPeople.map((person) => (
             <button
               key={person.id}
               type="button"
               onClick={() => openThread(person.id)}
               className="flex w-[64px] shrink-0 flex-col items-center gap-1.5 text-center"
             >
-              <span
-                className={`relative flex h-[54px] w-[54px] items-center justify-center rounded-full border-2 font-heading text-[14px] font-bold ${
-                  isViolet
-                    ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                    : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-                }`}
-              >
+              <span className="jotta-ring-cyan relative flex h-[54px] w-[54px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] font-heading text-[14px] font-bold text-[var(--accent-cyan)]">
                 {person.initials}
                 {person.online && (
-                  <span
-                    className={`absolute -bottom-0.5 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
-                      isViolet ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
-                    }`}
-                  />
+                  <span className="absolute -bottom-0.5 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-cyan)]" />
                 )}
               </span>
               <span className="w-full truncate font-heading text-[12px] font-bold leading-tight text-[var(--text-primary)]">
                 {person.shortName}
               </span>
               <span className="-mt-1 w-full truncate text-[10.5px] leading-tight text-[var(--text-secondary)]">
-                {person.statusLocation}
+                {person.statusLocation || 'Student'}
               </span>
             </button>
-          );
-        })}
-      </section>
+          ))}
+        </section>
+      )}
 
-      {/* TIER 3 — Dark Search Input + Find Classmates (+ DM) Button + Full-Width Filter Dropdown */}
+      {/* TIER 3 — Search + New DM/Group + Filter Dropdown */}
       <div className="space-y-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-3">
         <div className="flex items-center gap-2">
           <input
             type="search"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search DMs, course groups, or notes..."
+            placeholder="Search DMs, study rooms, or posts..."
             aria-label="Search conversations"
             className="h-11 min-w-0 flex-1 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[14px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none"
           />
           <button
             type="button"
-            onClick={() => setFindPeopleOpen(true)}
-            aria-label="Find classmates to start a DM"
+            onClick={() => {
+              setSheetMode('dm');
+              setPeopleError('');
+              setFindPeopleOpen(true);
+            }}
+            aria-label="Find classmates or create a room"
             className="jotta-btn-cyan inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[14px] px-3.5 font-heading text-xs font-extrabold"
           >
             <UserPlus className="h-4 w-4" strokeWidth={2.3} />
@@ -1038,19 +1294,61 @@ export function YardTab({
         </div>
       </div>
 
-      {/* TIER 4 — Conversation List OR DB-Backed Trending Feed */}
+      {/* TIER 4 — Real Conversation List OR DB-Backed Trending Feed */}
       {filterTab !== 'trending' ? (
         <section className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)]">
-          {visibleConversations.length === 0 ? (
-            <div className="space-y-3 px-4 py-10 text-center">
-              <p className="text-sm text-[var(--text-secondary)]">No matching chats found.</p>
+          {!currentUser ? (
+            <div className="space-y-3 px-4 py-12 text-center">
+              <p className="font-heading text-base font-bold text-[var(--text-primary)]">
+                Your Yard DMs &amp; Study Rooms
+              </p>
+              <p className="mx-auto max-w-[290px] text-xs leading-relaxed text-[var(--text-secondary)]">
+                Sign in with Google to message classmates privately, join your school&apos;s live
+                campus rooms, and send voice notes synced across devices.
+              </p>
               <button
                 type="button"
-                onClick={() => setFindPeopleOpen(true)}
+                onClick={() =>
+                  onRequireAuth('Sign in with Google to unlock Yard DMs and campus study rooms.')
+                }
+                className="jotta-btn-cyan inline-flex min-h-[42px] items-center gap-2 rounded-full px-5 font-heading text-xs font-extrabold"
+              >
+                Sign in to Chat
+              </button>
+            </div>
+          ) : inboxLoading && conversations.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 px-4 py-12 text-xs text-[var(--text-secondary)]">
+              <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
+              Loading your chats…
+            </div>
+          ) : inboxError ? (
+            <div className="space-y-2 px-4 py-10 text-center">
+              <p className="text-xs font-semibold text-rose-500">{inboxError}</p>
+              <button
+                type="button"
+                onClick={() => void fetchConversations(false)}
+                className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--accent-cyan-tint)] px-4 text-xs font-bold text-[var(--accent-cyan)]"
+              >
+                Retry
+              </button>
+            </div>
+          ) : visibleConversations.length === 0 ? (
+            <div className="space-y-3 px-4 py-10 text-center">
+              <p className="text-sm text-[var(--text-secondary)]">
+                {filterTab === 'dms'
+                  ? 'No direct messages yet.'
+                  : 'No matching chats found.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetMode(filterTab === 'groups' ? 'group' : 'dm');
+                  setFindPeopleOpen(true);
+                }}
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--accent-cyan-tint)] px-4 text-xs font-bold text-[var(--accent-cyan)]"
               >
                 <UserPlus className="h-3.5 w-3.5" />
-                Find classmates to DM
+                {filterTab === 'groups' ? 'Create a study room' : 'Find classmates to DM'}
               </button>
             </div>
           ) : (
@@ -1072,16 +1370,8 @@ export function YardTab({
                     }`}
                   >
                     {item.initials}
-                    {item.online && (
-                      <span
-                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
-                          item.unread > 0
-                            ? 'bg-[var(--accent-cyan)]'
-                            : isVioletRing
-                              ? 'bg-[var(--accent-violet)]'
-                              : 'bg-[var(--accent-cyan)]'
-                        }`}
-                      />
+                    {item.kind === 'dm' && item.online && (
+                      <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-cyan)]" />
                     )}
                   </div>
 
@@ -1277,7 +1567,7 @@ export function YardTab({
                       <button
                         type="button"
                         onClick={() =>
-                          startOrOpenDm({
+                          void startOrOpenDm({
                             nickname: post.nickname,
                             school: post.school,
                             level: post.level,
@@ -1380,18 +1670,22 @@ export function YardTab({
             </button>
           </div>
           <div className="flex flex-1 items-center justify-center">
-            <img src={lightboxUrl} alt="Expanded campus photo" className="max-h-full max-w-full rounded-xl object-contain" />
+            <img
+              src={lightboxUrl}
+              alt="Expanded campus photo"
+              className="max-h-full max-w-full rounded-xl object-contain"
+            />
           </div>
         </div>
       )}
 
-      {/* Find Classmates / Add to Yard DM Sheet */}
+      {/* Start a DM / Create Study Room Sheet */}
       {findPeopleOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Find classmates to message"
+          aria-label="Start a DM or create study room"
           onClick={() => setFindPeopleOpen(false)}
         >
           <div
@@ -1401,156 +1695,222 @@ export function YardTab({
             <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3.5">
               <div>
                 <h2 className="font-heading text-base font-extrabold text-[var(--text-primary)]">
-                  Start a DM
+                  {sheetMode === 'dm' ? 'Start a DM' : 'Create Study Room'}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Search by @nickname or department, or tap someone from the feed.
+                  {sheetMode === 'dm'
+                    ? 'Message any registered Jotta student directly.'
+                    : 'Open a shared room for your course or study squad.'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setFindPeopleOpen(false)}
-                aria-label="Close find classmates"
+                aria-label="Close"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="border-b border-[var(--border-hairline)] p-3.5">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-                <input
-                  type="search"
-                  value={peopleQuery}
-                  onChange={(e) => setPeopleQuery(e.target.value)}
-                  placeholder="Type a @nickname or department (e.g. Nursing)…"
-                  className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                />
-              </div>
-              {peopleQuery.trim().length >= 3 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    startOrOpenDm({
-                      nickname: peopleQuery.trim().replace(/^@/, ''),
-                      school: selectedSchool.short,
-                    })
-                  }
-                  className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-[var(--accent-cyan)]/35 bg-[var(--accent-cyan-tint)] px-3.5 py-2.5 text-left text-xs font-bold text-[var(--accent-cyan)]"
-                >
-                  <span>Message @{peopleQuery.trim().replace(/^@/, '')} directly</span>
-                  <MessageSquarePlus className="h-4 w-4" />
-                </button>
-              )}
+            <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--border-hairline)] p-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetMode('dm');
+                  setPeopleError('');
+                }}
+                className={`min-h-[36px] rounded-xl text-xs font-bold ${
+                  sheetMode === 'dm'
+                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
+                }`}
+              >
+                Direct Message
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetMode('group');
+                  setPeopleError('');
+                }}
+                className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-xl text-xs font-bold ${
+                  sheetMode === 'group'
+                    ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
+                    : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Study Room
+              </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-4">
-              {peopleError && (
-                <p className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-                  {peopleError}
-                </p>
-              )}
-
-              {/* Registered Student Directory Results */}
-              {currentUser && (
-                <div className="space-y-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Registered Students
+            {sheetMode === 'group' ? (
+              <form onSubmit={(e) => void handleCreateGroup(e)} className="space-y-3 p-4">
+                <input
+                  type="text"
+                  value={groupTitle}
+                  onChange={(e) => setGroupTitle(e.target.value)}
+                  placeholder="Room name (e.g. CSC 301 Exam Prep)"
+                  maxLength={64}
+                  className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={groupCourseCode}
+                  onChange={(e) => setGroupCourseCode(e.target.value)}
+                  placeholder="Course code (optional, e.g. CSC 301)"
+                  maxLength={20}
+                  className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+                <textarea
+                  rows={2}
+                  value={groupDescription}
+                  onChange={(e) => setGroupDescription(e.target.value)}
+                  placeholder="Short description / pinned goal (optional)"
+                  maxLength={160}
+                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+                {peopleError && (
+                  <p role="alert" className="text-xs font-semibold text-rose-500">
+                    {peopleError}
                   </p>
-                  {peopleLoading ? (
-                    <div className="flex items-center gap-2 py-3 text-xs text-[var(--text-secondary)]">
-                      <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
-                      Searching students…
-                    </div>
-                  ) : peopleResults.length === 0 ? (
-                    <p className="text-xs text-[var(--text-muted)]">
-                      No matching students found yet. Try another nickname or department.
+                )}
+                <button
+                  type="submit"
+                  disabled={startingDm}
+                  className="jotta-btn-cyan flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl font-heading text-xs font-extrabold disabled:opacity-55"
+                >
+                  {startingDm ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  Create Study Room
+                </button>
+              </form>
+            ) : (
+              <>
+                <div className="border-b border-[var(--border-hairline)] p-3.5">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <input
+                      type="search"
+                      value={peopleQuery}
+                      onChange={(e) => setPeopleQuery(e.target.value)}
+                      placeholder="Type a @nickname or department…"
+                      className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex-1 space-y-4 overflow-y-auto p-4">
+                  {peopleError && (
+                    <p
+                      role="alert"
+                      className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-500"
+                    >
+                      {peopleError}
                     </p>
-                  ) : (
+                  )}
+
+                  {currentUser && (
                     <div className="space-y-2">
-                      {peopleResults.map((person) => (
-                        <div
-                          key={person.id}
-                          className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
-                              {person.nickname.slice(0, 2).toUpperCase()}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
-                                @{person.nickname}
-                              </p>
-                              <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                                {person.schoolShort} · {person.level} · {person.department}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              startOrOpenDm({
-                                nickname: person.nickname,
-                                school: person.schoolShort,
-                                level: person.level,
-                                department: person.department,
-                              })
-                            }
-                            className="jotta-btn-cyan shrink-0 rounded-full px-3 py-1.5 text-[11px] font-extrabold"
-                          >
-                            Message
-                          </button>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Registered Students
+                      </p>
+                      {peopleLoading ? (
+                        <div className="flex items-center gap-2 py-3 text-xs text-[var(--text-secondary)]">
+                          <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
+                          Searching students…
                         </div>
-                      ))}
+                      ) : peopleResults.length === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)]">
+                          No matching students found yet. Try another nickname or department.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {peopleResults.map((person) => (
+                            <div
+                              key={person.id}
+                              className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
+                                  {person.nickname.slice(0, 2).toUpperCase()}
+                                  {person.online && (
+                                    <span className="absolute -bottom-0.5 right-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-surface-sub)] bg-[var(--accent-cyan)]" />
+                                  )}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+                                    @{person.nickname}
+                                  </p>
+                                  <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                                    {person.schoolShort} · {person.level} · {person.department}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={startingDm}
+                                onClick={() =>
+                                  void startOrOpenDm({
+                                    userId: person.userId,
+                                    nickname: person.nickname,
+                                    school: person.schoolShort,
+                                    level: person.level,
+                                    department: person.department,
+                                  })
+                                }
+                                className="jotta-btn-cyan shrink-0 rounded-full px-3 py-1.5 text-[11px] font-extrabold disabled:opacity-55"
+                              >
+                                Message
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {recentPosters.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Active in Feed
+                      </p>
+                      <div className="space-y-2">
+                        {recentPosters.map((person) => (
+                          <div
+                            key={person.nickname}
+                            className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-violet-tint)] font-heading text-xs font-bold text-[var(--accent-violet)]">
+                                {person.nickname.slice(0, 2).toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+                                  @{person.nickname}
+                                </p>
+                                <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                                  {person.school}
+                                  {person.level ? ` · ${person.level}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={startingDm}
+                              onClick={() => void startOrOpenDm(person)}
+                              className="shrink-0 rounded-full border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-cyan)] disabled:opacity-55"
+                            >
+                              Message
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
-
-              {/* Active Posters from Home & Trending */}
-              {recentPosters.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Active in Feed
-                  </p>
-                  <div className="space-y-2">
-                    {recentPosters.map((person) => (
-                      <div
-                        key={person.nickname}
-                        className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-violet-tint)] font-heading text-xs font-bold text-[var(--accent-violet)]">
-                            {person.nickname.slice(0, 2).toUpperCase()}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
-                              @{person.nickname}
-                            </p>
-                            <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                              {person.school}
-                              {person.level ? ` · ${person.level}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => startOrOpenDm(person)}
-                          className="shrink-0 rounded-full border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-cyan)]"
-                        >
-                          Message
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <p className="text-center text-[11px] text-[var(--text-muted)]">
-                Tip: You can also tap <strong className="text-[var(--text-secondary)]">DM</strong> on any post or reply to start a chat instantly.
-              </p>
-            </div>
+              </>
+            )}
           </div>
         </div>
       )}

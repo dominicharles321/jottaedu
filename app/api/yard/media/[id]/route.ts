@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { isMissingSchemaError } from '@/lib/security';
+import { ALLOWED_YARD_IMAGE_TYPES } from '@/lib/yardMedia';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export async function GET(
       where: { id },
       select: { id: true, mimeType: true, dataBase64: true },
     });
-    if (!media) {
+    if (!media || !ALLOWED_YARD_IMAGE_TYPES.has(media.mimeType)) {
       return NextResponse.json({ error: 'Image not found.' }, { status: 404 });
     }
 

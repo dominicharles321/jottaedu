@@ -444,7 +444,7 @@ export default function HomePage() {
   const [showCgpaOverlay, setShowCgpaOverlay] = useState(false);
   const [cgpaLabel, setCgpaLabel] = useState('4.73');
   const [showNotifications, setShowNotifications] = useState(false);
-  const [yardUnreadCount, setYardUnreadCount] = useState(10);
+  const [yardUnreadCount, setYardUnreadCount] = useState(0);
   const [pendingDmTarget, setPendingDmTarget] = useState<DmTarget | null>(null);
   const handleMessageAuthor = (author: DmTarget) => {
     setPendingDmTarget(author);
@@ -480,6 +480,36 @@ export default function HomePage() {
   useEffect(() => {
     setCgpaLabel(readStoredCgpaLabel());
   }, []);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setYardUnreadCount(0);
+      return;
+    }
+    let active = true;
+    const syncUnread = async () => {
+      try {
+        const res = await fetch('/api/yard/conversations', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { totalUnread?: number };
+        if (active && typeof data.totalUnread === 'number') {
+          setYardUnreadCount(data.totalUnread);
+        }
+      } catch {
+        // leave current count untouched on transient errors
+      }
+    };
+    void syncUnread();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncUnread();
+      }
+    }, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [currentUser]);
 
   useEffect(() => {
     if (!showCoachModal || !currentUser) return;

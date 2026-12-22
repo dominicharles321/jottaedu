@@ -48,10 +48,12 @@ export async function GET(request: Request) {
       take: 25,
       select: {
         id: true,
+        userId: true,
         nickname: true,
         department: true,
         level: true,
         isFoundingMember: true,
+        lastSeenAt: true,
         school: {
           select: {
             shortName: true,
@@ -61,15 +63,18 @@ export async function GET(request: Request) {
       },
     });
 
+    const onlineThreshold = Date.now() - 5 * 60_000;
     return NextResponse.json({
       people: rows.map((row) => ({
         id: row.id,
+        userId: row.userId,
         nickname: row.nickname,
         department: row.department,
         level: formatLevelLabel(row.level),
         schoolShort: row.school.shortName,
         schoolName: row.school.fullName,
         isFoundingMember: row.isFoundingMember,
+        online: Boolean(row.lastSeenAt && row.lastSeenAt.getTime() >= onlineThreshold),
       })),
     });
   } catch (error) {
