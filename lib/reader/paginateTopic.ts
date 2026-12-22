@@ -29,14 +29,14 @@ const WORDS_PER_PAGE = 120;
 const QUIZ_SECTION = /^##\s+Practice Questions\s*$/im;
 const SOURCES_SECTION = /^##\s+Sources\s*$/im;
 const CALLOUT_START =
-  /^\s*(?:key\s+(?:rule|takeaway)|rule|pattern|in\s+simple\s+words|in\s+a\s+nutshell|quick\s+fact|nb|note)\s*:/i;
+  /^\s*(?:key\s+(?:rule|takeaway)|rule|pattern|in\s+simple\s+words|in\s+a\s+nutshell|quick\s+fact|nb|note|simple|academic|exam\s+lens|why\s+this\s+matters|explain\s+it\s+back)\s*:/i;
 const EXAMPLES_START = /^\s*examples?\s*:/i;
 
 function countWords(value: string): number {
   return value.trim().split(/\s+/).filter(Boolean).length;
 }
 
-const DIAGRAM_FENCE_START = /^```(?:svg|diagram|flow)(?:\s|\n|$)/i;
+const DIAGRAM_FENCE_START = /^```(?:svg|diagram|flow|check)(?:\s|\n|$)/i;
 const MARKDOWN_IMAGE_LINE = /^!\[[^\]]*\]\([^)]+\)\s*$/;
 
 function countBlockWords(value: string): number {

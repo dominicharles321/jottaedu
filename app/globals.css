@@ -119,6 +119,82 @@
   --card-shadow: none;
 }
 
+/* Scoped Reader-only reading surfaces (does NOT affect the rest of the app) */
+.jotta-reader-midnight {
+  color-scheme: dark;
+  --bg-canvas: #000000;
+  --bg-surface: #070a0f;
+  --bg-surface-sub: #0f141e;
+  --border-hairline: rgba(148, 163, 184, 0.14);
+  --accent-cyan: #22d3ee;
+  --accent-cyan-hi: #67e8f9;
+  --accent-cyan-lo: #06b6d4;
+  --accent-cyan-fg: #01131a;
+  --accent-cyan-tint: rgba(34, 211, 238, 0.14);
+  --accent-violet: #b08cff;
+  --accent-violet-hi: #d4beff;
+  --accent-violet-lo: #9366ff;
+  --accent-violet-fg: #12042b;
+  --accent-violet-tint: rgba(176, 140, 255, 0.15);
+  --accent-positive: #10e898;
+  --accent-positive-tint: rgba(16, 232, 152, 0.14);
+  --text-primary: #f8fafc;
+  --text-secondary: #9aa7ba;
+  --text-muted: #64748b;
+  --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --btn-sheen-cyan: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 16px rgba(34, 211, 238, 0.28);
+}
+
+.jotta-reader-daylight {
+  color-scheme: light;
+  --bg-canvas: #f2f5f9;
+  --bg-surface: #ffffff;
+  --bg-surface-sub: #eaf0f6;
+  --border-hairline: #dce3ee;
+  --accent-cyan: #0284c7;
+  --accent-cyan-hi: #0ea5e9;
+  --accent-cyan-lo: #0369a1;
+  --accent-cyan-fg: #ffffff;
+  --accent-cyan-tint: rgba(2, 132, 199, 0.12);
+  --accent-violet: #7c3aed;
+  --accent-violet-hi: #9461ff;
+  --accent-violet-lo: #6d28d9;
+  --accent-violet-fg: #ffffff;
+  --accent-violet-tint: rgba(124, 58, 237, 0.11);
+  --accent-positive: #059669;
+  --accent-positive-tint: rgba(5, 150, 105, 0.11);
+  --text-primary: #0b1120;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --btn-sheen-cyan: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px rgba(2, 132, 199, 0.22);
+}
+
+.jotta-reader-paper {
+  color-scheme: light;
+  --bg-canvas: #f5f1e8;
+  --bg-surface: #fffdf8;
+  --bg-surface-sub: #e9e3d8;
+  --border-hairline: #d8cfc0;
+  --accent-cyan: #3d6557;
+  --accent-cyan-hi: #4b7a6a;
+  --accent-cyan-lo: #2e5044;
+  --accent-cyan-fg: #faf8f2;
+  --accent-cyan-tint: rgba(61, 101, 87, 0.11);
+  --accent-violet: #7c5233;
+  --accent-violet-hi: #966541;
+  --accent-violet-lo: #634027;
+  --accent-violet-fg: #faf8f2;
+  --accent-violet-tint: rgba(124, 82, 51, 0.1);
+  --accent-positive: #2d6a4f;
+  --accent-positive-tint: rgba(45, 106, 79, 0.12);
+  --text-primary: #24221f;
+  --text-secondary: #5c564b;
+  --text-muted: #847b6d;
+  --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --btn-sheen-cyan: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 3px 10px rgba(61, 101, 87, 0.22);
+}
+
 html,
 body {
   background-color: var(--bg-canvas);

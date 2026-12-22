@@ -4,16 +4,33 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   BookOpen,
+  Eye,
   FileImage,
   ImagePlus,
   LoaderCircle,
+  Pencil,
   Plus,
   Save,
   Sparkles,
   Upload,
 } from 'lucide-react';
+import { LessonBlocks, type LessonLens } from '@/components/Reader/LessonBlocks';
+import { QuizPage } from '@/components/Reader/QuizPage';
+import { paginateTopic } from '@/lib/reader/paginateTopic';
 
 type TopicStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+type DisciplineChoice =
+  | 'AUTO'
+  | 'MEDICINE_NURSING'
+  | 'ENGINEERING'
+  | 'MATHEMATICS'
+  | 'COMPUTER_SCIENCE'
+  | 'LAW'
+  | 'ECONOMICS'
+  | 'HISTORY_HUMANITIES'
+  | 'GENERAL_SCIENCE';
+type ProviderChoice = 'AUTO' | 'GROQ' | 'GEMINI';
+type PreviewSurface = 'midnight' | 'daylight' | 'paper';
 
 interface Topic {
   id: string;
@@ -75,6 +92,12 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [saving, setSaving] = useState(false);
   const [uploadingDiagram, setUploadingDiagram] = useState(false);
   const [seedingCourses, setSeedingCourses] = useState(false);
+  const [discipline, setDiscipline] = useState<DisciplineChoice>('AUTO');
+  const [providerPref, setProviderPref] = useState<ProviderChoice>('AUTO');
+  const [questionCount, setQuestionCount] = useState<number>(5);
+  const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
+  const [previewSurface, setPreviewSurface] = useState<PreviewSurface>(isDarkMode ? 'midnight' : 'paper');
+  const [previewLens, setPreviewLens] = useState<LessonLens>('all');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -187,12 +210,16 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           chapter,
           topicTitle: title,
           specialInstructions: selectedCourse.specialInstructions,
+          discipline,
+          providerPreference: providerPref,
+          questionCount,
         }),
       });
       const result = (await response.json()) as {
         content?: string;
         gistSummary?: string;
         provider?: string;
+        discipline?: string;
         error?: string;
       };
       if (!response.ok || !result.content || !result.gistSummary) {
@@ -201,7 +228,9 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       setContent(result.content);
       setGistSummary(result.gistSummary);
       setStatus('DRAFT');
-      setMessage(`Draft generated with ${result.provider ?? 'AI'}. Review it carefully before publishing.`);
+      setMessage(
+        `Draft generated with ${result.provider ?? 'AI'} (${(result.discipline ?? discipline).replace('_', ' ')}). Switch to Live Preview to inspect it before publishing.`
+      );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not generate the note draft.');
     } finally {
@@ -538,6 +567,51 @@ labels:
           </label>
         </div>
 
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <label className={`text-xs font-semibold ${palette.secondary}`}>
+            Subject lens
+            <select
+              value={discipline}
+              onChange={(event) => setDiscipline(event.target.value as DisciplineChoice)}
+              className={fieldClass}
+            >
+              <option value="AUTO">Auto-detect</option>
+              <option value="MEDICINE_NURSING">Medicine &amp; Nursing</option>
+              <option value="ENGINEERING">Engineering</option>
+              <option value="MATHEMATICS">Mathematics &amp; Stats</option>
+              <option value="COMPUTER_SCIENCE">Computer Science</option>
+              <option value="LAW">Law</option>
+              <option value="ECONOMICS">Economics &amp; Business</option>
+              <option value="HISTORY_HUMANITIES">History &amp; Humanities</option>
+              <option value="GENERAL_SCIENCE">General Sciences</option>
+            </select>
+          </label>
+          <label className={`text-xs font-semibold ${palette.secondary}`}>
+            AI engine
+            <select
+              value={providerPref}
+              onChange={(event) => setProviderPref(event.target.value as ProviderChoice)}
+              className={fieldClass}
+            >
+              <option value="AUTO">Auto (Groq → Gemini)</option>
+              <option value="GEMINI">Gemini only</option>
+              <option value="GROQ">Groq only</option>
+            </select>
+          </label>
+          <label className={`text-xs font-semibold ${palette.secondary}`}>
+            Practice MCQs
+            <select
+              value={questionCount}
+              onChange={(event) => setQuestionCount(Number(event.target.value))}
+              className={fieldClass}
+            >
+              <option value={3}>3 questions</option>
+              <option value={5}>5 questions</option>
+              <option value={8}>8 questions</option>
+            </select>
+          </label>
+        </div>
+
         <label className={`mt-3 flex items-center gap-2 text-sm ${palette.secondary}`}>
           <input
             type="checkbox"
@@ -550,36 +624,88 @@ labels:
 
         <div className="mt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className={`text-xs font-semibold ${palette.secondary}`}>Note content</span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                ref={diagramFileRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                onChange={(event) => {
-                  const chosen = event.target.files?.[0];
-                  if (chosen) void uploadDiagramImage(chosen);
-                }}
-                className="sr-only"
-              />
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={uploadingDiagram}
-                onClick={() => diagramFileRef.current?.click()}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold disabled:opacity-60 ${palette.selected} ${palette.accent}`}
+                onClick={() => setEditorMode('edit')}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                  editorMode === 'edit' ? `${palette.selected} ${palette.accent}` : palette.control
+                }`}
               >
-                {uploadingDiagram ? (
-                  <LoaderCircle className="h-3 w-3 animate-spin" />
-                ) : (
-                  <ImagePlus className="h-3 w-3" aria-hidden="true" />
-                )}
-                {uploadingDiagram ? 'Uploading…' : 'Upload Diagram'}
+                <Pencil className="h-3 w-3" />
+                Edit
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setContent((prev) =>
-                    `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`diagram
+                onClick={() => setEditorMode('preview')}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                  editorMode === 'preview' ? `${palette.selected} ${palette.accent}` : palette.control
+                }`}
+              >
+                <Eye className="h-3 w-3" />
+                Live Preview
+              </button>
+            </div>
+            {editorMode === 'edit' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={diagramFileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  onChange={(event) => {
+                    const chosen = event.target.files?.[0];
+                    if (chosen) void uploadDiagramImage(chosen);
+                  }}
+                  className="sr-only"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingDiagram}
+                  onClick={() => diagramFileRef.current?.click()}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold disabled:opacity-60 ${palette.selected} ${palette.accent}`}
+                >
+                  {uploadingDiagram ? (
+                    <LoaderCircle className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  {uploadingDiagram ? 'Uploading…' : 'Upload Diagram'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setContent((prev) =>
+                      `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`check
+question: Quick check — which statement best explains this concept?
+A) First option
+B) Second option
+C) Third option
+D) Fourth option
+Answer: B
+Why: Briefly explain why B is right and fix the common misconception.
+\`\`\``
+                    )
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+                >
+                  + Quick Check
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setContent((prev) =>
+                      `${prev ? `${prev.trimEnd()}\n\n` : ''}Simple: Write a plain-language analogy a beginner grasps in 10 seconds.\n\nAcademic: Write the precise technical definition, equation, or legal principle.\n\nExam Lens: Point out how examiners ask this and the classic trap to avoid.\n\nExplain It Back: In two simple sentences, explain why this concept works in your own words.`
+                    )
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+                >
+                  + 3 Lenses
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setContent((prev) =>
+                      `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`diagram
 title: Figure 1: Structure & Labels
 discipline: Nursing / Engineering
 image: https://example.com/diagram.png
@@ -589,17 +715,17 @@ labels:
 - 1 | Main Part | Short explanation of its function | 45,30
 - 2 | Secondary Part | Key exam note about this part | 62,65
 \`\`\``
-                  )
-                }
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
-              >
-                + Labeled Diagram
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setContent((prev) =>
-                    `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`flow
+                    )
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+                >
+                  + Labeled Diagram
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setContent((prev) =>
+                      `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`flow
 title: Process / Pathway
 discipline: Clinical / Engineering
 direction: vertical
@@ -608,17 +734,17 @@ caption: Step-by-step sequence to memorize for exams.
 - Step 2 | Processing, diagnosis, or control action | violet
 - Step 3 | Verified output or intervention | positive
 \`\`\``
-                  )
-                }
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
-              >
-                + Flow Diagram
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setContent((prev) =>
-                    `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`svg
+                    )
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+                >
+                  + Flow Diagram
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setContent((prev) =>
+                      `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`svg
 <svg viewBox="0 0 320 120" xmlns="http://www.w3.org/2000/svg">
   <rect x="20" y="35" width="90" height="50" rx="10" fill="none" stroke="#0284C7" stroke-width="2.5"/>
   <text x="65" y="64" text-anchor="middle" fill="#0284C7" font-size="13" font-weight="bold">Input</text>
@@ -627,21 +753,106 @@ caption: Step-by-step sequence to memorize for exams.
   <text x="247" y="64" text-anchor="middle" fill="#7C3AED" font-size="13" font-weight="bold">Output</text>
 </svg>
 \`\`\``
-                  )
-                }
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
-              >
-                + Vector SVG
-              </button>
-            </div>
+                    )
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+                >
+                  + Vector SVG
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['midnight', 'daylight', 'paper'] as const).map((surf) => (
+                  <button
+                    key={surf}
+                    type="button"
+                    onClick={() => setPreviewSurface(surf)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold capitalize ${
+                      previewSurface === surf ? `${palette.selected} ${palette.accent}` : palette.control
+                    }`}
+                  >
+                    {surf}
+                  </button>
+                ))}
+                <span className={`mx-1 text-xs ${palette.secondary}`}>|</span>
+                {(['all', 'simple', 'academic', 'exam'] as const).map((lens) => (
+                  <button
+                    key={lens}
+                    type="button"
+                    onClick={() => setPreviewLens(lens)}
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-bold capitalize ${
+                      previewLens === lens ? `${palette.selected} ${palette.accent}` : palette.control
+                    }`}
+                  >
+                    {lens === 'exam' ? 'Exam' : lens}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <textarea
-            value={content}
-            onChange={(event) => setContent(event.target.value)}
-            rows={16}
-            placeholder="Use ## section headings, callout rules, quiz questions, or insert detailed diagrams above."
-            className={`mt-1.5 w-full resize-y rounded-xl border px-3 py-3 font-mono text-xs leading-relaxed ${palette.input}`}
-          />
+
+          {editorMode === 'edit' ? (
+            <textarea
+              value={content}
+              onChange={(event) => setContent(event.target.value)}
+              rows={16}
+              placeholder="Use ## section headings, Why this matters:, Simple:, Academic:, Exam Lens:, Explain It Back:, ```check, ```flow, ```svg, or upload diagrams above."
+              className={`mt-1.5 w-full resize-y rounded-xl border px-3 py-3 font-mono text-xs leading-relaxed ${palette.input}`}
+            />
+          ) : (
+            <div
+              className={`mt-2 max-h-[680px] overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5 text-[var(--text-primary)] ${
+                previewSurface === 'paper'
+                  ? 'jotta-reader-paper'
+                  : previewSurface === 'daylight'
+                    ? 'jotta-reader-daylight'
+                    : 'jotta-reader-midnight'
+              }`}
+            >
+              {!content.trim() ? (
+                <p className="py-10 text-center text-xs text-[var(--text-secondary)]">
+                  Write or generate a note draft first to preview it inside the student Reader.
+                </p>
+              ) : (
+                <div className="mx-auto max-w-[38rem] space-y-6">
+                  <div className="border-b border-[var(--border-hairline)] pb-3">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-cyan)]">
+                      {selectedCourse?.code || 'COURSE'} · {chapter || 'Chapter'}
+                    </p>
+                    <h3 className="mt-1 font-heading text-2xl font-extrabold leading-tight text-[var(--text-primary)]">
+                      {title || 'Untitled Topic'}
+                    </h3>
+                  </div>
+
+                  {paginateTopic({
+                    title: title || 'Untitled Topic',
+                    content,
+                    gistSummary,
+                    verifiedBy: verifiedBy || null,
+                  })
+                    .filter((p) => p.type === 'body' || p.type === 'quiz')
+                    .map((page, pageIdx) =>
+                      page.type === 'body' ? (
+                        <div key={pageIdx} className="border-b border-[var(--border-hairline)] pb-6 last:border-b-0">
+                          <LessonBlocks
+                            content={page.content ?? ''}
+                            sectionHeading={page.title}
+                            activeLens={previewLens}
+                            courseCode={selectedCourse?.code || ''}
+                            topicTitle={title || ''}
+                            previewOnly
+                          />
+                        </div>
+                      ) : page.quiz ? (
+                        <div key={pageIdx} className="pt-2">
+                          <QuizPage questions={page.quiz} />
+                        </div>
+                      ) : null
+                    )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <label className={`mt-3 block text-xs font-semibold ${palette.secondary}`}>
           60-second gist

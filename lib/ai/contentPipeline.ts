@@ -1,6 +1,19 @@
 import Groq from 'groq-sdk';
 import { generateAiAnswer } from '@/lib/ai/aiService';
 
+export type AcademicDiscipline =
+  | 'AUTO'
+  | 'MEDICINE_NURSING'
+  | 'ENGINEERING'
+  | 'MATHEMATICS'
+  | 'COMPUTER_SCIENCE'
+  | 'LAW'
+  | 'ECONOMICS'
+  | 'HISTORY_HUMANITIES'
+  | 'GENERAL_SCIENCE';
+
+export type AiProviderPreference = 'AUTO' | 'GROQ' | 'GEMINI';
+
 export interface ExtractedTocChapter {
   chapter: string;
   topics: string[];
@@ -12,12 +25,82 @@ export interface TopicDraftInput {
   chapter: string;
   topicTitle: string;
   specialInstructions?: string | null;
+  discipline?: AcademicDiscipline;
+  providerPreference?: AiProviderPreference;
+  questionCount?: number;
 }
 
 export interface TopicDraft {
   content: string;
   gistSummary: string;
   provider: 'GROQ' | 'GEMINI';
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>;
+}
+
+export const DISCIPLINE_LABELS: Record<AcademicDiscipline, string> = {
+  AUTO: 'Auto-detect from course',
+  MEDICINE_NURSING: 'Medicine & Nursing',
+  ENGINEERING: 'Engineering',
+  MATHEMATICS: 'Mathematics & Stats',
+  COMPUTER_SCIENCE: 'Computer Science',
+  LAW: 'Law',
+  ECONOMICS: 'Economics & Business',
+  HISTORY_HUMANITIES: 'History & Humanities',
+  GENERAL_SCIENCE: 'General Sciences',
+};
+
+export function inferDiscipline(
+  courseCode: string,
+  courseTitle: string,
+  requested?: AcademicDiscipline
+): Exclude<AcademicDiscipline, 'AUTO'> {
+  if (requested && requested !== 'AUTO') return requested;
+  const hay = `${courseCode} ${courseTitle}`.toUpperCase();
+
+  if (/\b(NSC|NUR|MED|ANA|PIO|PUH|PHM|MLS|BCH|MBBS|CLINIC|ANATOMY|NURSING|PHYSIOLOG|PHARMAC|HEALTH|PATOLOG|PATHOLOG)\b/.test(hay)) {
+    return 'MEDICINE_NURSING';
+  }
+  if (/\b(ENG|MEE|EEE|CVE|CHE|CPE|PET|AGE|MME|MECH|ELEC|CIVIL|THERMO|STATICS|CIRCUIT|FLUID|DRAWING)\b/.test(hay)) {
+    return 'ENGINEERING';
+  }
+  if (/\b(MTH|MAT|STA|AMS|CALCULUS|ALGEBRA|GEOMETR|STATIST|MATH)\b/.test(hay)) {
+    return 'MATHEMATICS';
+  }
+  if (/\b(CSC|COS|SEN|IFT|CYB|DTS|PROGRAM|COMPUT|ALGORITHM|SOFTWARE|DATABASE|NETWORK)\b/.test(hay)) {
+    return 'COMPUTER_SCIENCE';
+  }
+  if (/\b(LAW|JUR|PUL|CIL|LEGAL|TORT|CONTRACT|CONSTITUT|CRIMINAL|STATUTE)\b/.test(hay)) {
+    return 'LAW';
+  }
+  if (/\b(ECN|ECO|ACC|FIN|BUS|ECON|ACCOUNT|FINANC|MARKET|MACRO|MICRO|MANAGE)\b/.test(hay)) {
+    return 'ECONOMICS';
+  }
+  if (/\b(HIS|GST|LIT|PHL|SOC|POS|POL|ENGLISH|HISTORY|PHILOSOPH|SOCIOLOG|POLITIC)\b/.test(hay)) {
+    return 'HISTORY_HUMANITIES';
+  }
+  return 'GENERAL_SCIENCE';
+}
+
+function disciplineInstructions(discipline: Exclude<AcademicDiscipline, 'AUTO'>): string {
+  switch (discipline) {
+    case 'MEDICINE_NURSING':
+      return 'Use clinical teaching rigor: include normal physiological ranges, anatomical relationships, bedside safety checks, and realistic Nigerian hospital scenarios (without fabricating specific hospital statistics). Include a flow pathway or clean SVG schematic.';
+    case 'ENGINEERING':
+      return 'Use engineering rigor: state equations clearly, define every variable and SI unit, state sign conventions, show a short worked calculation step-by-step, and include a clear flow diagram or clean SVG schematic.';
+    case 'MATHEMATICS':
+      return 'Use step-by-step mathematical derivations, clear inline formulas, explicit domain/condition checks, at least one worked problem showing common algebra mistakes, and a clean SVG or decision-flow diagram.';
+    case 'COMPUTER_SCIENCE':
+      return 'Include clean pseudocode or code snippets (in inline backticks or short lists), time/space complexity notes where relevant, real system examples, and a clear architecture or execution flow diagram.';
+    case 'LAW':
+      return 'Respect legal methodology: state the governing legal principle, jurisdiction (Nigerian law / common law principles where accurate), key elements/tests, and application to a short hypothetical scenario. NEVER invent fake case citations or fake statutory section numbers — if unsure of an exact year/citation, state the principle without fabricating a citation.';
+    case 'ECONOMICS':
+      return 'Include core assumptions, key relationships (e.g. price vs quantity, marginal vs average), real Nigerian market examples, a short numerical or policy application, and a clear flow diagram or SVG concept chart.';
+    case 'HISTORY_HUMANITIES':
+      return 'Include chronological sequence/context, key arguments or competing perspectives, cause-and-effect links, and clear academic writing/analysis guidance. Never invent quotes or primary source dates.';
+    case 'GENERAL_SCIENCE':
+    default:
+      return 'Include clear definitions, core laws/mechanisms, units and formulas where applicable, everyday Nigerian examples, and a clean conceptual flow diagram or SVG visual.';
+  }
 }
 
 function stripCodeFence(value: string): string {
@@ -33,7 +116,10 @@ function parseToc(value: string): ExtractedTocChapter[] {
     const item = entry as Record<string, unknown>;
     const chapter = typeof item.chapter === 'string' ? item.chapter.trim() : '';
     const topics = Array.isArray(item.topics)
-      ? item.topics.filter((topic): topic is string => typeof topic === 'string').map((topic) => topic.trim()).filter(Boolean)
+      ? item.topics
+          .filter((topic): topic is string => typeof topic === 'string')
+          .map((topic) => topic.trim())
+          .filter(Boolean)
       : [];
     return chapter && topics.length ? [{ chapter, topics }] : [];
   });
@@ -41,7 +127,11 @@ function parseToc(value: string): ExtractedTocChapter[] {
   return chapters;
 }
 
-function parseDraft(value: string, provider: TopicDraft['provider']): TopicDraft {
+function parseDraft(
+  value: string,
+  provider: TopicDraft['provider'],
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>
+): TopicDraft {
   const parsed: unknown = JSON.parse(stripCodeFence(value));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${provider} returned an invalid note draft.`);
@@ -50,7 +140,7 @@ function parseDraft(value: string, provider: TopicDraft['provider']): TopicDraft
   const content = typeof draft.content === 'string' ? draft.content.trim() : '';
   const gistSummary = typeof draft.gistSummary === 'string' ? draft.gistSummary.trim() : '';
   if (!content || !gistSummary) throw new Error(`${provider} returned an incomplete note draft.`);
-  return { content, gistSummary, provider };
+  return { content, gistSummary, provider, discipline };
 }
 
 export async function extractTocFromImage(
@@ -67,46 +157,117 @@ Do not invent unreadable titles. Omit page numbers. Keep the chapter labels and 
   return parseToc(response);
 }
 
-function topicDraftPrompt(input: TopicDraftInput): string {
-  return `Write a reliable, clear study-note draft for Nigerian undergraduate students.
+function topicDraftPrompt(
+  input: TopicDraftInput,
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>,
+  questionCount: number
+): string {
+  return `You are designing a high-clarity, university-grade study note for Jotta Academic (Nigerian universities first, global academic standards).
 Course: ${input.courseCode} — ${input.courseTitle}
+Discipline focus: ${DISCIPLINE_LABELS[discipline]}
 Chapter: ${input.chapter}
 Topic: ${input.topicTitle}
 ${input.specialInstructions?.trim() ? `Course-specific instructions: ${input.specialInstructions.trim()}` : ''}
 
-Return only a valid JSON object with string fields "content" and "gistSummary".
-The "content" must be Markdown that follows these rules exactly:
-- Start with a short introduction and use ## section headings for the main sections.
-- Include at least one concise "Key Rule:" or "Key Takeaway:" callout on its own paragraph.
-- Include an "In Simple Words:" or "Quick Fact:" callout on its own paragraph.
-- Include an "Examples:" heading followed by a short bulleted list.
-- Finish with a ## Practice Questions section containing 3 multiple-choice questions.
-- Format each question with Q1., then options A) through D), then Answer: and Why: lines. Repeat as Q2. and Q3.
-- Do not add a separate answer key after the questions. Avoid unsupported factual claims and explain relevant Nigerian context only when appropriate.
-The "gistSummary" must be 3–5 concise bullet points, each on its own line, suitable for a 60-second topic summary.
-Do not use decorative emoji. Do not wrap either field in Markdown code fences.`;
+DISCIPLINE TEACHING RULES:
+${disciplineInstructions(discipline)}
+
+STRICT ACCURACY RULES:
+- Never invent university syllabuses, fake citations, fake case names, fake statutes, or fake textbook page numbers.
+- Preserve exact academic terminology while explaining it clearly.
+- Distinguish established facts from assumptions or uncertain areas.
+- Teach for genuine understanding and application, not shallow summarizing.
+
+Return ONLY a valid JSON object with string fields "content" and "gistSummary".
+The "content" field must be Markdown following these exact Jotta Reader blocks:
+
+1. Start immediately with a 1–2 sentence "Why this matters:" paragraph connecting the topic to real life or exams.
+2. Right after, include a VISUAL-FIRST \`\`\`flow diagram block summarizing the core mechanism/process/framework in 3–5 clear steps:
+\`\`\`flow
+title: Short Descriptive Title
+discipline: ${DISCIPLINE_LABELS[discipline]}
+direction: vertical
+caption: One-line takeaway explaining how to read the flow.
+- Step Title | Short crisp explanation | cyan
+- Step Title | Short crisp explanation | violet
+- Step Title | Short crisp explanation | positive
+\`\`\`
+3. Organize the lesson with clear ## section headings (2–4 main sections).
+4. Include these three distinct explanation lenses on their own paragraphs (so students can switch between them in the Reader — they must teach the SAME concept accurately without contradicting each other):
+   - At least one "Simple:" paragraph (plain-language intuition/analogy a beginner grasps in 10 seconds).
+   - At least one "Academic:" paragraph (precise technical depth, definitions, equations/elements/mechanisms).
+   - At least one "Exam Lens:" paragraph (how examiners typically test this, classic traps, marks lost by careless errors).
+5. Include one inline mid-lesson active recall check formatted EXACTLY as:
+\`\`\`check
+question: Short application or "predict what happens" question?
+A) First option
+B) Second option
+C) Third option
+D) Fourth option
+Answer: B
+Why: Concise 1–2 line explanation fixing the common misconception.
+\`\`\`
+6. Include an "Examples:" block with a short bulleted list (real-world or worked examples).
+7. Include one "Explain It Back:" prompt paragraph inviting the student to explain the core idea in 2 sentences in their own words (e.g. "Explain It Back: In your own two sentences, explain why...").
+8. End with "## Practice Questions" containing EXACTLY ${questionCount} university-level multiple-choice questions (mix recall, understanding, and application). Format each as:
+Q1. Question text
+A) Option A
+B) Option B
+C) Option C
+D) Option D
+Answer: A
+Why: Short explanation of why A is right and the distractor fails.
+
+The "gistSummary" field must be 4 concise bullet points (each starting with "- " on its own line) suitable for a 60-second revision modal.
+Do not use decorative emoji. Do not wrap the JSON in outer code fences.`;
+}
+
+async function callGroqDraft(
+  prompt: string,
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>
+): Promise<TopicDraft> {
+  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  const response = await groq.chat.completions.create({
+    model: 'llama-3.3-70b-versatile',
+    temperature: 0.3,
+    response_format: { type: 'json_object' },
+    messages: [{ role: 'user', content: prompt }],
+  });
+  const content = response.choices[0]?.message?.content;
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new Error('Groq returned an empty note draft.');
+  }
+  return parseDraft(content, 'GROQ', discipline);
 }
 
 export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicDraft> {
-  const prompt = topicDraftPrompt(input);
-  if (process.env.GROQ_API_KEY?.trim()) {
+  const discipline = inferDiscipline(input.courseCode, input.courseTitle, input.discipline);
+  const questionCount =
+    input.questionCount && [3, 5, 8].includes(input.questionCount) ? input.questionCount : 5;
+  const preference = input.providerPreference ?? 'AUTO';
+  const prompt = topicDraftPrompt(input, discipline, questionCount);
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+
+  if (preference === 'GROQ') {
+    if (!hasGroq) {
+      throw new Error('GROQ_API_KEY is not configured on this server. Switch provider to Auto or Gemini.');
+    }
+    return callGroqDraft(prompt, discipline);
+  }
+
+  if (preference === 'GEMINI') {
+    const response = await generateAiAnswer(prompt);
+    return parseDraft(response, 'GEMINI', discipline);
+  }
+
+  // AUTO: try Groq first for speed/JSON mode, fall back cleanly to Gemini
+  if (hasGroq) {
     try {
-      const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-      const response = await groq.chat.completions.create({
-        model: 'llama-3.3-70b-versatile',
-        temperature: 0.35,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: prompt }],
-      });
-      const content = response.choices[0]?.message?.content;
-      if (typeof content !== 'string' || !content.trim()) {
-        throw new Error('Groq returned an empty note draft.');
-      }
-      return parseDraft(content, 'GROQ');
+      return await callGroqDraft(prompt, discipline);
     } catch (groqError) {
       try {
         const response = await generateAiAnswer(prompt);
-        return parseDraft(response, 'GEMINI');
+        return parseDraft(response, 'GEMINI', discipline);
       } catch (geminiError) {
         throw new Error('Groq and Gemini could not generate a valid note draft.', {
           cause: { groqError, geminiError },
@@ -116,5 +277,5 @@ export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicD
   }
 
   const response = await generateAiAnswer(prompt);
-  return parseDraft(response, 'GEMINI');
+  return parseDraft(response, 'GEMINI', discipline);
 }

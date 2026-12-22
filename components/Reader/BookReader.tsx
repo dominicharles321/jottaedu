@@ -9,8 +9,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  GraduationCap,
   Home,
-  Lightbulb,
   List,
   Moon,
   MoreHorizontal,
@@ -31,14 +31,13 @@ import {
   type ReaderPage,
 } from '@/lib/reader/paginateTopic';
 import { QuizPage } from './QuizPage';
+import { isSafeDiagramUrl } from './DiagramViewer';
 import {
-  FlowDiagramCard,
-  StructuredDiagramCard,
-  SvgDiagramCard,
-  isSafeDiagramUrl,
-  parseFlowDiagram,
-  parseStructuredDiagram,
-} from './DiagramViewer';
+  LessonBlocks,
+  detectAvailableLenses,
+  type LessonLens,
+} from './LessonBlocks';
+import { AskJottaSheet } from './AskJottaSheet';
 
 interface BookReaderProps {
   topicId: string;
@@ -63,35 +62,13 @@ interface TopicPayload {
 }
 
 type FontSizePreset = 'sm' | 'md' | 'lg';
+type ReaderSurface = 'midnight' | 'daylight' | 'paper';
 const READER_FONT_KEY = 'jotta-reader-font-v1';
-
-function renderInlineText(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, index) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={index} className="font-semibold text-[var(--text-primary)]">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code
-          key={index}
-          className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-1.5 py-0.5 font-mono text-[0.88em] text-[var(--accent-cyan)]"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={index}>{part}</React.Fragment>;
-  });
-}
+const READER_SURFACE_KEY = 'jotta-reader-surface-v1';
 
 export function BookReader({ topicId, initialShowGist = false, onBack }: BookReaderProps) {
   const router = useRouter();
-  const { isDarkMode, setIsDarkMode } = useAppTheme();
+  const { isDarkMode } = useAppTheme();
 
   const [topic, setTopic] = useState<TopicPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,6 +80,12 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
   const [showMenu, setShowMenu] = useState(false);
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [fontSize, setFontSize] = useState<FontSizePreset>('md');
+  const [readerSurface, setReaderSurface] = useState<ReaderSurface>(
+    isDarkMode ? 'midnight' : 'daylight'
+  );
+  const [activeLens, setActiveLens] = useState<LessonLens>('all');
+  const [showAsk, setShowAsk] = useState(false);
+  const [askPrompt, setAskPrompt] = useState<string | undefined>(undefined);
 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -117,6 +100,10 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
       if (savedSize === 'sm' || savedSize === 'md' || savedSize === 'lg') {
         setFontSize(savedSize);
       }
+      const savedSurface = window.localStorage.getItem(READER_SURFACE_KEY);
+      if (savedSurface === 'midnight' || savedSurface === 'daylight' || savedSurface === 'paper') {
+        setReaderSurface(savedSurface);
+      }
     } catch {
       // ignore
     }
@@ -126,6 +113,15 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
     setFontSize(next);
     try {
       window.localStorage.setItem(READER_FONT_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const updateReaderSurface = (next: ReaderSurface) => {
+    setReaderSurface(next);
+    try {
+      window.localStorage.setItem(READER_SURFACE_KEY, next);
     } catch {
       // ignore
     }
@@ -222,6 +218,20 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
       .filter(Boolean);
   }, [topic]);
 
+  const availableLenses = useMemo(
+    () => detectAvailableLenses(topic?.content ?? ''),
+    [topic?.content]
+  );
+  const showLensBar =
+    availableLenses.hasSimple || availableLenses.hasAcademic || availableLenses.hasExam;
+
+  const readerSurfaceClass =
+    readerSurface === 'paper'
+      ? 'jotta-reader-paper'
+      : readerSurface === 'daylight'
+        ? 'jotta-reader-daylight'
+        : 'jotta-reader-midnight';
+
   const totalPages = pages.length;
   const currentPage = pages[currentPageIndex];
   const readingMinutes = currentPage?.readingMinutes ?? 1;
@@ -305,201 +315,9 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
         ? 'text-[18px] leading-[1.82]'
         : 'text-[16.5px] leading-[1.76]';
 
-  const renderBodyContent = (content: string, sectionHeading: string) => {
-    const blocks = content
-      .split(/\n{2,}/)
-      .map((b) => b.trim())
-      .filter(Boolean);
-
-    return (
-      <div className="space-y-5">
-        {sectionHeading && (
-          <div className="flex items-center gap-3 pt-1">
-            <span className="h-6 w-1 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
-            <h2 className="font-heading text-[21px] font-bold leading-snug tracking-tight text-[var(--text-primary)]">
-              {sectionHeading}
-            </h2>
-          </div>
-        )}
-
-        {blocks.map((block, idx) => {
-          // 1a. Structured labeled diagram block (for Nursing, Anatomy, Engineering schematics)
-          if (/^```diagram/i.test(block)) {
-            const raw = block.replace(/^```diagram\s*/i, '').replace(/```$/g, '').trim();
-            const parsed = parseStructuredDiagram(raw);
-            if (parsed) {
-              return <StructuredDiagramCard key={idx} data={parsed} />;
-            }
-          }
-
-          // 1b. Pathway / Process Flow Diagram block
-          if (/^```flow/i.test(block)) {
-            const raw = block.replace(/^```flow\s*/i, '').replace(/```$/g, '').trim();
-            const parsed = parseFlowDiagram(raw);
-            if (parsed) {
-              return <FlowDiagramCard key={idx} data={parsed} />;
-            }
-          }
-
-          // 1c. Safe Sanitized Vector SVG Diagram block
-          if (/^```svg/i.test(block)) {
-            const svgContent = block.replace(/^```svg\s*/i, '').replace(/```$/g, '').trim();
-            return <SvgDiagramCard key={idx} rawSvg={svgContent} />;
-          }
-
-          // 1d. Standalone Markdown Image Diagram: ![alt](url "caption")
-          const imgMatch = block.match(/^!\[([^\]]*)\]\(([^\s")]+)(?:\s+"([^"]*)")?\)$/);
-          if (imgMatch && isSafeDiagramUrl(imgMatch[2])) {
-            return (
-              <StructuredDiagramCard
-                key={idx}
-                data={{
-                  title: imgMatch[1].trim() || 'Study Diagram',
-                  image: imgMatch[2].trim(),
-                  caption: imgMatch[3]?.trim(),
-                  paperBack: false,
-                }}
-              />
-            );
-          }
-
-          // 2. Key Takeaway / Key Rule Callout
-          const isKeyTakeaway =
-            /^(?:key\s+(?:rule|takeaway)|rule|pattern)\s*:/i.test(block) ||
-            /^(?:it|[A-Z][a-zA-Z\s]+)\s+can be defined as\b/i.test(block);
-
-          if (isKeyTakeaway) {
-            const labelMatch = block.match(/^(key\s+(?:rule|takeaway)|rule|pattern)\s*:\s*/i);
-            const titleLabel = labelMatch ? labelMatch[1] : 'Key Takeaway';
-            const bodyText = labelMatch ? block.slice(labelMatch[0].length).trim() : block;
-
-            return (
-              <div
-                key={idx}
-                className="flex items-stretch gap-3.5 rounded-2xl border border-[var(--accent-cyan)]/35 bg-[var(--accent-cyan-tint)] p-4"
-              >
-                <div className="flex shrink-0 items-start pt-0.5">
-                  <Lightbulb className="h-5 w-5 text-[var(--accent-cyan)]" strokeWidth={2} />
-                </div>
-                <div className="w-[1.5px] shrink-0 rounded-full bg-[var(--accent-cyan)]/50" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-heading text-sm font-bold text-[var(--accent-cyan)]">
-                    {titleLabel}
-                  </p>
-                  <p className={`mt-1 text-[var(--text-primary)] ${bodyTextClass}`}>
-                    {renderInlineText(bodyText)}
-                  </p>
-                </div>
-              </div>
-            );
-          }
-
-          // 3. Quick Fact / In Simple Words Callout
-          const isQuickFact = /^(?:in\s+simple\s+words|in\s+a\s+nutshell|quick\s+fact|nb|note)\s*:/i.test(
-            block
-          );
-
-          if (isQuickFact) {
-            const labelMatch = block.match(
-              /^(in\s+simple\s+words|in\s+a\s+nutshell|quick\s+fact|nb|note)\s*:\s*/i
-            );
-            const rawLabel = labelMatch?.[1]?.toLowerCase() ?? '';
-            const titleLabel =
-              rawLabel === 'in simple words' ? 'In Simple Words' : 'Quick Fact';
-            const bodyText = labelMatch ? block.slice(labelMatch[0].length).trim() : block;
-
-            return (
-              <div
-                key={idx}
-                className="flex items-start gap-3.5 rounded-2xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] p-4"
-              >
-                <BarChart2
-                  className="mt-1 h-5 w-5 shrink-0 text-[var(--accent-violet)]"
-                  strokeWidth={2.2}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="font-heading text-sm font-bold text-[var(--accent-violet)]">
-                    {titleLabel}
-                  </p>
-                  <p className={`mt-1 text-[var(--text-primary)] ${bodyTextClass}`}>
-                    {renderInlineText(bodyText)}
-                  </p>
-                </div>
-              </div>
-            );
-          }
-
-          // 4. Examples block
-          if (/^examples?\s*:/i.test(block)) {
-            const lines = block.split(/\r?\n/).slice(1);
-            return (
-              <div
-                key={idx}
-                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
-              >
-                <p className="font-heading text-xs font-bold uppercase tracking-wider text-[var(--accent-cyan)]">
-                  Examples
-                </p>
-                <ul className="mt-2.5 space-y-2">
-                  {lines.map((line, lineIdx) => (
-                    <li
-                      key={lineIdx}
-                      className={`flex items-start gap-2.5 text-[var(--text-primary)] ${bodyTextClass}`}
-                    >
-                      <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
-                      <span>{renderInlineText(line.replace(/^\s*(?:[-*]|\d+\.)\s*/, ''))}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          }
-
-          // 5. Subheading (### or ##)
-          if (/^#{2,3}\s+/.test(block)) {
-            const text = block.replace(/^#{2,3}\s+/, '');
-            return (
-              <div key={idx} className="flex items-center gap-3 pt-2">
-                <span className="h-5 w-1 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
-                <h3 className="font-heading text-lg font-bold tracking-tight text-[var(--text-primary)]">
-                  {text}
-                </h3>
-              </div>
-            );
-          }
-
-          // 6. Bullet / Numbered List
-          if (/^\s*(?:[-*]\s+|\d+\.\s+)/.test(block)) {
-            const items = block.split(/\r?\n/).filter(Boolean);
-            return (
-              <ul key={idx} className="space-y-2 pl-1">
-                {items.map((item, itemIdx) => (
-                  <li
-                    key={itemIdx}
-                    className={`flex items-start gap-2.5 text-[var(--text-primary)] ${bodyTextClass}`}
-                  >
-                    <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-cyan)]" />
-                    <span>{renderInlineText(item.replace(/^\s*(?:[-*]|\d+\.)\s*/, ''))}</span>
-                  </li>
-                ))}
-              </ul>
-            );
-          }
-
-          // 7. Standard Editorial Paragraph
-          return (
-            <p key={idx} className={`font-normal text-[var(--text-primary)] ${bodyTextClass}`}>
-              {renderInlineText(block)}
-            </p>
-          );
-        })}
-      </div>
-    );
-  };
-
   if (loading) {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] px-5 py-10 text-[var(--text-secondary)]">
+      <div className={`${readerSurfaceClass} min-h-screen bg-[var(--bg-canvas)] px-5 py-10 text-[var(--text-secondary)]`}>
         <div className="mx-auto max-w-[42rem] space-y-4">
           <div className="h-9 w-24 animate-pulse rounded-full bg-[var(--bg-surface-sub)]" />
           <div className="h-10 w-3/4 animate-pulse rounded-xl bg-[var(--bg-surface-sub)]" />
@@ -572,7 +390,7 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
   const progressPercent = totalPages > 0 ? ((currentPageIndex + 1) / totalPages) * 100 : 0;
 
   return (
-    <div className="min-h-screen w-full bg-[var(--bg-canvas)] pb-36 text-[var(--text-primary)] transition-colors">
+    <div className={`${readerSurfaceClass} min-h-screen w-full bg-[var(--bg-canvas)] pb-36 text-[var(--text-primary)] transition-colors`}>
       {/* Clean Sticky Reader Header */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="mx-auto grid max-w-[42rem] grid-cols-[1fr_auto_1fr] items-center px-4 py-3">
@@ -688,9 +506,49 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
           </section>
         )}
 
+        {/* Optional Understanding Lens Strip */}
+        {currentPage?.type === 'body' && showLensBar && (
+          <div className="mb-5 flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                availableLenses.hasSimple ? { id: 'simple', label: 'Simple' } : null,
+                availableLenses.hasAcademic ? { id: 'academic', label: 'Academic' } : null,
+                availableLenses.hasExam ? { id: 'exam', label: 'Exam Lens' } : null,
+              ].filter(Boolean) as Array<{ id: LessonLens; label: string }>
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveLens(item.id)}
+                className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                  activeLens === item.id
+                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Body Page */}
         {currentPage?.type === 'body' && (
-          <article>{renderBodyContent(currentPage.content ?? '', currentPage.title)}</article>
+          <article>
+            <LessonBlocks
+              content={currentPage.content ?? ''}
+              sectionHeading={currentPage.title}
+              bodyTextClass={bodyTextClass}
+              activeLens={activeLens}
+              courseCode={topic.course.code}
+              topicTitle={topic.title}
+              onAskAboutText={(prompt) => {
+                setAskPrompt(prompt);
+                setShowAsk(true);
+              }}
+            />
+          </article>
         )}
 
         {/* Practice Quiz Page */}
@@ -777,6 +635,18 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
             <span className="text-[10px] font-semibold">
               {isPlayingAudio ? 'Pause' : isAudioPaused ? 'Resume' : 'Listen'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAskPrompt(undefined);
+              setShowAsk(true);
+            }}
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-[var(--accent-cyan)] transition-colors"
+          >
+            <GraduationCap className="h-4 w-4" strokeWidth={2.2} />
+            <span className="text-[10px] font-bold">Ask</span>
           </button>
 
           <div className="flex items-center gap-1.5">
@@ -901,26 +771,44 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
               </div>
             </div>
 
-            {/* Global Light/Dark Toggle */}
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">Theme Mode</span>
-              <button
-                type="button"
-                onClick={() => setIsDarkMode((prev) => !prev)}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-2 text-xs font-bold text-[var(--text-primary)]"
-              >
-                {isDarkMode ? (
-                  <>
-                    <Sun className="h-4 w-4 text-[var(--accent-violet)]" strokeWidth={2} />
-                    Switch to Light
-                  </>
-                ) : (
-                  <>
-                    <Moon className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
-                    Switch to Dark
-                  </>
-                )}
-              </button>
+            {/* Reader-Only Surface Switcher (Midnight / Daylight / Paper) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold">Reading Surface</span>
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  Reader only
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'midnight', label: 'Midnight', icon: Moon },
+                    { id: 'daylight', label: 'Daylight', icon: Sun },
+                    { id: 'paper', label: 'Paper', icon: BookOpen },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => {
+                  const selected = readerSurface === id;
+                  const swatch =
+                    id === 'paper'
+                      ? 'bg-[#F5F1E8] text-[#24221F] border-[#D8CFC0]'
+                      : id === 'daylight'
+                        ? 'bg-[#F2F5F9] text-[#0B1120] border-[#DCE3EE]'
+                        : 'bg-[#070A0F] text-[#F8FAFC] border-white/15';
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => updateReaderSurface(id)}
+                      className={`flex flex-col items-center justify-center gap-1 rounded-xl border py-2.5 text-xs font-bold transition-all ${swatch} ${
+                        selected ? 'ring-2 ring-[var(--accent-cyan)] ring-offset-1 ring-offset-[var(--bg-surface)]' : 'opacity-75'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" strokeWidth={2} />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Audio Speed */}
@@ -1021,6 +909,20 @@ export function BookReader({ topicId, initialShowGist = false, onBack }: BookRea
           </div>
         </div>
       )}
+
+      {/* Contextual Ask Jotta Tutor Sheet */}
+      <AskJottaSheet
+        open={showAsk}
+        courseCode={topic.course.code}
+        topicTitle={topic.title}
+        sectionTitle={currentPage?.type === 'body' ? currentPage.title : topic.title}
+        excerpt={currentPage?.type === 'body' ? currentPage.content ?? '' : topic.content ?? ''}
+        initialPrompt={askPrompt}
+        onClose={() => {
+          setShowAsk(false);
+          setAskPrompt(undefined);
+        }}
+      />
     </div>
   );
 }

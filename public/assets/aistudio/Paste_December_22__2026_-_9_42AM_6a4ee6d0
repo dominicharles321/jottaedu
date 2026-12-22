@@ -1,0 +1,975 @@
+### Jotta Academic — Product Specification
+
+PRODUCT DIRECTION DEFINEDMobile-firstVersion 1.0
+
+Product vision: Turn Jotta into a digital learning environment where university students can study, understand difficult concepts, interact with an AI tutor, collaborate with other students and prepare for examinations.
+
+The three decisions establish the product direction:
+
+| Decision            | Confirmed direction                                    |
+| ------------------- | ------------------------------------------------------ |
+| Academic scope      | Nigerian universities first, global academic standards |
+| Note-writing style  | Hybrid: accessible explanations + academic depth       |
+| Teaching experience | Private AI tutor + shared Lecture Hall                 |
+
+I would organise the entire experience around one learning cycle:
+
+Learn
+
+Study notes
+
+Understand
+
+Ask Jotta
+
+Master
+
+Practice
+
+Repeat until the student understands and retains the topic.
+
+There is one product principle I would enforce throughout development:
+
+Jotta must distinguish between knowing an answer, understanding an answer and being able to apply an answer.
+
+A student getting an MCQ correct doesn't necessarily mean they understand the subject.
+
+### PART I — PRODUCT ARCHITECTURE
+
+### 1\. The academic navigation
+
+I recommend five main destinations inside the academic environment.
+
+### Jotta Learn
+
+PROPOSED MOBILE NAVIGATION
+
+Home
+
+Courses
+
+Ask
+
+Hall
+
+Profile
+
+This is the academic section's proposed navigation, not necessarily a replacement for Jotta's existing global navigation.
+
+| Destination | Responsibility                           |
+| ----------- | ---------------------------------------- |
+| Home        | Learning dashboard and recommendations   |
+| Courses     | Academic courses, modules and lessons    |
+| Ask         | Personal AI tutor                        |
+| Hall        | Shared academic discussions              |
+| Profile     | Academic identity, progress and settings |
+
+The existing Jotta social experience should remain distinct. The academic environment should feel focused and distraction-free.
+
+### 2\. Academic content hierarchy
+
+The content structure needs to be consistent across Nigerian and international universities.
+
+Institution
+
+IMSU · UNILAG · UNN · Harvard · MIT
+
+Faculty / School
+
+Medicine · Engineering · Law · Sciences
+
+Department / Programme
+
+Mechanical Engineering · Medicine
+
+Course
+
+MEE 202 · BIO 204 · CSC 201
+
+Module → Topic → Lesson
+
+The actual learning material
+
+Important: Not every student will have an institution-specific syllabus. Jotta should support two course types:
+
+* University-aligned: Matches a verified institution, programme, academic level and course outline.
+
+* Open learning: Based on established academic standards and reputable educational resources, without claiming to follow a particular university.
+
+Every course should clearly show which type it is.
+
+### PART II — THE AI STUDY NOTES ENGINE
+
+This is the intellectual core of Jotta Academic.
+
+### 3\. How the AI should generate notes
+
+I recommend a six-stage generation pipeline.
+
+01
+
+Understand the request
+
+Identify subject, course code, topic, academic level and intended learning outcome.
+
+02
+
+Gather academic sources
+
+Retrieve relevant syllabus information, licensed textbooks, open educational resources and reputable references.
+
+03
+
+Build the lesson
+
+Organise concepts, explanations, technical depth, examples and learning objectives.
+
+04
+
+Create visual materials
+
+Select verified diagrams or create suitable illustrations, charts and schematics.
+
+05
+
+Check academic accuracy
+
+Check factual consistency, calculations, terminology, diagrams and source support.
+
+06
+
+Publish the study note
+
+Save a structured, responsive lesson with references, revision tools and Ask Jotta integration.
+
+### The two-layer explanation system
+
+Every suitable lesson should offer two levels of understanding.
+
+Understanding level
+
+DEFAULT
+
+Simple explanation
+
+The mitochondria are structures inside cells that help release usable energy from food. Think of them as the cell's power stations.
+
+Academic level
+
+DETAILED
+
+Technical explanation
+
+Mitochondria are double-membrane organelles involved in cellular energy metabolism. The inner mitochondrial membrane houses the electron transport chain and ATP synthase, which participate in oxidative phosphorylation.
+
+The two explanations teach the same concept at different levels. They must not contradict one another.
+
+I would also include an optional Explain like I'm a beginner action within each section.
+
+### Subject-specific intelligence
+
+Jotta must not use one generic writing template for every discipline.
+
+| Discipline       | Specialised content                                                   |
+| ---------------- | --------------------------------------------------------------------- |
+| Medicine         | Anatomy, physiology, clinical cases, labelled diagrams                |
+| Engineering      | Equations, mechanical drawings, circuit diagrams, worked calculations |
+| Mathematics      | Step-by-step derivations, graphs, proofs                              |
+| Computer Science | Code examples, algorithms, architecture diagrams                      |
+| Law              | Statutes, legal principles, case analysis, jurisdiction               |
+| Economics        | Models, graphs, assumptions, real-world applications                  |
+| History          | Timelines, primary sources, competing interpretations                 |
+| Business         | Frameworks, case studies, financial calculations                      |
+
+For example, a Law note should not explain a legal principle as if it were a simple science lesson. It needs jurisdiction, legal authority and case references.
+
+### 4\. The academic quality system
+
+I would introduce four content statuses.
+
+SOURCE VERIFIED
+
+Claims supported by checked academic sources.
+
+ACADEMICALLY REVIEWED
+
+Reviewed by an appropriate subject expert.
+
+AI GENERATED
+
+Generated material awaiting the required verification.
+
+UNDER REVIEW
+
+A factual issue or user report requires investigation.
+
+These statuses must not be interchangeable.
+
+In particular, having a reference link does not mean every claim has been verified. Jotta should maintain links between individual claims, their supporting sources and the note version.
+
+### Diagram intelligence
+
+Every diagram should have its own metadata:
+
+* Diagram title.
+
+* Subject and topic.
+
+* Source or generation method.
+
+* Copyright and usage permissions.
+
+* Labels and component descriptions.
+
+* Academic review status.
+
+* Related lesson.
+
+* Accessible text description.
+
+For high-stakes subjects such as anatomy, medicine and engineering, generated diagrams must be checked against authoritative references before being presented as technically accurate.
+
+### PART III — MOBILE INTERFACE DESIGN
+
+I would retain Jotta's editorial reading direction: warm cream in day mode, OLED black in night mode, clean typography, restrained colours and minimal distractions.
+
+The mobile experience should feel closer to reading a premium digital textbook than using an ordinary chatbot.
+
+### 5\. Academic home screen
+
+MONDAY · YOUR LEARNING SPACE
+
+### Good morning.
+
+PICK UP WHERE YOU LEFT OFF
+
+### Human Anatomy
+
+BIO 204 · Cardiovascular System
+
+Blood circulation · 65% progress
+
+Continue
+
+### Your courses
+
+View all →
+
+![Human heart medical illustration | Shawna Duan](https://images.openai.com/static-rsc-4/tPFoK2C_lpzYjjZsRZ3NVXNfRN5B4mQmcnTfsxnAYCgEOYiAHA4tvdZWvvPE7Qs97v6T4wY-siXPo1iyMgV19E2jnPmmLtIcDGT2XYh8ROtQOJ-mElCAT_Ct29KndQQ3sXi4-Q-XB-BZcqCAQSeVnzLqzWH-mnKkMWaj8DQYi5sL_Hdwbn5FBBTTf3MIwNgI?purpose=fullsize)
+
+Human Anatomy
+
+BIO 204
+
+![\[轉帖\] 引擎開始力不從心的徵兆？先了解自己的愛車！](https://images.openai.com/static-rsc-4/hF-uPcJWtGPu5MPh-DIgW--4Dsxe8hiCVQVyKvov1f9t-fAqJ3Dy6xL7jRRdxetucS1g2I621KXj8JN8jsHsgF2cjZkR6qqKezc1VVg57lRLrn4fwbaGpx8Jkd4q18-JEb-USjx_of5L8SCavV3Nsq4anTrBu0U4rECU0sZ1DTqPPBuu2G7n0bK1HhigWk5a?purpose=fullsize)
+
+Engineering Mechanics
+
+MEE 202
+
+YOUR NEXT STEP
+
+Revise the cardiac cycle
+
+A topic you may need more practice with.
+
+Home
+
+Courses
+
+Ask
+
+Hall
+
+Profile
+
+Proposed visual direction · Academic home · Day mode
+
+This is intentionally quiet. Students should see their next learning action without being overwhelmed by information.
+
+### 6\. Course detail screen
+
+![Understanding the Human Body - QA international](https://images.openai.com/static-rsc-4/HXUaZIkQardksUULpkKth5ybQXNK2g_kP5KNXQxlRCAbGJpq801FY7MD6wVwZ5WIJilRKHNHh0ELln9YDQ6dVuNsefWm-p1eisY2ePO_v7LItB9Dz9KAUJ6CrJQqpo-Q6GsL-iLRHaFdl8Lmy14ZlUXYp7whbnBIZ81KAAL4KJgRr4H6rKisqDCkXO0QxNfW?purpose=fullsize)
+
+MEDICINE · 200 LEVEL · BIO 204
+
+### Human Anatomy
+
+Explore the structure and functions of the human body, from individual organs to interconnected systems.
+
+8 of 12 lessons completed
+
+67%
+
+### Course contents
+
+01
+
+Introduction to Anatomy
+
+4 lessons · Completed
+
+02
+
+The Skeletal System
+
+3 lessons · Completed
+
+03
+
+The Cardiovascular System
+
+5 lessons · In progress
+
+04
+
+The Respiratory System
+
+4 lessons · Not started
+
+Proposed course navigation
+
+A course should also have tabs or sections for:
+
+* Overview.
+
+* Lessons.
+
+* Resources.
+
+* Assessments.
+
+These should be accessible without forcing students to navigate back to the main course screen.
+
+### 7\. The actual reading experience
+
+This is where I would spend the most design effort.
+
+The reader is the interface students will spend the most time using.
+
+BIO 204 · LESSON 03
+
+UNDERSTAND
+
+8 min read
+
+### The Human Heart
+
+Understanding the structure, chambers and function of the heart.
+
+![Dundee - Drawing Cross-Section of Heart - English labels | AnatomyTOOL](https://images.openai.com/static-rsc-4/cs2aodg5lT1wSX_BsyOSlT7m27F_vTQ03ljg4ekC8uoUpS2p3txv7h2691p-pyq50VwtBWDTlZuEzLMR_aJl-9q2fnPwGca5zsU8i8C1fDkq1SvSFNJwqE8ekr6isuO5cqBSXTb_N1oNfObJkyDwFxSuDIcwYsnIPE16Zdd-DPwYYancLDJ9Kt8STbJuJU7Z?purpose=fullsize)
+
+### Introduction
+
+The heart is a muscular organ that continuously pumps blood through the circulatory system. It delivers oxygen and nutrients to the body's tissues and helps remove metabolic waste.
+
+IN SIMPLE TERMS
+
+Think of the heart as a pump that keeps blood moving around the body. Without this continuous movement, our organs would not receive the oxygen they need.
+
+### The four chambers
+
+The heart is divided into four chambers, with two on the right and two on the left.
+
+![Detailed Human Heart Chambers Vector Illustration](https://images.openai.com/static-rsc-4/kubLG7XYWZdIcsEXMqpKymT3iEWgYX4-c0X_KLX5-9GY_I9Rfy55jAgDwiimjQHbpbOlbN2z2ujPHL6QrpVeawrVR7IfNGOK_zoQ4DbkbF5PeXSXMsj_FUPHMG-GE6gx-tuA0jAoC2hyJYw0yuEZKlV8OvrEMu_s6uypmFidrPg79fnV_owMO2MhQbxJf53z?purpose=fullsize)
+
+Need help understanding?
+
+Ask Jotta about this section.
+
+Lesson progress
+
+35%
+
+Proposed editorial reader · Cream day mode
+
+### Reader interaction rules
+
+* Tapping a diagram opens a larger interactive view.
+
+* Tapping a technical term opens its definition.
+
+* Selecting text reveals Ask Jotta.
+
+* The student can bookmark a specific section, not just an entire course.
+
+* Reading progress saves automatically.
+
+* Font size and line spacing are adjustable.
+
+* Audio playback follows the current lesson.
+
+* Night mode switches to a genuine OLED-friendly dark reading surface.
+
+I would also retain the floating bottom dock concept you previously explored, but keep it subtle so it doesn't cover the actual learning content.
+
+### 8\. Ask Jotta interface
+
+The AI tutor needs a different visual personality from the reading screen, while remaining part of the same design system.
+
+### Ask Jotta
+
+CURRENT CONTEXT
+
+BIO 204 · The Human Heart · Lesson 03
+
+I don't understand how blood moves through the heart. Can you explain it?
+
+Jotta
+
+Let's follow the blood step by step. First, blood returning from your body enters the right atrium. From there, it moves into the right ventricle, which sends it to the lungs to pick up oxygen.
+
+![1: (a) Blood flow through the heart; (b) The heart inside the whole... | Download Scientific Diagram](https://images.openai.com/static-rsc-4/ssbyv_EI-RFlFMfil4X4LHiaC0kpBl0yPhO_QbVbgANuh8dWVoLIaVcNerSdF_gqVmEcLw2-c0bJ7dkABzOFOPz01v6oD7SztOpuwf5oZZUYwQZM3iYgUykAw-zmq3en2W8rkGA6B6aJm7jZUvOFJwVSPZ6fjoBSJv4RhxSi2eFPV44pNu1ICyBuWbOTKPSx?purpose=fullsize)
+
+After receiving oxygen, blood returns to the left atrium, moves into the left ventricle and is pumped through the aorta to the rest of your body.
+
+Remember the sequence:
+
+Body → Right heart → Lungs → Left heart → Body.
+
+Explain more simplyGive me a quizShow another diagram
+
+Ask a follow-up question...
+
+Proposed contextual tutor interface
+
+The tutor should remember the current conversation and relevant course context. It must not automatically assume every question is about the current lesson if the student changes subjects.
+
+### 9\. Lecture Hall — shared academic learning
+
+This should be the social side of Jotta's academic environment.
+
+I would not make it another general-purpose social feed. It should be organised around academic subjects and questions.
+
+### Lecture Hall
+
+Learn together. Ask questions. Share understanding.
+
+Start a discussion
+
+Ask a question or share something you learned...
+
+For youMy coursesUnansweredPopular
+
+BIO 204 · ANATOMY
+
+Answered
+
+### Why does the left ventricle have a thicker wall?
+
+I'm trying to understand why the left side of the heart has more muscle than the right side.
+
+![PPT - Chapter 11 PowerPoint Presentation, free download - ID:4052344](https://images.openai.com/static-rsc-4/0jKdM9Vajb3wJ4Pw_X_klvfOa9JqV281582bkAvRdJtnbb0nZ9hFDTZbYHh8FwPGMm4u3vB2Gv2izYIKHkmFni8NHq4rzG_0KJEmftRCG-Jf53AFblqD9JisdiSTkQFsuqce7Pvx-S3_CDEXlQKyjHkC1hNUohOAX1Q2owHP4dG1oh30DWvl2q0wP1yMGUlW?purpose=fullsize)
+
+12 replies · 3 helpful
+
+Join discussion →
+
+MEE 202 · MECHANICAL ENGINEERING
+
+### Can someone explain the four-stroke engine cycle?
+
+I understand the names of the four stages but I'm struggling to understand what happens inside the cylinder.
+
+5 replies
+
+Join discussion →
+
+Home
+
+Courses
+
+Ask
+
+Hall
+
+Profile
+
+Proposed Lecture Hall · Academic community
+
+### How discussions should work
+
+Each discussion should have:
+
+* Course and topic association.
+
+* Question title and detailed description.
+
+* Text, image and document attachments.
+
+* Student replies.
+
+* AI-assisted explanations.
+
+* Helpful answer voting.
+
+* Save and follow discussion.
+
+* Report and moderation controls.
+
+### A particularly useful feature: AI-assisted discussions
+
+Imagine someone asks a difficult question and nobody answers.
+
+Jotta can provide a clearly labelled AI response, including relevant references, but it should not impersonate a student or make AI-generated answers appear to be verified human contributions.
+
+I would also introduce:
+
+* Student answer: Written by a student.
+
+* AI explanation: Generated by Jotta.
+
+* Expert answer: Provided by a verified lecturer or subject expert.
+
+That distinction will help establish trust.
+
+The Hall should have course-specific spaces, so Mechanical Engineering students aren't constantly seeing discussions about Anatomy.
+
+### PART IV — ASSESSMENT AND PERSONALISATION
+
+### 10\. The Practice and Revision environment
+
+After a student finishes a lesson, Jotta should offer a natural transition into assessment.
+
+LESSON COMPLETED
+
+BIO 204
+
+### Let's see what you understood.
+
+The Human Heart · Practice assessment
+
+Question 1 of 10 Which chamber of the heart pumps blood into the aorta?
+
+A
+
+Right atrium
+
+B
+
+Right ventricle
+
+C
+
+Left atrium
+
+D
+
+Left ventricle
+
+Check answer
+
+Interactive sample · Actual assessments should support question progression and scoring.
+
+The assessment engine should support:
+
+* Multiple-choice questions.
+
+* Short-answer questions.
+
+* Fill-in-the-gap questions.
+
+* Diagram labelling.
+
+* Calculation-based questions.
+
+* Case studies and application questions.
+
+* Timed mock examinations.
+
+The question generator must know the academic level and course objectives. It should not produce ten easy questions and claim that the student has mastered a university-level topic.
+
+### 11\. Personal learning intelligence
+
+I would give each student an academic learning profile.
+
+It should track:
+
+* Lessons completed.
+
+* Topics understood.
+
+* Topics requiring revision.
+
+* Assessment performance.
+
+* Repeated mistakes.
+
+* Time spent studying.
+
+* Saved materials.
+
+* Revision history.
+
+However, don't confuse time spent reading with understanding.
+
+Jotta should use assessment results, repeated attempts and application questions as stronger evidence of mastery.
+
+A student should be able to see something like:
+
+Your understanding of BIO 204
+
+### 72%
+
+Illustrative mastery estimate, not a validated grade.
+
+Strong topics
+
+3 topics
+
+* Heart chambers
+
+* Basic anatomy
+
+* Blood vessels
+
+    Needs attention
+
+    2 topics
+
+* Cardiac cycle
+
+* Heart valves
+
+    Recommended study plan
+
+    Revise the cardiac cycle, complete a short quiz and then attempt a more difficult application question.
+
+The mastery estimate should be based on a documented scoring model, not an arbitrary AI-generated percentage.
+
+### PART V — TECHNICAL PRODUCT REQUIREMENTS
+
+### 12\. The underlying AI architecture
+
+Jotta needs more than a general language model connected to a text box.
+
+I recommend separating the academic engine into specialised services.
+
+Jotta mobile interface
+
+Courses · Notes · Ask · Hall · Assessments
+
+Academic orchestration layer
+
+Routes requests and manages academic context.
+
+Research engine
+
+Academic sources
+
+Note engine
+
+Structured content
+
+Visual engine
+
+Diagrams and charts
+
+Tutor engine
+
+Contextual teaching
+
+Assessment engine
+
+Questions and grading
+
+Learning engine
+
+Progress and revision
+
+Academic database and content library
+
+Courses · Sources · Notes · Diagrams · Assessments · Student progress
+
+### Core technical requirements
+
+| Component          | Responsibility                                  |
+| ------------------ | ----------------------------------------------- |
+| AI orchestration   | Select the appropriate AI workflow              |
+| Retrieval system   | Retrieve relevant academic sources              |
+| Content renderer   | Display structured lesson blocks                |
+| Diagram service    | Retrieve, generate and validate visual material |
+| Tutor service      | Answer with current lesson context              |
+| Assessment service | Generate and grade appropriate questions        |
+| Learning analytics | Track progress and identify gaps                |
+| Moderation service | Protect the Lecture Hall                        |
+
+The system should support model replacement. Jotta should not be permanently dependent on one AI provider.
+
+### Academic content data structure
+
+Every generated lesson should be stored as structured data, not just one giant Markdown string.
+
+The underlying record should contain:
+
+| Field               | Description                               |
+| ------------------- | ----------------------------------------- |
+| Course ID           | Parent course                             |
+| Topic ID            | Parent topic                              |
+| Title               | Lesson title                              |
+| Level               | Academic level                            |
+| Learning objectives | Intended outcomes                         |
+| Content blocks      | Explanations, equations, diagrams, tables |
+| Sources             | Supporting references                     |
+| Diagram assets      | Visual resources                          |
+| Assessment IDs      | Related questions                         |
+| Version             | Revision number                           |
+| Review status       | Verification state                        |
+| Created/updated     | Timestamps                                |
+
+This matters because structured content allows Jotta to add audio, interactive diagrams, text highlighting and contextual AI without having to rebuild the notes system.
+
+### 13\. Core AI behaviour rules
+
+I would make these mandatory system-level requirements:
+
+* Never invent university syllabuses or claim institutional approval without evidence.
+
+* Never fabricate citations, textbook references or research papers.
+
+* Preserve essential academic terminology.
+
+* Explain complex material without removing technical depth.
+
+* Match explanations to the student's academic level.
+
+* Use discipline-specific teaching methods.
+
+* Distinguish established facts from disputed or uncertain information.
+
+* Never label an unverified diagram as academically verified.
+
+* Provide calculations and derivations where relevant.
+
+* Acknowledge when reliable information is unavailable.
+
+* Keep track of the current lesson and conversation context.
+
+* Respect copyright and source licensing.
+
+### PART VI — ADMINISTRATION AND CONTENT MANAGEMENT
+
+### 14\. Jotta Academic Admin
+
+There must be a way to manage academic content without relying entirely on AI.
+
+I recommend a separate administrative workspace.
+
+Academic CMS
+
+ADMIN
+
+Courses
+
+Manage courses
+
+Institutions
+
+Universities and curricula
+
+AI Notes
+
+Generate and review
+
+Diagrams
+
+Visual asset library
+
+Assessments
+
+Questions and exams
+
+Lecture Hall
+
+Moderation and reports
+
+Administrators should be able to:
+
+* Add and edit universities.
+
+* Create faculties and departments.
+
+* Import course outlines.
+
+* Generate notes.
+
+* Review AI-generated content.
+
+* Correct inaccurate information.
+
+* Manage diagrams and references.
+
+* Approve or reject content.
+
+* Manage course visibility.
+
+* Review reported discussions.
+
+* Track AI usage and generation costs.
+
+There should be different permissions for administrators, academic reviewers, moderators and students.
+
+### PART VII — DEVELOPMENT ROADMAP
+
+### 15\. What to build first
+
+My recommendation is to avoid building the entire academic ecosystem in one development cycle.
+
+Phase 1 — Learning foundation
+
+MVP
+
+* Academic home screen.
+
+* Course library and syllabus organisation.
+
+* AI-generated structured notes.
+
+* Hybrid explanation system.
+
+* Diagram support.
+
+* Editorial reading interface.
+
+* Private Ask Jotta tutor.
+
+* Basic quizzes and bookmarks.
+
+    Phase 2 — Learning intelligence
+
+* Advanced assessments.
+
+* Progress and mastery tracking.
+
+* Audio learning.
+
+* Interactive diagrams.
+
+* Personalised revision.
+
+* Academic CMS and review workflow.
+
+    Phase 3 — Academic community
+
+* Lecture Hall.
+
+* Course-specific discussions.
+
+* Student answers and AI explanations.
+
+* Verified lecturer contributions.
+
+* Discussion moderation.
+
+    Phase 4 — Academic expansion
+
+* Nigerian university curriculum integrations.
+
+* International course libraries.
+
+* More specialised subject engines.
+
+* University partnerships.
+
+* Advanced academic research tools.
+
+I would build the private tutor before the shared Lecture Hall. The tutor creates immediate individual value, whereas the Lecture Hall requires a sufficiently active student community.
+
+### 16\. Acceptance criteria
+
+Before declaring the first version complete, these should be demonstrably working.
+
+| Test               | Expected result                                |
+| ------------------ | ---------------------------------------------- |
+| Course selection   | Student can find and open a course             |
+| Lesson generation  | AI produces structured academic notes          |
+| Simple explanation | Technical material is explained accessibly     |
+| Academic depth     | Important terminology and detail remain intact |
+| References         | Sources are traceable                          |
+| Diagrams           | Relevant visuals display correctly             |
+| Tutor              | Answers questions using lesson context         |
+| Follow-up          | Tutor maintains conversational context         |
+| Quiz               | Questions, answers and explanations work       |
+| Progress           | Reading and assessment progress persist        |
+| Mobile             | Screens work without horizontal overflow       |
+| Night mode         | Reading remains comfortable in dark mode       |
+
+For accuracy testing, use representative questions from Medicine, Engineering, Law and Computer Science. Have appropriate subject reviewers evaluate the output before treating academic accuracy as established.
+
+### PART VIII — THE FINAL DESIGN DIRECTION
+
+I would establish the following visual rules across all academic screens.
+
+Jotta Academic design system
+
+Paper cream
+
+#F5F1E8
+
+Ink
+
+#24221F
+
+Warm surface
+
+#E9E3D8
+
+Learning accent
+
+#3D6557
+
+Typography
+
+* Inter for interface elements.
+
+* A highly readable editorial typeface for long-form lesson content.
+
+* Clear heading hierarchy.
+
+* Comfortable line lengths and spacing.
+
+    Day mode
+
+    ### Learn without distractions.
+
+    Warm paper surfaces, subtle separators and restrained accent colours.
+
+    Night mode
+
+    ### A quieter reading space.
+
+    OLED-friendly black surfaces, readable contrast and muted highlights.
+
+The design should be consistent, but not every screen should look like a textbook. The Lecture Hall should feel conversational, the tutor should feel interactive, and the reading screen should feel editorial.
+
+### PART IX — MY PRODUCT DECISIONS
+
+There are five decisions I would lock into the specification:
+
+* Jotta is not a university replacement. It is an academic learning companion that works alongside formal education.
+
+* Academic accuracy comes before visual attractiveness. Especially in medicine, engineering and other technical disciplines.
+
+* The AI must teach, not merely summarise. It should explain, demonstrate, test and correct misunderstandings.
+
+* The student remains in control. They can choose their academic level, learning style and preferred depth.
+
+* The content architecture must scale globally. Start with Nigerian university needs without hardcoding Nigerian curricula into the entire system.
+
+### The next development step
+
+I would now turn this into five coordinated engineering documents:
+
+| Document        | What it defines                                             |
+| --------------- | ----------------------------------------------------------- |
+| PRODUCT.md      | Features, user journeys, screens and MVP boundaries         |
+| ARCHITECTURE.md | Database, AI engines, integrations and technical structure  |
+| ACCEPTANCE.md   | Functional tests and measurable completion criteria         |
+| AGENTS.md       | Rules Codex must follow when modifying Jotta                |
+| START_CODEX.md  | First instruction for Codex to inspect the existing project |
+
+One important constraint: Jotta already exists. The academic system must be integrated into its current architecture, not built as an unrelated application or allowed to break the existing social experience.
+
+I would start with an inspection of the existing Jotta codebase, identify its current navigation, authentication, database and design system, then implement the academic experience incrementally.
+
+The objective is not simply to add a Courses tab. It is to make Jotta a place where students can genuinely learn something they couldn't understand before.

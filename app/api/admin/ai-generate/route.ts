@@ -1,18 +1,49 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminAuth';
 import { AiServiceError } from '@/lib/ai/aiService';
-import { extractTocFromImage, generateTopicDraft } from '@/lib/ai/contentPipeline';
+import {
+  extractTocFromImage,
+  generateTopicDraft,
+  type AcademicDiscipline,
+  type AiProviderPreference,
+} from '@/lib/ai/contentPipeline';
+import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const ALLOWED_DISCIPLINES = new Set<AcademicDiscipline>([
+  'AUTO',
+  'MEDICINE_NURSING',
+  'ENGINEERING',
+  'MATHEMATICS',
+  'COMPUTER_SCIENCE',
+  'LAW',
+  'ECONOMICS',
+  'HISTORY_HUMANITIES',
+  'GENERAL_SCIENCE',
+]);
+const ALLOWED_PROVIDERS = new Set<AiProviderPreference>(['AUTO', 'GROQ', 'GEMINI']);
 
 export async function POST(request: Request) {
   const admin = await requireAdmin();
   if (!admin.ok) {
     return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+
+  const rate = await checkAndRecordRateLimit(
+    admin.userId || admin.email,
+    'admin_ai_generate',
+    30,
+    60_000 * 10
+  );
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'AI generation limit reached. Please wait a few minutes and try again.' },
+      { status: 429 }
+    );
   }
 
   const contentType = request.headers.get('content-type') ?? '';
@@ -58,6 +89,17 @@ export async function POST(request: Request) {
     const topicTitle = typeof body.topicTitle === 'string' ? body.topicTitle.trim() : '';
     const specialInstructions =
       typeof body.specialInstructions === 'string' ? body.specialInstructions.trim() : '';
+    const rawDiscipline = typeof body.discipline === 'string' ? body.discipline.trim() : 'AUTO';
+    const discipline = ALLOWED_DISCIPLINES.has(rawDiscipline as AcademicDiscipline)
+      ? (rawDiscipline as AcademicDiscipline)
+      : 'AUTO';
+    const rawProvider = typeof body.providerPreference === 'string' ? body.providerPreference.trim() : 'AUTO';
+    const providerPreference = ALLOWED_PROVIDERS.has(rawProvider as AiProviderPreference)
+      ? (rawProvider as AiProviderPreference)
+      : 'AUTO';
+    const rawCount = Number(body.questionCount);
+    const questionCount = [3, 5, 8].includes(rawCount) ? rawCount : 5;
+
     if (!courseCode || !courseTitle || !chapter || !topicTitle) {
       return NextResponse.json({ error: 'Choose a course and provide a chapter and topic title.' }, { status: 400 });
     }
@@ -65,13 +107,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'One or more generation fields are too long.' }, { status: 400 });
     }
 
-    return NextResponse.json(await generateTopicDraft({
-      courseCode,
-      courseTitle,
-      chapter,
-      topicTitle,
-      specialInstructions,
-    }));
+    return NextResponse.json(
+      await generateTopicDraft({
+        courseCode,
+        courseTitle,
+        chapter,
+        topicTitle,
+        specialInstructions,
+        discipline,
+        providerPreference,
+        questionCount,
+      })
+    );
   } catch (error) {
     if (error instanceof AiServiceError) {
       console.error(`Admin AI content generation failed (${error.code}):`, error.message);
