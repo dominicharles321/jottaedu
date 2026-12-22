@@ -1,6 +1,7 @@
 import { GoogleGenAI, type Interactions } from '@google/genai';
 
 const GEMINI_MODEL = 'gemini-helium';
+const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGE_?ME|ENTER_|INSERT_|XXX)/i;
 
 export interface AiImage {
   data: string;
@@ -30,12 +31,28 @@ export class AiServiceError extends Error {
   }
 }
 
-function getConfiguredKeys(): string[] {
-  return [
-    process.env.GEMINI_API_KEY,
-    process.env.GEMINI_API_KEY_2,
-    process.env.GEMINI_API_KEY_3,
-  ].filter((key): key is string => Boolean(key?.trim()));
+interface KeyCandidate {
+  name: string;
+  value: string;
+}
+
+function getConfiguredKeys(): KeyCandidate[] {
+  const candidates: Array<{ name: string; raw: string | undefined }> = [
+    { name: 'GEMINI_API_KEY', raw: process.env.GEMINI_API_KEY },
+    { name: 'GEMINI_API_KEY_2', raw: process.env.GEMINI_API_KEY_2 },
+    { name: 'GEMINI_API_KEY_3', raw: process.env.GEMINI_API_KEY_3 },
+  ];
+
+  const seen = new Set<string>();
+  const valid: KeyCandidate[] = [];
+  for (const { name, raw } of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed || trimmed.length < 16 || PLACEHOLDER_KEY_RE.test(trimmed)) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    valid.push({ name, value: trimmed });
+  }
+  return valid;
 }
 
 export function isGeminiConfigured(): boolean {
@@ -49,24 +66,49 @@ function getErrorStatus(error: unknown): number | null {
   return null;
 }
 
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'string') return error;
-  return '';
+/**
+ * @google/genai interactions.create() puts API error details inside error.body
+ * while error.message is often just "400 API error occurred: {httpMeta...}".
+ */
+function extractErrorDetails(error: unknown): string {
+  const parts: string[] = [];
+  if (error instanceof Error && error.message) parts.push(error.message);
+  if (typeof error === 'string') parts.push(error);
+  if (error && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    if (typeof record.body === 'string') parts.push(record.body);
+    else if (record.body && typeof record.body === 'object') {
+      try {
+        parts.push(JSON.stringify(record.body));
+      } catch {
+        // Ignore non-serializable body.
+      }
+    }
+    if (typeof record.data$ === 'string') parts.push(record.data$);
+    if (record.error && typeof record.error === 'object') {
+      try {
+        parts.push(JSON.stringify(record.error));
+      } catch {
+        // Ignore non-serializable nested error.
+      }
+    }
+  }
+  return parts.join(' ');
 }
 
 function isQuotaError(error: unknown): boolean {
   const status = getErrorStatus(error);
   if (status === 429) return true;
-  const message = getErrorMessage(error);
-  return /\b429\b|quota|rate.?limit|resource.?exhausted/i.test(message);
+  return /\b429\b|quota|rate.?limit|resource.?exhausted/i.test(extractErrorDetails(error));
 }
 
 function isAuthError(error: unknown): boolean {
   const status = getErrorStatus(error);
   if (status === 401 || status === 403) return true;
-  const message = getErrorMessage(error);
-  return /api.?key.?invalid|invalid.?api.?key|permission.?denied|unauthenticated|api_key_invalid/i.test(message);
+  const details = extractErrorDetails(error);
+  return /api.?key.?invalid|invalid.?api.?key|api.?key.?not.?valid|permission.?denied|unauthenticated|api_key_invalid|api_key_expired/i.test(
+    details
+  );
 }
 
 export async function generateAiAnswer(
@@ -78,7 +120,7 @@ export async function generateAiAnswer(
   if (!keys.length) {
     throw new AiServiceError(
       'MISSING_KEY',
-      'GEMINI_API_KEY is not configured on this server. Add it in your host environment variables (Vercel or Settings > Secrets) and redeploy.',
+      'GEMINI_API_KEY is not configured on this server. Add a valid key in your host environment variables (Vercel or Settings > Secrets) and redeploy.',
       503
     );
   }
@@ -97,11 +139,15 @@ export async function generateAiAnswer(
       ]
     : prompt;
 
-  let lastQuotaError: unknown;
-  for (const key of keys) {
+  let lastError: unknown;
+  let sawQuota = false;
+  let sawAuth = false;
+  const rejectedNames: string[] = [];
+
+  for (const { name, value } of keys) {
     try {
       const ai = new GoogleGenAI({
-        apiKey: key,
+        apiKey: value,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
 
@@ -123,31 +169,58 @@ export async function generateAiAnswer(
       return text;
     } catch (error) {
       if (error instanceof AiServiceError) throw error;
+      lastError = error;
+
       if (isQuotaError(error)) {
-        lastQuotaError = error;
+        sawQuota = true;
+        console.warn(`Gemini key ${name} hit quota/rate limit; trying next configured key.`);
         continue;
       }
       if (isAuthError(error)) {
-        throw new AiServiceError(
-          'INVALID_KEY',
-          'The configured GEMINI_API_KEY was rejected. Verify it in your host environment variables (Vercel or Settings > Secrets) and redeploy.',
-          503,
-          { cause: error }
-        );
+        sawAuth = true;
+        rejectedNames.push(name);
+        console.warn(`Gemini key ${name} was rejected; trying next configured key.`);
+        continue;
       }
+
+      const status = getErrorStatus(error);
+      console.error(`Gemini key ${name} failed (status=${status ?? 'unknown'}):`, extractErrorDetails(error).slice(0, 300));
+      // Try remaining keys on transient 5xx / network errors too.
+      if (status === null || status >= 500) {
+        continue;
+      }
+
       throw new AiServiceError(
         'UPSTREAM_ERROR',
-        'Could not reach Gemini AI right now. Please try again in a moment.',
+        `Gemini AI could not process this request (${status}). Try a smaller or clearer image.`,
         502,
         { cause: error }
       );
     }
   }
 
+  if (sawQuota) {
+    throw new AiServiceError(
+      'QUOTA_EXCEEDED',
+      'Gemini AI is busy right now because today’s API quota is exhausted. Please try again later.',
+      429,
+      { cause: lastError }
+    );
+  }
+  if (sawAuth) {
+    const label = rejectedNames.length ? rejectedNames.join(', ') : 'GEMINI_API_KEY';
+    throw new AiServiceError(
+      'INVALID_KEY',
+      `Configured key rejected (${label}). Replace it with a valid key in your host environment variables (Vercel or Settings > Secrets) and redeploy.`,
+      503,
+      { cause: lastError }
+    );
+  }
+
   throw new AiServiceError(
-    'QUOTA_EXCEEDED',
-    'Gemini AI is busy right now because today’s API quota is exhausted. Please try again later.',
-    429,
-    { cause: lastQuotaError }
+    'UPSTREAM_ERROR',
+    'Could not reach Gemini AI right now. Please try again in a moment.',
+    502,
+    { cause: lastError }
   );
 }

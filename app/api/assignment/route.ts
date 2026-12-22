@@ -7,6 +7,7 @@ import { getJottaDayKey } from '@/lib/jottaDay';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { sanitizePlainText } from '@/lib/security';
 
+export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
