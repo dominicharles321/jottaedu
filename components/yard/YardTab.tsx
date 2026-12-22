@@ -773,6 +773,10 @@ export function YardTab({
       recordStartedAtRef.current = Date.now();
       const targetConvId = activeThreadId;
 
+      recorder.onstart = () => {
+        recordStartedAtRef.current = Date.now();
+      };
+
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
           recordedChunksRef.current.push(event.data);
