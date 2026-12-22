@@ -95,7 +95,16 @@ export async function GET(
     const [peerMembers, rawMessages] = await Promise.all([
       db.conversationMember.findMany({
         where: { conversationId, userId: { not: userId } },
-        select: { lastReadAt: true },
+        select: {
+          lastReadAt: true,
+          user: {
+            select: {
+              profile: {
+                select: { nickname: true },
+              },
+            },
+          },
+        },
       }),
       db.chatMessage.findMany({
         where: {
@@ -123,6 +132,14 @@ export async function GET(
       (max, row) => (!max || row.lastReadAt > max ? row.lastReadAt : max),
       null
     );
+    const peerReaders = peerMembers.map((row) => {
+      const nick = row.user.profile?.nickname?.trim() || 'Student';
+      return {
+        nickname: nick,
+        initial: nick.slice(0, 1).toUpperCase(),
+        lastReadAt: row.lastReadAt.toISOString(),
+      };
+    });
 
     // Best-effort mark viewer as read & active when fetching messages
     void db.conversationMember
@@ -135,6 +152,7 @@ export async function GET(
     return NextResponse.json({
       messages: ordered.map((msg) => serializeMessage(msg, userId, peerMaxLastReadAt)),
       peerReadAt: peerMaxLastReadAt?.toISOString() ?? null,
+      peerReaders,
     });
   } catch (error) {
     console.error('Yard messages GET error:', error);

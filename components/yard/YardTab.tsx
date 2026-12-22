@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
-  CheckCheck,
   ChevronDown,
   Flag,
   Flame,
@@ -174,6 +173,9 @@ export function YardTab({
   const [inboxError, setInboxError] = useState('');
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [threadMessages, setThreadMessages] = useState<ThreadBubble[]>([]);
+  const [peerReaders, setPeerReaders] = useState<
+    Array<{ nickname: string; initial: string; lastReadAt: string }>
+  >([]);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState('');
   const [threadDraft, setThreadDraft] = useState('');
@@ -289,11 +291,15 @@ export function YardTab({
         const data = (await res.json()) as {
           messages?: ThreadBubble[];
           peerReadAt?: string | null;
+          peerReaders?: Array<{ nickname: string; initial: string; lastReadAt: string }>;
           error?: string;
         };
         if (!res.ok) throw new Error(data.error ?? 'Could not load messages.');
         const incoming = Array.isArray(data.messages) ? data.messages : [];
         const peerReadMs = data.peerReadAt ? Date.parse(data.peerReadAt) : 0;
+        if (Array.isArray(data.peerReaders)) {
+          setPeerReaders(data.peerReaders);
+        }
 
         setThreadError('');
         setThreadMessages((prev) => {
@@ -351,6 +357,7 @@ export function YardTab({
     if (!activeThreadId || !currentUser) return;
     lastMessageIsoRef.current = null;
     setThreadMessages([]);
+    setPeerReaders([]);
     setThreadError('');
     setReactionPickerFor(null);
     void fetchThreadMessages(activeThreadId, false);
@@ -847,6 +854,44 @@ export function YardTab({
     [activeThreadId, conversations]
   );
 
+  // Compute signature Jotta read receipt placements:
+  // - DMs: Orbit Ring on latest read outgoing msg + dashed ring on latest unread outgoing msg
+  // - Groups: Mini glowing initial bead placed on the furthest message each member has read
+  const { dmLastReadId, dmLastUnreadId, latestOutgoingId, groupReadersByMsgId } = useMemo(() => {
+    const outgoing = threadMessages.filter((m) => m.sender === 'me' && !m.pending);
+    const latestOut = outgoing.at(-1)?.id ?? null;
+    const latestRead = [...outgoing].reverse().find((m) => m.read)?.id ?? null;
+    const latestUnread = latestOut && latestOut !== latestRead ? latestOut : null;
+
+    const byMsg = new Map<string, Array<{ nickname: string; initial: string }>>();
+    if (activeThread?.kind === 'group' && threadMessages.length > 0 && peerReaders.length > 0) {
+      for (const reader of peerReaders) {
+        const readMs = Date.parse(reader.lastReadAt);
+        if (!Number.isFinite(readMs)) continue;
+        // Find the furthest non-pending message timestamp this member has already read
+        let furthestMsgId: string | null = null;
+        for (const msg of threadMessages) {
+          if (msg.pending) continue;
+          if (Date.parse(msg.createdAt) <= readMs) {
+            furthestMsgId = msg.id;
+          }
+        }
+        if (furthestMsgId) {
+          const list = byMsg.get(furthestMsgId) ?? [];
+          list.push({ nickname: reader.nickname, initial: reader.initial });
+          byMsg.set(furthestMsgId, list);
+        }
+      }
+    }
+
+    return {
+      dmLastReadId: latestRead,
+      dmLastUnreadId: latestUnread,
+      latestOutgoingId: latestOut,
+      groupReadersByMsgId: byMsg,
+    };
+  }, [activeThread?.kind, peerReaders, threadMessages]);
+
   // Smooth scroll to latest bubble when opening a thread or receiving a new message
   useEffect(() => {
     if (!activeThreadId) return;
@@ -988,50 +1033,106 @@ export function YardTab({
                   key={bubble.id}
                   className={`jotta-msg-in flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                 >
-                  <div
-                    className={`max-w-[85%] px-4 py-3 text-[14px] leading-[1.45] ${
-                      isMe
-                        ? 'jotta-btn-cyan rounded-[20px] rounded-tr-[6px]'
-                        : 'jotta-sheen-surface rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                    } ${bubble.pending ? 'opacity-75' : ''}`}
-                  >
-                    {activeThread.kind === 'group' && !isMe && (
-                      <p className="mb-1 text-[11px] font-semibold text-[var(--accent-violet)]">
-                        @{bubble.author}
-                      </p>
-                    )}
-
-                    {bubble.isVoice && bubble.voiceUrl ? (
-                      <VoiceNotePlayer
-                        id={bubble.id}
-                        url={bubble.voiceUrl}
-                        durationSeconds={bubble.voiceSeconds ?? 1}
-                        isMe={isMe}
-                        activeId={playingVoiceId}
-                        onActiveChange={setPlayingVoiceId}
-                      />
-                    ) : (
-                      <p className="whitespace-pre-wrap break-words">{bubble.text}</p>
-                    )}
-
+                  <div className={`relative max-w-[85%] ${isMe ? 'pr-0' : ''}`}>
                     <div
-                      className={`mt-1.5 flex items-center justify-end gap-1 text-[11px] tabular-nums ${
-                        isMe ? 'opacity-85' : 'text-[var(--text-secondary)]'
-                      }`}
+                      className={`px-4 py-3 text-[14px] leading-[1.45] ${
+                        isMe
+                          ? 'jotta-btn-cyan rounded-[20px] rounded-tr-[6px]'
+                          : 'jotta-sheen-surface rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                      } ${bubble.pending ? 'opacity-75' : ''}`}
                     >
-                      <span>{bubble.pending ? 'Sending…' : bubble.time}</span>
-                      {isMe && !bubble.pending && (
-                        bubble.read ? (
-                          <CheckCheck className="h-3.5 w-3.5" strokeWidth={2.2} />
-                        ) : (
-                          <Check className="h-3.5 w-3.5 opacity-80" strokeWidth={2.2} />
-                        )
+                      {activeThread.kind === 'group' && !isMe && (
+                        <p className="mb-1 text-[11px] font-semibold text-[var(--accent-violet)]">
+                          @{bubble.author}
+                        </p>
                       )}
+
+                      {bubble.isVoice && bubble.voiceUrl ? (
+                        <VoiceNotePlayer
+                          id={bubble.id}
+                          url={bubble.voiceUrl}
+                          durationSeconds={bubble.voiceSeconds ?? 1}
+                          isMe={isMe}
+                          activeId={playingVoiceId}
+                          onActiveChange={setPlayingVoiceId}
+                        />
+                      ) : (
+                        <p className="whitespace-pre-wrap break-words">{bubble.text}</p>
+                      )}
+
+                      <div
+                        className={`mt-1.5 flex items-center justify-end gap-1 text-[11px] tabular-nums ${
+                          isMe ? 'opacity-85' : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <span>{bubble.pending ? 'Sending…' : bubble.time}</span>
+                      </div>
                     </div>
+
+                    {/* Signature Jotta read receipt OUTSIDE the bottom-right bubble edge */}
+                    {activeThread.kind === 'dm' && isMe && !bubble.pending && (
+                      <>
+                        {bubble.id === dmLastReadId && (
+                          <span
+                            role="img"
+                            aria-label="Read"
+                            title={`Read by ${activeThread.name}`}
+                            className="jotta-orbit-ring-read absolute -bottom-1 -right-1"
+                          />
+                        )}
+                        {bubble.id === dmLastUnreadId && (
+                          <span
+                            role="img"
+                            aria-label="Sent, waiting to be read"
+                            title="Sent — waiting to be read"
+                            className="jotta-orbit-ring-sent absolute -bottom-1 -right-1"
+                          />
+                        )}
+                      </>
+                    )}
+
+                    {activeThread.kind === 'group' && !bubble.pending && (() => {
+                      const readers = groupReadersByMsgId.get(bubble.id) ?? [];
+                      if (readers.length > 0) {
+                        const shown = readers.slice(0, 3);
+                        const extra = readers.length - shown.length;
+                        const label = `Seen by ${readers.map((r) => `@${r.nickname}`).join(', ')}`;
+                        return (
+                          <span
+                            role="img"
+                            aria-label={label}
+                            title={label}
+                            className={`absolute -bottom-1.5 flex items-center -space-x-1 ${
+                              isMe ? '-right-1' : '-right-1.5'
+                            }`}
+                          >
+                            {shown.map((reader, idx) => (
+                              <span key={`${reader.nickname}-${idx}`} className="jotta-reader-bead">
+                                {reader.initial}
+                              </span>
+                            ))}
+                            {extra > 0 && (
+                              <span className="jotta-reader-bead-overflow">+{extra}</span>
+                            )}
+                          </span>
+                        );
+                      }
+                      if (isMe && bubble.id === latestOutgoingId) {
+                        return (
+                          <span
+                            role="img"
+                            aria-label="Sent, waiting for readers"
+                            title="Sent — waiting for group members to read"
+                            className="jotta-orbit-ring-sent absolute -bottom-1 -right-1"
+                          />
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
 
                   {/* Reaction pills & picker */}
-                  <div className="mt-1 flex flex-wrap items-center gap-1 px-1">
+                  <div className="mt-2 flex flex-wrap items-center gap-1 px-1">
                     {bubble.reactions.map((rx) => (
                       <button
                         key={rx.emoji}

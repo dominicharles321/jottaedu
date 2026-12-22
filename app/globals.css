@@ -403,6 +403,94 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+/* Signature Jotta read receipts: Orbit Ring (DMs) & Reader Initial Beads (Groups) */
+@keyframes jotta-orbit-ripple {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.jotta-orbit-ring-sent {
+  display: inline-flex;
+  height: 11px;
+  width: 11px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1.5px dashed var(--text-muted);
+  background: var(--bg-canvas);
+  opacity: 0.85;
+}
+
+.jotta-orbit-ring-read {
+  display: inline-flex;
+  height: 12px;
+  width: 12px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1.5px solid var(--accent-cyan);
+  background: var(--bg-canvas);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.75), 0 0 2px var(--accent-cyan);
+}
+
+.jotta-orbit-ring-read::before {
+  content: '';
+  height: 4.5px;
+  width: 4.5px;
+  border-radius: 9999px;
+  background: var(--accent-cyan);
+}
+
+.jotta-orbit-ring-read::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--accent-cyan);
+  animation: jotta-orbit-ripple 650ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+  pointer-events: none;
+}
+
+.jotta-reader-bead {
+  display: inline-flex;
+  height: 16px;
+  width: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1.5px solid var(--bg-canvas);
+  background: var(--accent-cyan);
+  color: var(--accent-cyan-fg);
+  font-family: var(--font-heading), system-ui, sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.55);
+}
+
+.jotta-reader-bead-overflow {
+  display: inline-flex;
+  height: 16px;
+  min-width: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1.5px solid var(--bg-canvas);
+  background: var(--accent-violet);
+  color: var(--accent-violet-fg);
+  padding: 0 4px;
+  font-family: var(--font-heading), system-ui, sans-serif;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+}
+
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
   html,
@@ -418,7 +506,8 @@ textarea:focus-visible {
   .jotta-inbox-enter,
   .jotta-msg-in,
   .jotta-card-swap,
-  .jotta-dropdown-in {
+  .jotta-dropdown-in,
+  .jotta-orbit-ring-read::after {
     animation: none;
   }
 }
