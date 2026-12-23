@@ -29,7 +29,8 @@ import {
 import { useAppTheme } from '@/components/ThemeProvider';
 import { DeviceLockCard } from '@/components/DeviceLockCard';
 import { initSpeechEngine, type SpeechEngine } from '@/lib/reader/listenEngine';
-import { renderInlineText, stripMarkdownForSpeech } from '@/lib/reader/inlineText';
+import { renderInlineText } from '@/lib/reader/inlineText';
+import { buildPageSpeechText } from '@/lib/reader/speechPages';
 import {
   extractTopicSubtitle,
   paginateTopic,
@@ -318,13 +319,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
 
   const getPageSpeechText = (page: ReaderPage | undefined): string => {
     if (!page || !topic) return '';
-    const rawSpeechText =
-      page.type === 'cover'
-        ? `${topic.title}. ${subtitle}`
-        : page.type === 'body'
-          ? `${page.title}. ${page.content ?? ''}`
-          : page.title;
-    return stripMarkdownForSpeech(rawSpeechText);
+    return buildPageSpeechText(page, topic.title, subtitle);
   };
 
   const getLocalTtsClip = (cacheKey: string): string | null => {

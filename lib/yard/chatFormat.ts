@@ -51,6 +51,26 @@ export function formatMessagePreview(content: string): string {
   return content.replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
+export function formatReplyPreview(
+  content: string,
+  isDeleted?: boolean
+): { text: string; isVoice: boolean; isDeleted: boolean } {
+  if (isDeleted) {
+    return { text: 'Message deleted', isVoice: false, isDeleted: true };
+  }
+  const voice = parseVoiceContent(content);
+  if (voice) {
+    return {
+      text: `Voice note (${formatDuration(voice.seconds)})`,
+      isVoice: true,
+      isDeleted: false,
+    };
+  }
+  const clean = content.replace(/\s+/g, ' ').trim();
+  const truncated = clean.length > 96 ? `${clean.slice(0, 96).trimEnd()}…` : clean;
+  return { text: truncated || 'Message', isVoice: false, isDeleted: false };
+}
+
 export function makeDmSlug(userA: string, userB: string): string {
   const [first, second] = [userA, userB].sort();
   return `dm:${first}:${second}`;

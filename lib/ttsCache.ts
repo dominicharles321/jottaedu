@@ -55,6 +55,21 @@ function setMemoryCache(cacheKey: string, clip: CachedTtsClip): void {
   }
 }
 
+export async function hasCachedTtsClip(cacheKey: string): Promise<boolean> {
+  if (memoryCache.has(cacheKey)) {
+    return true;
+  }
+  try {
+    const row = await db.systemSetting.findUnique({
+      where: { key: `${TTS_CACHE_PREFIX}${cacheKey}` },
+      select: { key: true },
+    });
+    return Boolean(row?.key);
+  } catch {
+    return false;
+  }
+}
+
 export async function getCachedTtsClip(cacheKey: string): Promise<CachedTtsClip | null> {
   const inMem = memoryCache.get(cacheKey);
   if (inMem) {
@@ -96,9 +111,9 @@ export async function setCachedTtsClip(cacheKey: string, clip: CachedTtsClip): P
 
   try {
     const bytes = Buffer.from(clip.audioBase64, 'base64');
-    // Only persist inline to Postgres when small (< 320 KB) or when external object storage is active
+    // Only persist inline to Postgres when reasonably sized (< 1.2 MB) or when external object storage is active
     const backend = getActiveStorageBackend();
-    if (backend === 'inline' && bytes.length > 320 * 1024) {
+    if (backend === 'inline' && bytes.length > 1200 * 1024) {
       return;
     }
 

@@ -6,29 +6,72 @@ import { checkAndRecordRateLimit, sanitizePlainText } from '@/lib/security';
 import { notifyClassmateDm } from '@/lib/notify';
 import {
   formatChatTimestamp,
+  formatReplyPreview,
   normalizeReactions,
   parseVoiceContent,
 } from '@/lib/yard/chatFormat';
 
 export const dynamic = 'force-dynamic';
 
-function serializeMessage(
-  msg: {
-    id: string;
-    conversationId: string;
-    senderId: string;
-    clientMessageId: string | null;
-    content: string;
-    reactions: unknown;
-    createdAt: Date;
-    sender: { profile: { nickname: string } | null };
+const MESSAGE_SELECT = {
+  id: true,
+  conversationId: true,
+  senderId: true,
+  clientMessageId: true,
+  content: true,
+  reactions: true,
+  createdAt: true,
+  sender: { select: { profile: { select: { nickname: true } } } },
+  replyTo: {
+    select: {
+      id: true,
+      senderId: true,
+      content: true,
+      isDeleted: true,
+      sender: { select: { profile: { select: { nickname: true } } } },
+    },
   },
+} as const;
+
+type SerializedSourceMessage = {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  clientMessageId: string | null;
+  content: string;
+  reactions: unknown;
+  createdAt: Date;
+  sender: { profile: { nickname: string } | null };
+  replyTo?: {
+    id: string;
+    senderId: string;
+    content: string;
+    isDeleted: boolean;
+    sender: { profile: { nickname: string } | null };
+  } | null;
+};
+
+function serializeMessage(
+  msg: SerializedSourceMessage,
   viewerUserId: string,
   peerMaxLastReadAt: Date | null
 ) {
   const voice = parseVoiceContent(msg.content);
   const createdIso = msg.createdAt.toISOString();
   const isMe = msg.senderId === viewerUserId;
+  const replyTo = msg.replyTo
+    ? (() => {
+        const preview = formatReplyPreview(msg.replyTo.content, msg.replyTo.isDeleted);
+        const replyIsMe = msg.replyTo.senderId === viewerUserId;
+        return {
+          id: msg.replyTo.id,
+          author: replyIsMe ? 'You' : msg.replyTo.sender.profile?.nickname ?? 'Student',
+          text: preview.text,
+          isVoice: preview.isVoice,
+          isDeleted: preview.isDeleted,
+        };
+      })()
+    : null;
   return {
     id: msg.id,
     clientMessageId: msg.clientMessageId,
@@ -43,6 +86,7 @@ function serializeMessage(
     voiceUrl: voice
       ? `/api/yard/conversations/${msg.conversationId}/voice/${voice.mediaId}`
       : undefined,
+    replyTo,
     reactions: normalizeReactions(msg.reactions, viewerUserId),
   };
 }
@@ -127,16 +171,7 @@ export async function GET(
         },
         orderBy: { createdAt: afterDate ? 'asc' : 'desc' },
         take: 60,
-        select: {
-          id: true,
-          conversationId: true,
-          senderId: true,
-          clientMessageId: true,
-          content: true,
-          reactions: true,
-          createdAt: true,
-          sender: { select: { profile: { select: { nickname: true } } } },
-        },
+        select: MESSAGE_SELECT,
       }),
     ]);
 
@@ -270,16 +305,7 @@ export async function POST(
         where: {
           conversationId_clientMessageId: { conversationId, clientMessageId },
         },
-        select: {
-          id: true,
-          conversationId: true,
-          senderId: true,
-          clientMessageId: true,
-          content: true,
-          reactions: true,
-          createdAt: true,
-          sender: { select: { profile: { select: { nickname: true } } } },
-        },
+        select: MESSAGE_SELECT,
       });
       if (existing) {
         return NextResponse.json({
@@ -288,23 +314,28 @@ export async function POST(
       }
     }
 
+    const rawReplyToId =
+      typeof body.replyToId === 'string' ? body.replyToId.trim().slice(0, 64) : '';
+    let verifiedReplyToId: string | null = null;
+    if (rawReplyToId) {
+      const target = await db.chatMessage.findUnique({
+        where: { id: rawReplyToId },
+        select: { id: true, conversationId: true, isDeleted: true },
+      });
+      if (target && target.conversationId === conversationId && !target.isDeleted) {
+        verifiedReplyToId = target.id;
+      }
+    }
+
     const created = await db.chatMessage.create({
       data: {
         conversationId,
         senderId: userId,
         clientMessageId,
+        replyToId: verifiedReplyToId,
         content,
       },
-      select: {
-        id: true,
-        conversationId: true,
-        senderId: true,
-        clientMessageId: true,
-        content: true,
-        reactions: true,
-        createdAt: true,
-        sender: { select: { profile: { select: { nickname: true } } } },
-      },
+      select: MESSAGE_SELECT,
     });
 
     await Promise.all([

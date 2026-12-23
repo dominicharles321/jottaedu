@@ -247,6 +247,20 @@ function hydrateRow(store: Store, model: string, row: Row, spec?: Row): Row {
         childSpec ? hydrateRow(store, 'yardMessage', m, childSpec) : m
       );
     }
+    if (relName === 'replyTo' && model === 'chatMessage') {
+      const target =
+        typeof row.replyToId === 'string'
+          ? (store.chatMessage ?? []).find((m) => m.id === row.replyToId) ?? null
+          : null;
+      return target && childSpec ? hydrateRow(store, 'chatMessage', target, childSpec) : target;
+    }
+    if (relName === 'sender' && model === 'chatMessage') {
+      const u =
+        typeof row.senderId === 'string'
+          ? (store.user ?? []).find((x) => x.id === row.senderId) ?? null
+          : null;
+      return u && childSpec ? hydrateRow(store, 'user', u, childSpec) : u;
+    }
     if (relName === '_count' && model === 'course') {
       const topicWhere = (childSpec?.select as Row | undefined)?.topics as Row | undefined;
       const count = (store.topic ?? []).filter(

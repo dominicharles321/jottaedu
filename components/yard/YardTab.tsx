@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   Award,
   Check,
@@ -16,6 +17,7 @@ import {
   Mic,
   Pin,
   Plus,
+  Reply,
   Search,
   Send,
   Share2,
@@ -32,6 +34,7 @@ import {
   mergeThreadMessages,
   trimCachedMessages,
   type CacheableThreadBubble,
+  type ReplyPreview,
 } from '@/lib/yard/chatCache';
 import {
   ALLOWED_REACTIONS,
@@ -265,6 +268,11 @@ export function YardTab({
   const [threadError, setThreadError] = useState('');
   const [threadDraft, setThreadDraft] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<ReplyPreview | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [newWhileScrolledCount, setNewWhileScrolledCount] = useState(0);
+  const [swipeState, setSwipeState] = useState<{ id: string; dx: number } | null>(null);
   const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(null);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
@@ -309,10 +317,22 @@ export function YardTab({
   const [error, setError] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const threadScrollRef = useRef<HTMLDivElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
   const hasVisitedThreadRef = useRef(false);
   const lastMessageIsoRef = useRef<string | null>(null);
   const lastScrolledThreadRef = useRef<string | null>(null);
+  const lastRenderedCountRef = useRef(0);
+  const isNearBottomRef = useRef(true);
+  const swipeTouchRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    locked: 'h' | 'v' | null;
+    dx: number;
+  } | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setPosts(initialMessages);
@@ -700,6 +720,7 @@ export function YardTab({
 
     const text = threadDraft.trim();
     const clientMessageId = makeClientMessageId();
+    const replySnapshot = replyingTo;
     const nowIso = new Date().toISOString();
     const optimistic: ThreadBubble = {
       id: `temp-${clientMessageId}`,
@@ -710,12 +731,15 @@ export function YardTab({
       time: formatNowShort(),
       createdAt: nowIso,
       read: false,
+      replyTo: replySnapshot,
       reactions: [],
       pending: true,
     };
 
+    isNearBottomRef.current = true;
     setThreadMessages((prev) => [...prev, optimistic]);
     setThreadDraft('');
+    setReplyingTo(null);
     setThreadError('');
     setSendingMessage(true);
 
@@ -723,7 +747,11 @@ export function YardTab({
       const res = await fetch(`/api/yard/conversations/${activeThreadId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: text, clientMessageId }),
+        body: JSON.stringify({
+          content: text,
+          clientMessageId,
+          ...(replySnapshot ? { replyToId: replySnapshot.id } : {}),
+        }),
       });
       const data = (await res.json()) as { message?: ThreadBubble; error?: string };
       if (!res.ok || !data.message) {
@@ -779,6 +807,9 @@ export function YardTab({
         formData.append('audio', file);
         formData.append('durationSeconds', String(Math.max(1, Math.min(MAX_VOICE_SECONDS, durationSecs))));
         formData.append('clientMessageId', makeClientMessageId());
+        if (replyingTo) {
+          formData.append('replyToId', replyingTo.id);
+        }
 
         const res = await fetch(`/api/yard/conversations/${conversationId}/voice`, {
           method: 'POST',
@@ -789,6 +820,8 @@ export function YardTab({
           throw new Error(data.error ?? 'Could not upload voice note.');
         }
         const confirmed = data.message;
+        isNearBottomRef.current = true;
+        setReplyingTo(null);
         lastMessageIsoRef.current = confirmed.createdAt;
         setThreadMessages((prev) => {
           const next = [...prev, confirmed];
@@ -817,7 +850,7 @@ export function YardTab({
         setUploadingVoice(false);
       }
     },
-    [currentUser]
+    [currentUser, replyingTo]
   );
 
   const startVoiceRecording = async () => {
@@ -1021,24 +1054,105 @@ export function YardTab({
     };
   }, [activeThread?.kind, peerReaders, threadMessages]);
 
-  // Snap instantly on thread open, smooth scroll on newly arriving messages
+  const scrollToThreadBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const scroller = threadScrollRef.current;
+    if (scroller) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+    } else {
+      threadEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+    }
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    setNewWhileScrolledCount(0);
+  }, []);
+
+  const handleThreadScroll = useCallback(() => {
+    const scroller = threadScrollRef.current;
+    if (!scroller) return;
+    const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    const nearBottom = distanceFromBottom < 120;
+    isNearBottomRef.current = nearBottom;
+    setShowJumpToBottom(!nearBottom);
+    if (nearBottom) {
+      setNewWhileScrolledCount(0);
+    }
+  }, []);
+
+  const startReplyTo = useCallback((bubble: ThreadBubble) => {
+    if (bubble.pending) return;
+    setReplyingTo({
+      id: bubble.id,
+      author: bubble.sender === 'me' ? 'You' : bubble.author,
+      text: bubble.isVoice
+        ? `Voice note (${formatDuration(bubble.voiceSeconds ?? 1)})`
+        : bubble.text.slice(0, 120),
+      isVoice: bubble.isVoice,
+    });
+    window.requestAnimationFrame(() => composerInputRef.current?.focus());
+  }, []);
+
+  const jumpToMessage = useCallback((targetId: string) => {
+    const scroller = threadScrollRef.current;
+    if (!scroller) return;
+    const node = scroller.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(targetId)}"]`);
+    if (!node) return;
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(targetId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId(null);
+      highlightTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Snap instantly on thread open; only follow new messages if near bottom or sent by me
   useEffect(() => {
     if (!activeThreadId) {
       lastScrolledThreadRef.current = null;
+      lastRenderedCountRef.current = 0;
+      setReplyingTo(null);
+      setShowJumpToBottom(false);
+      setNewWhileScrolledCount(0);
+      isNearBottomRef.current = true;
       return;
     }
+
     const isInitialForThread = lastScrolledThreadRef.current !== activeThreadId;
-    if (threadMessages.length > 0) {
-      lastScrolledThreadRef.current = activeThreadId;
+    const prevCount = isInitialForThread ? 0 : lastRenderedCountRef.current;
+    const addedCount = Math.max(0, threadMessages.length - prevCount);
+    const newest = threadMessages[threadMessages.length - 1];
+    lastRenderedCountRef.current = threadMessages.length;
+
+    if (isInitialForThread) {
+      if (threadMessages.length > 0) {
+        lastScrolledThreadRef.current = activeThreadId;
+      }
+      isNearBottomRef.current = true;
+      setShowJumpToBottom(false);
+      setNewWhileScrolledCount(0);
+      const raf = window.requestAnimationFrame(() => scrollToThreadBottom('auto'));
+      return () => window.cancelAnimationFrame(raf);
     }
-    const raf = window.requestAnimationFrame(() => {
-      threadEndRef.current?.scrollIntoView({
-        behavior: isInitialForThread ? 'auto' : 'smooth',
-        block: 'end',
-      });
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [activeThreadId, threadMessages.length]);
+
+    if (addedCount > 0) {
+      if (isNearBottomRef.current || newest?.sender === 'me') {
+        const raf = window.requestAnimationFrame(() => scrollToThreadBottom('smooth'));
+        return () => window.cancelAnimationFrame(raf);
+      }
+      setNewWhileScrolledCount((c) => c + addedCount);
+      setShowJumpToBottom(true);
+    }
+  }, [activeThreadId, threadMessages, scrollToThreadBottom]);
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
 
@@ -1086,15 +1200,16 @@ export function YardTab({
     return (
       <div
         key={activeThread.id}
-        className="jotta-thread-enter -mx-3 flex min-h-[calc(100vh-116px)] flex-col bg-[var(--bg-canvas)]"
+        className="jotta-thread-enter fixed inset-x-0 bottom-[60px] top-[50px] z-20 mx-auto flex w-full max-w-[430px] flex-col overflow-hidden border-x border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
       >
         {/* Thread Header Bar */}
-        <div className="sticky top-[50px] z-20 flex items-center gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 jotta-sheen-surface">
+        <div className="shrink-0 z-20 flex items-center gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 jotta-sheen-surface">
           <button
             type="button"
             onClick={() => {
               stopAndReleaseMic(true);
               setProfileSheetOpen(false);
+              setReplyingTo(null);
               setActiveThreadId(null);
               void fetchConversations(true);
             }}
@@ -1199,10 +1314,13 @@ export function YardTab({
           </div>
         )}
 
-        {/* Messages Stream */}
+        {/* Bounded Messages Stream (independent touch scroll, never fights header/composer) */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
         <div
-          className="flex-1 space-y-3.5 overflow-y-auto px-3.5 pb-[92px] pt-4"
-          style={{ overscrollBehaviorY: 'contain' }}
+          ref={threadScrollRef}
+          onScroll={handleThreadScroll}
+          className="flex-1 min-h-0 space-y-3.5 overflow-y-auto overscroll-y-contain px-3.5 pb-4 pt-4"
+          style={{ WebkitOverflowScrolling: 'touch', overflowAnchor: 'auto' }}
         >
           {threadLoading && threadMessages.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--text-secondary)]">
@@ -1222,23 +1340,107 @@ export function YardTab({
             threadMessages.map((bubble) => {
               const isMe = bubble.sender === 'me';
               const showPicker = reactionPickerFor === bubble.id;
+              const isHighlighted = highlightedMsgId === bubble.id;
+              const swipeOffset = swipeState?.id === bubble.id ? swipeState.dx : 0;
               return (
                 <div
                   key={bubble.id}
+                  data-msg-id={bubble.id}
+                  onTouchStart={(e) => {
+                    if (bubble.pending || e.touches.length !== 1) return;
+                    swipeTouchRef.current = {
+                      id: bubble.id,
+                      startX: e.touches[0].clientX,
+                      startY: e.touches[0].clientY,
+                      locked: null,
+                      dx: 0,
+                    };
+                  }}
+                  onTouchMove={(e) => {
+                    const st = swipeTouchRef.current;
+                    if (!st || st.id !== bubble.id || e.touches.length !== 1) return;
+                    const dx = e.touches[0].clientX - st.startX;
+                    const dy = e.touches[0].clientY - st.startY;
+                    if (!st.locked) {
+                      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+                      st.locked = dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.6 ? 'h' : 'v';
+                    }
+                    if (st.locked === 'h') {
+                      const clamped = Math.max(0, Math.min(56, dx * 0.72));
+                      st.dx = clamped;
+                      setSwipeState({ id: bubble.id, dx: clamped });
+                    }
+                  }}
+                  onTouchEnd={() => {
+                    const st = swipeTouchRef.current;
+                    if (st && st.id === bubble.id && st.locked === 'h' && st.dx >= 34) {
+                      startReplyTo(bubble);
+                    }
+                    swipeTouchRef.current = null;
+                    setSwipeState(null);
+                  }}
+                  onTouchCancel={() => {
+                    swipeTouchRef.current = null;
+                    setSwipeState(null);
+                  }}
+                  style={
+                    swipeOffset > 0
+                      ? { transform: `translateX(${swipeOffset}px)`, transition: 'none' }
+                      : { transform: 'translateX(0)', transition: 'transform 180ms ease-out' }
+                  }
                   className={`jotta-msg-in flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                 >
                   <div className={`relative max-w-[85%] ${isMe ? 'pr-0' : ''}`}>
+                    {swipeOffset > 14 && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -left-8 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]"
+                      >
+                        <Reply className="h-3.5 w-3.5" strokeWidth={2.3} />
+                      </span>
+                    )}
                     <div
                       className={`px-4 py-3 text-[14px] leading-[1.45] ${
                         isMe
                           ? 'jotta-btn-cyan rounded-[20px] rounded-tr-[6px]'
                           : 'jotta-sheen-surface rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                      } ${bubble.pending ? 'opacity-75' : ''}`}
+                      } ${bubble.pending ? 'opacity-75' : ''} ${
+                        isHighlighted ? 'jotta-reply-flash rounded-[20px]' : ''
+                      }`}
                     >
                       {activeThread.kind === 'group' && !isMe && (
                         <p className="mb-1 text-[11px] font-semibold text-[var(--accent-violet)]">
                           @{bubble.author}
                         </p>
+                      )}
+
+                      {bubble.replyTo && (
+                        <button
+                          type="button"
+                          onClick={() => jumpToMessage(bubble.replyTo!.id)}
+                          className={`mb-2 block w-full rounded-xl border-l-[3px] px-2.5 py-1.5 text-left transition-opacity active:opacity-80 ${
+                            isMe
+                              ? 'border-white/75 bg-black/15 text-inherit'
+                              : isVioletThread
+                                ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--text-primary)]'
+                                : 'border-[var(--accent-cyan)] bg-[var(--bg-surface-sub)] text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <p
+                            className={`text-[10.5px] font-bold leading-tight ${
+                              isMe
+                                ? 'opacity-90'
+                                : isVioletThread
+                                  ? 'text-[var(--accent-violet)]'
+                                  : 'text-[var(--accent-cyan)]'
+                            }`}
+                          >
+                            {bubble.replyTo.author}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug opacity-85">
+                            {bubble.replyTo.text}
+                          </p>
+                        </button>
                       )}
 
                       {bubble.isVoice && bubble.voiceUrl ? (
@@ -1346,13 +1548,23 @@ export function YardTab({
                       </button>
                     ))}
                     {!bubble.pending && (
-                      <button
-                        type="button"
-                        onClick={() => setReactionPickerFor(showPicker ? null : bubble.id)}
-                        className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                      >
-                        + React
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startReplyTo(bubble)}
+                          className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-[var(--accent-cyan)]"
+                        >
+                          <Reply className="h-3 w-3" strokeWidth={2.2} />
+                          Reply
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReactionPickerFor(showPicker ? null : bubble.id)}
+                          className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                        >
+                          + React
+                        </button>
+                      </>
                     )}
                   </div>
 
@@ -1377,12 +1589,47 @@ export function YardTab({
           <div ref={threadEndRef} className="h-1" />
         </div>
 
-        {/* Sticky Bottom Composer Bar with Real Audio Voice Recording */}
-        <div className="fixed bottom-[60px] left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-x border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] jotta-sheen-surface">
+        {/* Floating Jump-to-Latest pill when scrolled up */}
+        {showJumpToBottom && (
+          <button
+            type="button"
+            onClick={() => scrollToThreadBottom('smooth')}
+            aria-label="Scroll to latest messages"
+            className="jotta-press absolute bottom-3 right-3.5 z-10 flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[11.5px] font-bold text-[var(--text-primary)] shadow-lg"
+          >
+            <ArrowDown className="h-3.5 w-3.5 text-[var(--accent-cyan)]" strokeWidth={2.5} />
+            {newWhileScrolledCount > 0 ? `${newWhileScrolledCount} new` : 'Latest'}
+          </button>
+        )}
+        </div>
+
+        {/* Bottom Composer Bar (in normal flex column so it never fights scrolling) */}
+        <div className="shrink-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 jotta-sheen-surface">
           {threadError && (
             <p role="alert" className="mb-1.5 px-1 text-[11px] font-semibold text-rose-500">
               {threadError}
             </p>
+          )}
+
+          {replyingTo && (
+            <div className="mb-2 flex items-center gap-2 rounded-xl border-l-[3px] border-[var(--accent-cyan)] bg-[var(--bg-surface-sub)] px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[10.5px] font-bold text-[var(--accent-cyan)]">
+                  Replying to {replyingTo.author}
+                </p>
+                <p className="truncate text-[11.5px] text-[var(--text-secondary)]">
+                  {replyingTo.text}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cancel reply"
+                onClick={() => setReplyingTo(null)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
 
           {isRecording ? (
@@ -1430,11 +1677,12 @@ export function YardTab({
               </button>
 
               <input
+                ref={composerInputRef}
                 type="text"
                 value={threadDraft}
                 onChange={(e) => setThreadDraft(e.target.value)}
-                placeholder={uploadingVoice ? 'Sending voice note…' : 'Message The Yard...'}
-                className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[14px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none"
+                placeholder={uploadingVoice ? 'Sending voice note…' : replyingTo ? 'Write a reply…' : 'Message The Yard...'}
+                className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[16px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none sm:text-[14px]"
               />
 
               <button

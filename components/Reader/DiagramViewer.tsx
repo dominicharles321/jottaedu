@@ -377,8 +377,46 @@ export function DiagramZoomModal({
     scrollTop: 0,
   });
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const pinchRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
+    active: false,
+    startDist: 0,
+    startZoom: 1,
+  });
+
+  const getTouchDistance = (t1: React.Touch, t2: React.Touch) => {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      dragRef.current.active = false;
+      pinchRef.current = {
+        active: true,
+        startDist: getTouchDistance(e.touches[0], e.touches[1]),
+        startZoom: zoom,
+      };
+    }
+  };
+
+  const onTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchRef.current.active && pinchRef.current.startDist > 0) {
+      const nextDist = getTouchDistance(e.touches[0], e.touches[1]);
+      const ratio = nextDist / pinchRef.current.startDist;
+      const nextZoom = Math.min(4, Math.max(1, Number((pinchRef.current.startZoom * ratio).toFixed(2))));
+      setZoom(nextZoom);
+    }
+  };
+
+  const onTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchRef.current.active = false;
+    }
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && pinchRef.current.active) return;
     const el = viewportRef.current;
     if (!el || zoom <= 1) return;
     dragRef.current = {
@@ -391,6 +429,7 @@ export function DiagramZoomModal({
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pinchRef.current.active) return;
     const el = viewportRef.current;
     if (!el || !dragRef.current.active) return;
     el.scrollLeft = dragRef.current.scrollLeft - (e.clientX - dragRef.current.startX);
@@ -413,7 +452,7 @@ export function DiagramZoomModal({
         <div className="min-w-0 flex-1">
           <p className="truncate font-heading text-sm font-bold text-[#F8FAFC]">{title}</p>
           <p className="text-[11px] tabular-nums text-[#9aa7ba]">
-            {Math.round(zoom * 100)}% · Drag to pan when zoomed
+            {Math.round(zoom * 100)}% · Pinch or drag to inspect
           </p>
         </div>
 
@@ -452,14 +491,18 @@ export function DiagramZoomModal({
         </div>
       </div>
 
-      {/* Pan / Zoom Viewport */}
+      {/* Pan / Zoom Viewport (explicitly pinch-zoomable on mobile) */}
       <div
         ref={viewportRef}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={onPointerUp}
-        className={`flex flex-1 items-center justify-center overflow-auto p-4 ${
+        className={`jotta-zoomable-media flex flex-1 items-center justify-center overflow-auto p-4 ${
           zoom > 1 ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >

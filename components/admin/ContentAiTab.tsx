@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   BookOpen,
+  CheckCircle2,
   Eye,
   FileImage,
   ImagePlus,
@@ -148,7 +149,17 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     skipped: number;
     failed: number;
   } | null>(null);
+  const [voicePreload, setVoicePreload] = useState<{
+    active: boolean;
+    done: number;
+    total: number;
+    cached: number;
+    failed: number;
+    label: string;
+    allReady: boolean;
+  } | null>(null);
   const batchCancelRef = useRef(false);
+  const voiceCancelRef = useRef(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const diagramFileRef = useRef<HTMLInputElement>(null);
@@ -677,6 +688,188 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     } finally {
       setSaving(false);
     }
+  };
+
+  const preloadTopicVoice = async (publishAfter: boolean) => {
+    if (!courseId || !title.trim() || !chapter.trim()) {
+      setError('Choose a course and provide a chapter and topic title.');
+      return;
+    }
+    if (!content.trim()) {
+      if (publishAfter) await saveTopic('PUBLISHED');
+      return;
+    }
+
+    voiceCancelRef.current = false;
+    setError('');
+    setMessage('');
+    setVoicePreload({
+      active: true,
+      done: 0,
+      total: 0,
+      cached: 0,
+      failed: 0,
+      label: 'Checking audio cache for pages…',
+      allReady: false,
+    });
+
+    try {
+      const inspectRes = await fetch('/api/admin/tts/prewarm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'inspect',
+          title: title.trim(),
+          content,
+          gistSummary: gistSummary || null,
+        }),
+      });
+      const inspectData = (await inspectRes.json()) as {
+        chunks?: Array<{
+          pageIndex: number;
+          pageNumber: number;
+          title: string;
+          text: string;
+          alreadyCached: boolean;
+        }>;
+        error?: string;
+      };
+      if (!inspectRes.ok || !Array.isArray(inspectData.chunks)) {
+        throw new Error(inspectData.error ?? 'Could not inspect pages for voice preloading.');
+      }
+
+      const chunks = inspectData.chunks;
+      if (chunks.length === 0) {
+        setVoicePreload({
+          active: false,
+          done: 0,
+          total: 0,
+          cached: 0,
+          failed: 0,
+          label: 'No spoken pages found.',
+          allReady: true,
+        });
+        if (publishAfter) await saveTopic('PUBLISHED');
+        return;
+      }
+
+      let done = chunks.filter((c) => c.alreadyCached).length;
+      let cached = done;
+      let failed = 0;
+
+      for (const chunk of chunks) {
+        if (voiceCancelRef.current) {
+          setVoicePreload({
+            active: false,
+            done,
+            total: chunks.length,
+            cached,
+            failed,
+            label: `Stopped at ${done}/${chunks.length} pages.`,
+            allReady: false,
+          });
+          return;
+        }
+
+        if (chunk.alreadyCached) {
+          setVoicePreload({
+            active: true,
+            done,
+            total: chunks.length,
+            cached,
+            failed,
+            label: `Page ${chunk.pageNumber} already cached (${done}/${chunks.length})`,
+            allReady: false,
+          });
+          continue;
+        }
+
+        setVoicePreload({
+          active: true,
+          done,
+          total: chunks.length,
+          cached,
+          failed,
+          label: `Preloading voice for page ${chunk.pageNumber}: ${chunk.title.slice(0, 32)}…`,
+          allReady: false,
+        });
+
+        try {
+          const warmRes = await fetch('/api/admin/tts/prewarm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'warm', text: chunk.text }),
+          });
+          if (!warmRes.ok) {
+            failed += 1;
+          } else {
+            cached += 1;
+          }
+        } catch {
+          failed += 1;
+        }
+        done += 1;
+        setVoicePreload({
+          active: true,
+          done,
+          total: chunks.length,
+          cached,
+          failed,
+          label: `Preloaded ${cached}/${chunks.length} pages…`,
+          allReady: false,
+        });
+      }
+
+      const allReady = failed === 0;
+      setVoicePreload({
+        active: false,
+        done: chunks.length,
+        total: chunks.length,
+        cached,
+        failed,
+        label: allReady
+          ? `Voice ready for all ${chunks.length} pages — instant playback for students.`
+          : `Preloaded ${cached}/${chunks.length} pages (${failed} skipped).`,
+        allReady,
+      });
+
+      if (publishAfter) {
+        await saveTopic('PUBLISHED');
+        setMessage(
+          allReady
+            ? `Published with voice audio preloaded for all ${chunks.length} pages.`
+            : `Published. Voice audio preloaded for ${cached}/${chunks.length} pages (${failed} will fall back).`
+        );
+      } else {
+        setMessage(
+          allReady
+            ? `All ${chunks.length} page voice clips are preloaded and ready.`
+            : `Preloaded ${cached}/${chunks.length} voice clips (${failed} failed).`
+        );
+      }
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : 'Voice preload failed.';
+      setVoicePreload({
+        active: false,
+        done: 0,
+        total: 0,
+        cached: 0,
+        failed: 1,
+        label: msg,
+        allReady: false,
+      });
+      if (publishAfter) {
+        await saveTopic('PUBLISHED');
+        setMessage(`Published text immediately. Note: voice preload skipped (${msg}).`);
+      } else {
+        setError(msg);
+      }
+    }
+  };
+
+  const stopPreloadAndPublishText = async () => {
+    voiceCancelRef.current = true;
+    await saveTopic('PUBLISHED');
   };
 
   const selectExtractedTopic = (chapterName: string, topicTitle: string) => {
@@ -1657,23 +1850,65 @@ caption: Step-by-step sequence to memorize for exams.
           />
         </label>
 
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" onClick={() => void saveTopic('DRAFT')} disabled={saving || !courseId || !title.trim() || !chapter.trim()} className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.control}`}>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => void saveTopic('DRAFT')} disabled={saving || Boolean(voicePreload?.active) || !courseId || !title.trim() || !chapter.trim()} className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.control}`}>
             <Save className="h-4 w-4" aria-hidden="true" />
             Save as Draft
           </button>
-          <button type="button" onClick={() => void saveTopic('PUBLISHED')} disabled={saving || !courseId || !title.trim() || !chapter.trim()} className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
-            <BookOpen className="h-4 w-4" aria-hidden="true" />
-            Publish
+          <button type="button" onClick={() => void preloadTopicVoice(false)} disabled={saving || Boolean(voicePreload?.active) || !courseId || !title.trim() || !content.trim()} className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.control}`}>
+            <Volume2 className="h-4 w-4" aria-hidden="true" />
+            Preload Voice
+          </button>
+          <button type="button" onClick={() => void preloadTopicVoice(true)} disabled={saving || Boolean(voicePreload?.active) || !courseId || !title.trim() || !chapter.trim()} className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
+            {voicePreload?.active ? (
+              <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <BookOpen className="h-4 w-4" aria-hidden="true" />
+            )}
+            {voicePreload?.active ? 'Preloading Voice…' : 'Publish'}
           </button>
           {selectedTopic && (
-            <button type="button" onClick={() => void saveTopic('ARCHIVED')} disabled={saving} className="flex items-center gap-2 rounded-xl border border-rose-500/30 px-4 py-2.5 text-xs font-bold text-rose-600 disabled:opacity-50">
+            <button type="button" onClick={() => void saveTopic('ARCHIVED')} disabled={saving || Boolean(voicePreload?.active)} className="flex items-center gap-2 rounded-xl border border-rose-500/30 px-4 py-2.5 text-xs font-bold text-rose-600 disabled:opacity-50">
               <Archive className="h-4 w-4" aria-hidden="true" />
               Archive
             </button>
           )}
           {saving && <span className={`flex items-center gap-2 text-xs ${palette.secondary}`}><LoaderCircle className="h-4 w-4 animate-spin" /> Saving changes…</span>}
         </div>
+
+        {voicePreload && (
+          <div className={`mt-3 rounded-xl border px-3 py-2.5 ${palette.control}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className={`flex items-center gap-1.5 text-xs font-semibold ${voicePreload.allReady ? 'text-emerald-500' : palette.primary}`}>
+                {voicePreload.active ? (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : voicePreload.allReady ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{voicePreload.allReady ? `Voice ready · ${voicePreload.label}` : voicePreload.label}</span>
+              </p>
+              {voicePreload.active && (
+                <button
+                  type="button"
+                  onClick={() => void stopPreloadAndPublishText()}
+                  className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-500"
+                >
+                  Stop &amp; Publish Text Only
+                </button>
+              )}
+            </div>
+            {voicePreload.total > 0 && (
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/20">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-200 ${voicePreload.allReady ? 'bg-emerald-500' : 'bg-[#22D3EE]'}`}
+                  style={{ width: `${Math.min(100, Math.round((voicePreload.done / voicePreload.total) * 100))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       <section className={`rounded-2xl border p-4 ${palette.surface}`}>

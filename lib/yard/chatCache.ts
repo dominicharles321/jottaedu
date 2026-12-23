@@ -10,6 +10,14 @@ export interface CampusRoomSpec {
   department: string | null;
 }
 
+export interface ReplyPreview {
+  id: string;
+  author: string;
+  text: string;
+  isVoice?: boolean;
+  isDeleted?: boolean;
+}
+
 export interface CacheableThreadBubble {
   id: string;
   clientMessageId?: string | null;
@@ -22,6 +30,7 @@ export interface CacheableThreadBubble {
   isVoice?: boolean;
   voiceSeconds?: number;
   voiceUrl?: string;
+  replyTo?: ReplyPreview | null;
   reactions: NormalizedReaction[];
   pending?: boolean;
   failed?: boolean;

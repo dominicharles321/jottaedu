@@ -13,6 +13,8 @@ import {
 import { evaluateBlitzEligibility } from './blitzRules';
 import { checkTextModeration, shouldAutoHideByReports } from './moderation';
 import { buildCourseAssessments } from './reader/assessments';
+import { buildTopicSpeechChunks, stripMarkdownForSpeech } from './reader/speechPages';
+import { encodeVoiceContent, formatReplyPreview } from './yard/chatFormat';
 
 test('objectStorage pointer encoding and decoding roundtrips safely', () => {
   const ptr = encodeStoragePointer({
@@ -160,4 +162,50 @@ test('buildCourseAssessments extracts practice MCQs, inline checks, and flashcar
   assert.equal(pack.questions[1].source, 'check');
   assert.equal(pack.flashcards.length, 4);
   assert.equal(pack.flashcards[0].tag, '60s Gist');
+});
+
+test('buildTopicSpeechChunks strips markdown/math consistently for pre-publish audio warming', () => {
+  const chunks = buildTopicSpeechChunks({
+    title: 'Quadratic Equations',
+    gistSummary: '- Solve with the formula',
+    content: [
+      '## Standard Form',
+      'Every quadratic uses **ax^2 + bx + c = 0** and the fraction $\\frac{-b}{2a}$.',
+      '## Practice',
+      'Compute $\\sqrt{16}$ quickly.',
+    ].join('\n\n'),
+  });
+
+  assert.ok(chunks.length >= 2);
+  assert.equal(chunks[0].pageNumber, 1);
+  assert.ok(chunks.some((c) => c.text.includes('over 2a')));
+  assert.equal(
+    stripMarkdownForSpeech('**Bold** and $\\frac{1}{2}$'),
+    'Bold and 1 over 2'
+  );
+});
+
+test('formatReplyPreview handles text, truncation, voice notes, and deleted messages', () => {
+  assert.deepEqual(formatReplyPreview('See you at Main Lib 4pm'), {
+    text: 'See you at Main Lib 4pm',
+    isVoice: false,
+    isDeleted: false,
+  });
+
+  const voice = encodeVoiceContent('media_12345678', 18);
+  assert.deepEqual(formatReplyPreview(voice), {
+    text: 'Voice note (0:18)',
+    isVoice: true,
+    isDeleted: false,
+  });
+
+  assert.deepEqual(formatReplyPreview('secret', true), {
+    text: 'Message deleted',
+    isVoice: false,
+    isDeleted: true,
+  });
+
+  const long = formatReplyPreview('A'.repeat(140));
+  assert.equal(long.text.endsWith('…'), true);
+  assert.ok(long.text.length <= 98);
 });

@@ -90,32 +90,4 @@ export function renderInlineText(text: string): React.ReactNode[] {
   });
 }
 
-/**
- * Converts inline LaTeX/math and strips markdown delimiters so TTS speaks naturally.
- */
-export function stripMarkdownForSpeech(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '$1 over $2')
-    .replace(/\\sqrt\{([^}]+)\}/g, 'square root of $1')
-    .replace(/\\cdot/g, ' times ')
-    .replace(/\\times/g, ' times ')
-    .replace(/\\begin\{[a-z]*matrix\}[\s\S]*?\\end\{[a-z]*matrix\}/g, ' matrix ')
-    .replace(/\^2\b|\^\{2\}/g, ' squared')
-    .replace(/\^3\b|\^\{3\}/g, ' cubed')
-    .replace(/\^\{([^}]+)\}/g, ' to the power of $1')
-    .replace(/\^\(([^)]+)\)/g, ' to the power of $1')
-    .replace(/\$\$/g, ' ')
-    .replace(/\$/g, '')
-    .replace(/\\[a-zA-Z]+/g, ' ')
-    .replace(/[{}]/g, '')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/^\s*[-*•]\s+/gm, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export { stripMarkdownForSpeech } from './speechPages';

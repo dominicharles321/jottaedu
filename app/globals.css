@@ -203,7 +203,9 @@ body {
   overflow-x: clip;
   max-width: 100%;
   scroll-behavior: smooth;
+  overscroll-behavior-x: none;
   overscroll-behavior-y: contain;
+  touch-action: pan-x pan-y;
   -webkit-overflow-scrolling: touch;
   -webkit-tap-highlight-color: transparent;
 }
@@ -215,6 +217,36 @@ input,
 select,
 textarea {
   touch-action: manipulation;
+}
+
+/* Stop iOS Safari / Android Chrome from auto-zooming on input focus */
+@media (max-width: 768px) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Course images & diagrams explicitly allow pinch-to-zoom and panning */
+.jotta-zoomable-media {
+  touch-action: pinch-zoom pan-x pan-y !important;
+}
+
+@keyframes jotta-reply-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.72);
+  }
+  40% {
+    box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0);
+  }
+}
+
+.jotta-reply-flash {
+  animation: jotta-reply-flash 1.4s ease-out;
 }
 
 .font-heading {

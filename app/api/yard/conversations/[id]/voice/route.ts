@@ -9,6 +9,7 @@ import {
   ALLOWED_AUDIO_BASE_TYPES,
   encodeVoiceContent,
   formatChatTimestamp,
+  formatReplyPreview,
   MAX_VOICE_BYTES,
   MAX_VOICE_SECONDS,
   normalizeAudioMime,
@@ -110,6 +111,21 @@ export async function POST(
       typeof rawClientId === 'string' && rawClientId.trim()
         ? rawClientId.trim().slice(0, 64)
         : null;
+    const rawReplyToId = formData.get('replyToId');
+    const candidateReplyToId =
+      typeof rawReplyToId === 'string' && rawReplyToId.trim()
+        ? rawReplyToId.trim().slice(0, 64)
+        : '';
+    let verifiedReplyToId: string | null = null;
+    if (candidateReplyToId) {
+      const target = await db.chatMessage.findUnique({
+        where: { id: candidateReplyToId },
+        select: { id: true, conversationId: true, isDeleted: true },
+      });
+      if (target && target.conversationId === conversationId && !target.isDeleted) {
+        verifiedReplyToId = target.id;
+      }
+    }
 
     const buffer = Buffer.from(await audioEntry.arrayBuffer());
     const storedMime = baseMime === 'audio/m4a' || baseMime === 'audio/x-m4a' ? 'audio/mp4' : baseMime;
@@ -138,6 +154,7 @@ export async function POST(
         conversationId,
         senderId: userId,
         clientMessageId,
+        replyToId: verifiedReplyToId,
         content,
       },
       select: {
@@ -145,6 +162,15 @@ export async function POST(
         conversationId: true,
         clientMessageId: true,
         createdAt: true,
+        replyTo: {
+          select: {
+            id: true,
+            senderId: true,
+            content: true,
+            isDeleted: true,
+            sender: { select: { profile: { select: { nickname: true } } } },
+          },
+        },
       },
     });
 
@@ -169,6 +195,19 @@ export async function POST(
     }
 
     const createdIso = created.createdAt.toISOString();
+    const replyTo = created.replyTo
+      ? (() => {
+          const preview = formatReplyPreview(created.replyTo.content, created.replyTo.isDeleted);
+          const replyIsMe = created.replyTo.senderId === userId;
+          return {
+            id: created.replyTo.id,
+            author: replyIsMe ? 'You' : created.replyTo.sender.profile?.nickname ?? 'Student',
+            text: preview.text,
+            isVoice: preview.isVoice,
+            isDeleted: preview.isDeleted,
+          };
+        })()
+      : null;
     return NextResponse.json(
       {
         message: {
@@ -183,6 +222,7 @@ export async function POST(
           isVoice: true,
           voiceSeconds: seconds,
           voiceUrl: `/api/yard/conversations/${conversationId}/voice/${media.id}`,
+          replyTo,
           reactions: [],
         },
       },
