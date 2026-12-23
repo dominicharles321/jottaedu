@@ -3,7 +3,11 @@
 import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Compass,
   HelpCircle,
+  ListChecks,
   LoaderCircle,
   Mic,
   MicOff,
@@ -12,6 +16,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { renderInlineText } from '@/lib/reader/inlineText';
+import type {
+  FadedPracticeData,
+  PauseWhyData,
+  WorkedStepsData,
+} from '@/lib/reader/lectureBlocks';
 
 export interface MicroCheckData {
   question: string;
@@ -365,6 +374,242 @@ export function ExplainItBackCard({
             {renderInlineText(feedback.sharperLine)}
           </p>
         </div>
+      )}
+    </div>
+  );
+}
+
+export function WorkedStepsCard({ data }: { data: WorkedStepsData }) {
+  const [expanded, setExpanded] = useState(true);
+
+  return (
+    <div className="rounded-2xl border border-[var(--accent-cyan)]/35 bg-[var(--bg-surface)] p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-cyan)]">
+            <ListChecks className="h-3.5 w-3.5" strokeWidth={2.2} />
+            Worked Walkthrough
+          </span>
+          <h4 className="mt-1 font-heading text-[15px] font-bold leading-snug text-[var(--text-primary)]">
+            {renderInlineText(data.title)}
+          </h4>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-cyan)]"
+        >
+          {expanded ? 'Hide steps' : `Show ${data.steps.length} steps`}
+          {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+
+      {data.problem && (
+        <div className="mt-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
+          <span className="mr-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+            Problem:
+          </span>
+          {renderInlineText(data.problem)}
+        </div>
+      )}
+
+      {expanded && (
+        <ol className="mt-3 space-y-2.5">
+          {data.steps.map((step, idx) => (
+            <li
+              key={`${step.title}-${idx}`}
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]/65 px-3 py-2.5"
+            >
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] text-[11px] font-extrabold text-[var(--accent-cyan)]">
+                  {idx + 1}
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-heading text-xs font-bold text-[var(--text-primary)]">
+                    {renderInlineText(step.title)}
+                  </p>
+                  <p className="text-sm leading-relaxed text-[var(--text-primary)]">
+                    {renderInlineText(step.explanation)}
+                  </p>
+                  {step.work && (
+                    <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-sm font-medium text-[var(--accent-cyan)]">
+                      {renderInlineText(step.work)}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {data.answer && (
+        <div className="mt-3 rounded-xl border border-[var(--accent-positive)]/35 bg-[var(--accent-positive-tint)] px-3 py-2 text-sm text-[var(--text-primary)]">
+          <strong className="mr-1.5 text-xs uppercase tracking-wider text-[var(--accent-positive)]">
+            Result:
+          </strong>
+          {renderInlineText(data.answer)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FadedPracticeCard({
+  data,
+  onResult,
+}: {
+  data: FadedPracticeData;
+  onResult?: (correct: boolean) => void;
+}) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const hasPicked = picked !== null;
+  const isRight = picked === data.answer;
+
+  return (
+    <div className="rounded-2xl border border-[var(--accent-violet)]/40 bg-[var(--bg-surface)] p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-violet)]">
+          <Compass className="h-3.5 w-3.5" strokeWidth={2.2} />
+          Finish the Step · Guided Practice
+        </span>
+        {hasPicked && (
+          <button
+            type="button"
+            onClick={() => setPicked(null)}
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Retry
+          </button>
+        )}
+      </div>
+
+      <h4 className="mt-1 font-heading text-[15px] font-bold text-[var(--text-primary)]">
+        {renderInlineText(data.title)}
+      </h4>
+
+      {data.setup && (
+        <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+          {renderInlineText(data.setup)}
+        </p>
+      )}
+
+      {data.given && (
+        <div className="mt-2 rounded-xl border border-[var(--accent-violet)]/30 bg-[var(--accent-violet-tint)] px-3 py-2.5 text-sm font-medium text-[var(--text-primary)]">
+          {renderInlineText(data.given)}
+        </div>
+      )}
+
+      <p className="mt-3 font-heading text-[14px] font-bold leading-snug text-[var(--text-primary)]">
+        {renderInlineText(data.question)}
+      </p>
+
+      <div className="mt-2.5 space-y-1.5">
+        {data.options.map((opt, idx) => {
+          const letter = String.fromCharCode(65 + idx);
+          const selected = picked === idx;
+          const correctOpt = idx === data.answer;
+
+          let cls =
+            'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-primary)]';
+          if (hasPicked) {
+            if (correctOpt) {
+              cls =
+                'border-[var(--accent-positive)]/60 bg-[var(--accent-positive-tint)] text-[var(--text-primary)]';
+            } else if (selected) {
+              cls = 'border-rose-500/60 bg-rose-500/12 text-[var(--text-primary)]';
+            } else {
+              cls =
+                'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] opacity-60';
+            }
+          }
+
+          return (
+            <button
+              key={idx}
+              type="button"
+              disabled={hasPicked}
+              onClick={() => {
+                setPicked(idx);
+                onResult?.(idx === data.answer);
+              }}
+              className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs font-medium transition-colors ${cls}`}
+            >
+              <span className="flex items-start gap-2">
+                <span className="font-heading font-bold opacity-80">{letter}.</span>
+                <span className="leading-snug">{renderInlineText(opt)}</span>
+              </span>
+              {hasPicked && correctOpt && (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--accent-positive)]" />
+              )}
+              {hasPicked && selected && !correctOpt && (
+                <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {hasPicked && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`mt-3 rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+            isRight
+              ? 'border-[var(--accent-positive)]/35 bg-[var(--accent-positive-tint)] text-[var(--text-primary)]'
+              : 'border-rose-500/35 bg-rose-500/10 text-[var(--text-primary)]'
+          }`}
+        >
+          <span
+            className={`font-extrabold ${isRight ? 'text-[var(--accent-positive)]' : 'text-rose-500'}`}
+          >
+            {isRight ? 'Nice finish. ' : 'Almost — look closely: '}
+          </span>
+          {renderInlineText(data.why || 'Check the worked example just above and try again.')}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PauseWhyCard({
+  data,
+  bodyTextClass = 'text-[16px] leading-[1.76]',
+}: {
+  data: PauseWhyData;
+  bodyTextClass?: string;
+}) {
+  const [revealed, setRevealed] = useState(false);
+
+  return (
+    <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-500">
+          <HelpCircle className="h-3.5 w-3.5" strokeWidth={2.2} />
+          Pause &amp; Ask Why
+        </span>
+        {data.reason && (
+          <button
+            type="button"
+            onClick={() => setRevealed((prev) => !prev)}
+            className="rounded-full border border-amber-500/35 bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-bold text-amber-500"
+          >
+            {revealed ? 'Hide answer' : 'Check why'}
+          </button>
+        )}
+      </div>
+
+      <p className={`mt-1.5 font-semibold text-[var(--text-primary)] ${bodyTextClass}`}>
+        {renderInlineText(data.question)}
+      </p>
+
+      {data.reason && revealed && (
+        <p className="mt-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
+          {renderInlineText(data.reason)}
+        </p>
       )}
     </div>
   );

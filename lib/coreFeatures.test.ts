@@ -41,6 +41,13 @@ import {
   getActiveTypers,
   setUserTyping,
 } from './yard/chatState';
+import { mergeThreadMessages, type CacheableThreadBubble } from './yard/chatCache';
+import {
+  extractStepsSpeechText,
+  parseFadedPractice,
+  parsePauseWhy,
+  parseWorkedSteps,
+} from './reader/lectureBlocks';
 
 test('objectStorage pointer encoding and decoding roundtrips safely', () => {
   const ptr = encodeStoragePointer({
@@ -431,5 +438,77 @@ test('computeNextDmPollDelayMs backs off when idle, caps at 20s, and resets on a
   assert.equal(step4, DM_POLL_MAX_MS);
   assert.equal(computeNextDmPollDelayMs(step4, false), DM_POLL_MAX_MS);
   assert.equal(computeNextDmPollDelayMs(DM_POLL_MAX_MS, true), DM_POLL_MIN_MS);
+});
+
+test('mergeThreadMessages removes deletedIds cleanly during delta polling syncs', () => {
+  const makeMsg = (id: string, createdAt: string): CacheableThreadBubble => ({
+    id,
+    sender: 'them',
+    author: 'Ada',
+    text: `Message ${id}`,
+    time: '10:00',
+    createdAt,
+    reactions: [],
+  });
+  const prev = [
+    makeMsg('m1', '2026-12-23T10:00:00.000Z'),
+    makeMsg('m2', '2026-12-23T10:01:00.000Z'),
+  ];
+  const incoming = [makeMsg('m3', '2026-12-23T10:02:00.000Z')];
+  const merged = mergeThreadMessages(prev, incoming, {
+    delta: true,
+    peerReadAtMs: 0,
+    deletedIds: ['m2'],
+  });
+  assert.deepEqual(
+    merged.messages.map((m) => m.id),
+    ['m1', 'm3']
+  );
+  assert.equal(merged.latestSettledCreatedAt, '2026-12-23T10:02:00.000Z');
+});
+
+test('lectureBlocks parse worked steps, faded guided practice, pause-why, and speech extraction cleanly', () => {
+  const stepsRaw = [
+    'title: Worked Example — Derivative of x^3',
+    'problem: Find the rate of change of $x^3$.',
+    '- Bring the exponent down | Move the 3 to the front as a multiplier. | $3 \\cdot x^3$',
+    '- Drop the old exponent by 1 | Subtract 1 from 3 to get the new power. | $3x^2$',
+    'answer: $3x^2$',
+  ].join('\n');
+
+  const steps = parseWorkedSteps(stepsRaw);
+  assert.ok(steps);
+  assert.equal(steps.title, 'Worked Example — Derivative of x^3');
+  assert.equal(steps.steps.length, 2);
+  assert.equal(steps.steps[0].work, '$3 \\cdot x^3$');
+  assert.equal(steps.answer, '$3x^2$');
+
+  const speech = stripMarkdownForSpeech(`\`\`\`steps\n${stepsRaw}\n\`\`\``);
+  assert.ok(speech.includes('Move the 3 to the front as a multiplier'));
+  assert.ok(extractStepsSpeechText(stepsRaw).includes('Final answer:'));
+
+  const fadedRaw = [
+    'title: Finish the Last Step',
+    'setup: We already brought the 4 down in front of 5x.',
+    'given: $5 \\cdot 4 \\cdot x^{4-1}$',
+    'prompt: What is the simplified answer?',
+    'A) $20x^4$',
+    'B) $20x^3$',
+    'C) $9x^3$',
+    'D) $5x^3$',
+    'Answer: B',
+    'Why: 5 times 4 gives 20, and 4 minus 1 leaves 3.',
+  ].join('\n');
+
+  const faded = parseFadedPractice(fadedRaw);
+  assert.ok(faded);
+  assert.equal(faded.answer, 1);
+  assert.equal(faded.options[1], '$20x^3$');
+
+  const pauseWhy = parsePauseWhy(
+    'Pause & Why: Why does a flat number have zero rate of change? | Because a constant never changes as x moves.'
+  );
+  assert.equal(pauseWhy.question, 'Why does a flat number have zero rate of change?');
+  assert.equal(pauseWhy.reason, 'Because a constant never changes as x moves.');
 });
 

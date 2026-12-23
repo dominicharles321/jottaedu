@@ -14,7 +14,7 @@ import {
   parseVoiceContent,
 } from '@/lib/yard/chatFormat';
 import { decryptChatContent, encryptChatContent } from '@/lib/yard/chatCrypto';
-import { clearUserTyping, getActiveTypers } from '@/lib/yard/chatState';
+import { clearUserTyping, getActiveTypers, readHiddenMessageIds } from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
 
@@ -181,7 +181,9 @@ export async function GET(
       if (Number.isFinite(parsed.getTime())) beforeDate = parsed;
     }
 
-    const [peerMembers, rawMessages, editedSetting] = await Promise.all([
+    const hiddenIds = await readHiddenMessageIds(userId, conversationId);
+
+    const [peerMembers, rawMessages, editedSetting, deletedRows] = await Promise.all([
       db.conversationMember.findMany({
         where: { conversationId, userId: { not: userId } },
         select: {
@@ -206,7 +208,7 @@ export async function GET(
               : {}),
         },
         orderBy: { createdAt: afterDate ? 'asc' : 'desc' },
-        take: afterDate ? 60 : PAGE_SIZE + 1,
+        take: afterDate ? 60 : PAGE_SIZE + 1 + Math.min(hiddenIds.size, 60),
         select: MESSAGE_SELECT,
       }),
       db.systemSetting
@@ -215,10 +217,20 @@ export async function GET(
           select: { value: true },
         })
         .catch(() => null),
+      afterDate
+        ? db.chatMessage.findMany({
+            where: { conversationId, isDeleted: true },
+            orderBy: { createdAt: 'desc' },
+            take: 40,
+            select: { id: true },
+          })
+        : Promise.resolve([] as Array<{ id: string }>),
     ]);
 
-    const hasMore = !afterDate && rawMessages.length > PAGE_SIZE;
-    const sliced = hasMore ? rawMessages.slice(0, PAGE_SIZE) : rawMessages;
+    const visibleMessages =
+      hiddenIds.size > 0 ? rawMessages.filter((msg) => !hiddenIds.has(msg.id)) : rawMessages;
+    const hasMore = !afterDate && visibleMessages.length > PAGE_SIZE;
+    const sliced = hasMore ? visibleMessages.slice(0, PAGE_SIZE) : visibleMessages;
     const ordered = afterDate ? sliced : [...sliced].reverse();
     const oldestCursor = ordered.length > 0 ? ordered[0].createdAt.toISOString() : null;
     const editedIds = parseEditedIds(editedSetting?.value);
@@ -257,7 +269,7 @@ export async function GET(
       peerReadAt: peerMaxLastReadAt?.toISOString() ?? null,
       peerReaders,
       typingUsers,
-      ...(!afterDate ? { hasMore, oldestCursor } : {}),
+      ...(afterDate ? { deletedIds: deletedRows.map((row) => row.id) } : { hasMore, oldestCursor }),
     });
   } catch (error) {
     console.error('Yard messages GET error:', error);

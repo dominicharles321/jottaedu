@@ -102,13 +102,15 @@ export function findMissingCampusRoomSpecs(
 export function mergeThreadMessages(
   prev: CacheableThreadBubble[],
   incoming: CacheableThreadBubble[],
-  options: { delta: boolean; peerReadAtMs: number }
+  options: { delta: boolean; peerReadAtMs: number; deletedIds?: ReadonlyArray<string> }
 ): { messages: CacheableThreadBubble[]; latestSettledCreatedAt: string | null } {
-  const { delta, peerReadAtMs } = options;
+  const { delta, peerReadAtMs, deletedIds } = options;
+  const deletedSet =
+    Array.isArray(deletedIds) && deletedIds.length > 0 ? new Set(deletedIds) : null;
 
   let merged: CacheableThreadBubble[];
   if (delta) {
-    merged = [...prev];
+    merged = deletedSet ? prev.filter((m) => !deletedSet.has(m.id)) : [...prev];
     const indexById = new Map<string, number>();
     const indexByClientId = new Map<string, number>();
     merged.forEach((m, idx) => {
@@ -117,6 +119,7 @@ export function mergeThreadMessages(
     });
 
     for (const msg of incoming) {
+      if (deletedSet?.has(msg.id)) continue;
       const existingById = indexById.get(msg.id);
       if (existingById !== undefined) {
         merged[existingById] = msg;

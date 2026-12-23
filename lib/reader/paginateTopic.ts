@@ -29,7 +29,7 @@ const WORDS_PER_PAGE = 120;
 const QUIZ_SECTION = /^##\s+Practice Questions\s*$/im;
 const SOURCES_SECTION = /^##\s+Sources\s*$/im;
 const CALLOUT_START =
-  /^\s*(?:key\s+(?:rule|takeaway)|rule|pattern|in\s+simple\s+words|in\s+a\s+nutshell|quick\s+fact|nb|note|simple|academic|exam\s+lens|why\s+this\s+matters|explain\s+it\s+back)\s*:/i;
+  /^\s*(?:key\s+(?:rule|takeaway)|rule|pattern|in\s+simple\s+words|in\s+a\s+nutshell|quick\s+fact|nb|note|simple|academic|exam\s+lens|why\s+this\s+matters|explain\s+it\s+back|pause\s*(?:&|and)?\s*why)\s*:/i;
 const EXAMPLES_START = /^\s*examples?\s*:/i;
 
 function countWords(value: string): number {
@@ -37,11 +37,13 @@ function countWords(value: string): number {
 }
 
 const DIAGRAM_FENCE_START = /^```(?:svg|diagram|flow|check)(?:\s|\n|$)/i;
+const LECTURE_INTERACTIVE_FENCE_START = /^```(?:steps|faded)(?:\s|\n|$)/i;
 const MARKDOWN_IMAGE_LINE = /^!\[[^\]]*\]\([^)]+\)\s*$/;
 
 function countBlockWords(value: string): number {
   const trimmed = value.trimStart();
   if (DIAGRAM_FENCE_START.test(trimmed) || MARKDOWN_IMAGE_LINE.test(trimmed)) return 0;
+  if (LECTURE_INTERACTIVE_FENCE_START.test(trimmed)) return 45;
   return countWords(value);
 }
 

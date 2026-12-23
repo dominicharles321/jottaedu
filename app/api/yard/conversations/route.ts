@@ -20,7 +20,10 @@ import {
   makeDmSlug,
 } from '@/lib/yard/chatFormat';
 import { decryptChatContent } from '@/lib/yard/chatCrypto';
-import { readMutedConversationIds } from '@/lib/yard/chatState';
+import {
+  readHiddenMessagesByConversation,
+  readMutedConversationIds,
+} from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
 
@@ -109,7 +112,7 @@ async function fetchMemberships(userId: string) {
           messages: {
             where: { isDeleted: false },
             orderBy: { createdAt: 'desc' },
-            take: 1,
+            take: 8,
             select: {
               id: true,
               content: true,
@@ -225,11 +228,20 @@ export async function GET(request: Request) {
       unreadMap.set(row.conversationId, Number(row.unread ?? 0));
     }
 
+    const hiddenByConv = await readHiddenMessagesByConversation(
+      userId,
+      memberships.map((m) => m.conversation.id)
+    );
+
     const onlineThreshold = Date.now() - ONLINE_WINDOW_MS;
 
     const conversations = memberships.map((membership) => {
       const conv = membership.conversation;
-      const latest = conv.messages[0] ?? null;
+      const hiddenSet = hiddenByConv.get(conv.id);
+      const latest =
+        (hiddenSet && hiddenSet.size > 0
+          ? conv.messages.find((msg) => !hiddenSet.has(msg.id))
+          : conv.messages[0]) ?? null;
       const unreadCount = unreadMap.get(conv.id) ?? 0;
 
       const isDm = conv.type === 'DM';

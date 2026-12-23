@@ -19,10 +19,18 @@ import {
 } from './DiagramViewer';
 import {
   ExplainItBackCard,
+  FadedPracticeCard,
   MicroCheckCard,
+  PauseWhyCard,
+  WorkedStepsCard,
   parseMicroCheck,
   type MicroCheckData,
 } from './ActiveLearningBlocks';
+import {
+  parseFadedPractice,
+  parsePauseWhy,
+  parseWorkedSteps,
+} from '@/lib/reader/lectureBlocks';
 import { renderInlineText } from '@/lib/reader/inlineText';
 import {
   MathExpression,
@@ -150,6 +158,24 @@ export function LessonBlocks({
           }
         }
 
+        // 1d-2. Expandable Worked Example Micro-Steps block
+        if (/^```steps/i.test(block)) {
+          const raw = block.replace(/^```steps\s*/i, '').replace(/```$/g, '').trim();
+          const parsed = parseWorkedSteps(raw);
+          if (parsed) {
+            return <WorkedStepsCard key={idx} data={parsed} />;
+          }
+        }
+
+        // 1d-3. Guided Faded Completion Practice block
+        if (/^```faded/i.test(block)) {
+          const raw = block.replace(/^```faded\s*/i, '').replace(/```$/g, '').trim();
+          const parsed = parseFadedPractice(raw);
+          if (parsed) {
+            return <FadedPracticeCard key={idx} data={parsed} />;
+          }
+        }
+
         // 1e. Standalone Markdown Image Diagram: ![alt](url "caption")
         const imgMatch = block.match(/^!\[([^\]]*)\]\(([^\s")]+)(?:\s+"([^"]*)")?\)$/);
         if (imgMatch && isSafeDiagramUrl(imgMatch[2])) {
@@ -198,6 +224,17 @@ export function LessonBlocks({
               topicTitle={topicTitle}
               excerpt={content}
               previewOnly={previewOnly}
+            />
+          );
+        }
+
+        // 3b. Pause & Why (Elaborative Interrogation)
+        if (/^pause\s*(?:&|and)?\s*why\s*:/i.test(block)) {
+          return (
+            <PauseWhyCard
+              key={idx}
+              data={parsePauseWhy(block)}
+              bodyTextClass={bodyTextClass}
             />
           );
         }

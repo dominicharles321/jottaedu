@@ -445,6 +445,7 @@ export function YardTab({
         );
         const data = (await res.json()) as {
           messages?: ThreadBubble[];
+          deletedIds?: string[];
           peerReadAt?: string | null;
           peerReaders?: Array<{ nickname: string; initial: string; lastReadAt: string }>;
           typingUsers?: string[];
@@ -454,9 +455,10 @@ export function YardTab({
         };
         if (!res.ok) throw new Error(data.error ?? 'Could not load messages.');
         const incoming = Array.isArray(data.messages) ? data.messages : [];
+        const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
         const peerReadAtMs = data.peerReadAt ? Date.parse(data.peerReadAt) : 0;
         const activeTypers = Array.isArray(data.typingUsers) ? data.typingUsers : [];
-        hadActivity = incoming.length > 0 || activeTypers.length > 0;
+        hadActivity = incoming.length > 0 || activeTypers.length > 0 || deletedIds.length > 0;
         if (Array.isArray(data.peerReaders)) {
           setPeerReaders(data.peerReaders);
         }
@@ -473,7 +475,7 @@ export function YardTab({
           const { messages: reconciled, latestSettledCreatedAt } = mergeThreadMessages(
             prev,
             incoming,
-            { delta, peerReadAtMs }
+            { delta, peerReadAtMs, deletedIds }
           );
           if (latestSettledCreatedAt) {
             lastMessageIsoRef.current = latestSettledCreatedAt;
@@ -970,13 +972,16 @@ export function YardTab({
     }
   };
 
-  const handleDeleteThreadMessage = async (messageId: string) => {
+  const handleDeleteThreadMessage = async (
+    messageId: string,
+    scope: 'me' | 'everyone'
+  ) => {
     if (!activeThreadId || !currentUser) return;
     setConfirmDeleteMsgId(null);
     setThreadError('');
     try {
       const res = await fetch(
-        `/api/yard/conversations/${activeThreadId}/messages/${messageId}`,
+        `/api/yard/conversations/${activeThreadId}/messages/${messageId}?scope=${scope}`,
         { method: 'DELETE' }
       );
       const data = (await res.json()) as { ok?: boolean; error?: string };
@@ -991,6 +996,7 @@ export function YardTab({
         setThreadDraft('');
       }
       if (replyingTo?.id === messageId) setReplyingTo(null);
+      void fetchConversations(true);
     } catch (err) {
       setThreadError(err instanceof Error ? err.message : 'Could not delete message.');
     }
@@ -2057,34 +2063,58 @@ export function YardTab({
                             Edit
                           </button>
                         )}
-                        {(isMe || currentUser?.role === 'ADMIN') && (
-                          confirmDeleteMsgId === bubble.id ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-bold">
+                        {confirmDeleteMsgId === bubble.id ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/12 px-2 py-0.5 text-[10.5px] font-bold">
+                            {isMe || currentUser?.role === 'ADMIN' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteThreadMessage(bubble.id, 'me')}
+                                  className="text-[var(--text-primary)] hover:text-rose-400"
+                                >
+                                  For me
+                                </button>
+                                <span className="text-[var(--text-muted)]">·</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleDeleteThreadMessage(bubble.id, 'everyone')
+                                  }
+                                  className="text-rose-500"
+                                >
+                                  For everyone
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteThreadMessage(bubble.id)}
+                                onClick={() => void handleDeleteThreadMessage(bubble.id, 'me')}
                                 className="text-rose-500"
                               >
-                                Delete?
+                                Delete for me
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteMsgId(null)}
-                                className="text-[var(--text-muted)]"
-                              >
-                                No
-                              </button>
-                            </span>
-                          ) : (
+                            )}
+                            <span className="text-[var(--text-muted)]">·</span>
                             <button
                               type="button"
-                              aria-label="Delete message"
-                              onClick={() => setConfirmDeleteMsgId(bubble.id)}
-                              className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-rose-500"
+                              onClick={() => setConfirmDeleteMsgId(null)}
+                              className="text-[var(--text-muted)]"
                             >
-                              <Trash2 className="h-2.5 w-2.5" strokeWidth={2.2} />
+                              Cancel
                             </button>
-                          )
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label="Delete message"
+                            onClick={() => {
+                              setReactionPickerFor(null);
+                              setConfirmDeleteMsgId(bubble.id);
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-rose-500"
+                          >
+                            <Trash2 className="h-2.5 w-2.5" strokeWidth={2.2} />
+                          </button>
                         )}
                       </>
                     )}
@@ -2267,7 +2297,7 @@ export function YardTab({
                 }}
                 placeholder={
                   uploadingChatPhoto
-                    ? 'Checking & sending photo…'
+                    ? 'Uploading photo…'
                     : uploadingVoice
                       ? 'Sending voice note…'
                       : editingMessage

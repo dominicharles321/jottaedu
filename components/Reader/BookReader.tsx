@@ -113,7 +113,6 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   const [isAudioPaused, setIsAudioPaused] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [audioSource, setAudioSource] = useState<'gemini' | 'device' | null>(null);
-  const [audioCachedHit, setAudioCachedHit] = useState(false);
   const [ttsNotice, setTtsNotice] = useState('');
   const [audioSpeed, setAudioSpeed] = useState(1.0);
   const [naturalPacing, setNaturalPacing] = useState(true);
@@ -669,7 +668,6 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     setIsPlayingAudio(false);
     setIsAudioPaused(false);
     setAudioSource(null);
-    setAudioCachedHit(false);
   };
 
   const goToPage = (index: number) => {
@@ -707,7 +705,6 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       setAudioSource(null);
       return;
     }
-    setAudioCachedHit(false);
     setAudioSource('device');
     engine.speak(cleanText, {
       onEnd: () => {
@@ -725,7 +722,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     setIsAudioPaused(false);
   };
 
-  const playAudioDataUrl = (dataUrl: string, cachedHit = false) => {
+  const playAudioDataUrl = (dataUrl: string) => {
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current = null;
@@ -736,18 +733,15 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       setIsPlayingAudio(false);
       setIsAudioPaused(false);
       setAudioSource(null);
-      setAudioCachedHit(false);
       audioElRef.current = null;
     };
     audio.onerror = () => {
       setIsPlayingAudio(false);
       setIsAudioPaused(false);
       setAudioSource(null);
-      setAudioCachedHit(false);
       audioElRef.current = null;
     };
     audioElRef.current = audio;
-    setAudioCachedHit(cachedHit);
     setAudioSource('gemini');
     setIsPlayingAudio(true);
     setIsAudioPaused(false);
@@ -755,7 +749,6 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       setIsPlayingAudio(false);
       setIsAudioPaused(false);
       setAudioSource(null);
-      setAudioCachedHit(false);
       audioElRef.current = null;
     });
   };
@@ -796,7 +789,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     const cacheKey = `${topicId}:${currentPageIndex}`;
     const cachedUrl = getLocalTtsClip(cacheKey);
     if (cachedUrl) {
-      playAudioDataUrl(cachedUrl, true);
+      playAudioDataUrl(cachedUrl);
       return;
     }
 
@@ -839,7 +832,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
         saveLocalTtsClip(cacheKey, dataUrl);
         if (controller.signal.aborted) return;
         setIsLoadingAudio(false);
-        playAudioDataUrl(dataUrl, Boolean(data.cached));
+        playAudioDataUrl(dataUrl);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -1195,11 +1188,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
               {isLoadingAudio
                 ? 'Preparing natural voice…'
                 : `Reading aloud (${audioSpeed.toFixed(1)}x${
-                    audioSource === 'gemini'
-                      ? audioCachedHit
-                        ? ' · Studio Cached'
-                        : ' · Studio'
-                      : ' · Device'
+                    audioSource === 'device' ? ' · Device' : ''
                   })`}
             </span>
             <button type="button" onClick={stopAudio} className="font-bold text-[var(--accent-cyan)]">

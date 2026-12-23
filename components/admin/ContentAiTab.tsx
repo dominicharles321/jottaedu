@@ -406,88 +406,120 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     }
   };
 
-  const readAiDraftStream = async (
-    response: Response,
-    fallback: string,
-    onStatus?: (msg: string) => void
-  ): Promise<{
-    content?: string;
-    gistSummary?: string;
-    provider?: string;
-    discipline?: string;
-    error?: string;
-  }> => {
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!response.body || !contentType.includes('application/x-ndjson')) {
-      return readJsonSafe(response, fallback);
+  const generateDeepTopicDraft = async (
+    params: {
+      courseCode: string;
+      courseTitle: string;
+      chapter: string;
+      topicTitle: string;
+      specialInstructions: string | null;
+      discipline: DisciplineChoice;
+      providerPreference: ProviderChoice;
+      questionCount: number;
+    },
+    callbacks?: {
+      onStatus?: (msg: string) => void;
+      onPartial?: (partialContent: string, gistSummary: string) => void;
     }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let finalResult: {
-      content?: string;
+  ): Promise<{
+    content: string;
+    gistSummary: string;
+    provider: string;
+    discipline: string;
+  }> => {
+    callbacks?.onStatus?.('Pass 1: Planning beginner lecture blueprint & analogy…');
+    const bpRes = await fetch('/api/admin/ai-generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'GENERATE_BLUEPRINT', ...params }),
+    });
+    const bp = await readJsonSafe<{
+      openingMarkdown?: string;
+      sections?: Array<{
+        title: string;
+        goal: string;
+        termsToIntroduceFromZero: string[];
+        includeWorkedSteps: boolean;
+        includeFadedPractice: boolean;
+        includeQuickCheck: boolean;
+        includePauseAndWhy: boolean;
+      }>;
       gistSummary?: string;
       provider?: string;
       discipline?: string;
       error?: string;
-    } | null = null;
+    }>(bpRes, 'Could not plan the lecture blueprint.');
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        let event: Record<string, unknown>;
-        try {
-          event = JSON.parse(line) as Record<string, unknown>;
-        } catch {
-          continue;
-        }
-        if (event.type === 'status' && typeof event.message === 'string') {
-          onStatus?.(event.message);
-        } else if (event.type === 'error' && typeof event.error === 'string') {
-          throw new Error(event.error);
-        } else if (event.type === 'result') {
-          finalResult = event as {
-            content?: string;
-            gistSummary?: string;
-            provider?: string;
-            discipline?: string;
-          };
-        }
+    if (!bpRes.ok || !bp.openingMarkdown || !Array.isArray(bp.sections) || bp.sections.length === 0) {
+      throw new Error(bp.error ?? 'Could not plan the lecture blueprint.');
+    }
+
+    const parts: string[] = [bp.openingMarkdown.trim()];
+    const gist = bp.gistSummary?.trim() || '';
+    callbacks?.onPartial?.(parts.join('\n\n'), gist);
+
+    const summaries: string[] = [];
+    const totalSections = bp.sections.length;
+    let lastProvider = bp.provider ?? 'AI';
+
+    for (let idx = 0; idx < totalSections; idx += 1) {
+      const sec = bp.sections[idx];
+      callbacks?.onStatus?.(
+        `Pass 2 (${idx + 1}/${totalSections}): Lecturing "${sec.title.slice(0, 36)}"…`
+      );
+      const secRes = await fetch('/api/admin/ai-generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'GENERATE_SECTION',
+          ...params,
+          section: sec,
+          sectionIndex: idx,
+          totalSections,
+          priorSummary: summaries.join(' '),
+        }),
+      });
+      const secData = await readJsonSafe<{
+        markdown?: string;
+        sectionSummary?: string;
+        provider?: string;
+        error?: string;
+      }>(secRes, `Could not generate section ${idx + 1}.`);
+      if (!secRes.ok || !secData.markdown) {
+        throw new Error(secData.error ?? `Could not generate section ${idx + 1}.`);
       }
+      parts.push(secData.markdown.trim());
+      if (secData.sectionSummary) summaries.push(secData.sectionSummary.trim());
+      if (secData.provider) lastProvider = secData.provider;
+      callbacks?.onPartial?.(parts.join('\n\n'), gist);
     }
 
-    if (buffer.trim()) {
-      try {
-        const trailing = JSON.parse(buffer.trim()) as Record<string, unknown>;
-        if (trailing.type === 'error' && typeof trailing.error === 'string') {
-          throw new Error(trailing.error);
-        }
-        if (trailing.type === 'result') {
-          finalResult = trailing as {
-            content?: string;
-            gistSummary?: string;
-            provider?: string;
-            discipline?: string;
-          };
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message && !err.message.includes('JSON')) {
-          throw err;
-        }
-      }
+    callbacks?.onStatus?.('Pass 3: Writing Explain It Back & practice quiz…');
+    const quizRes = await fetch('/api/admin/ai-generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'GENERATE_QUIZ',
+        ...params,
+        sectionSummaries: summaries,
+      }),
+    });
+    const quizData = await readJsonSafe<{
+      markdown?: string;
+      provider?: string;
+      error?: string;
+    }>(quizRes, 'Could not write practice questions.');
+    if (!quizRes.ok || !quizData.markdown) {
+      throw new Error(quizData.error ?? 'Could not write practice questions.');
     }
+    parts.push(quizData.markdown.trim());
 
-    if (!finalResult) {
-      throw new Error(fallback);
-    }
-    return finalResult;
+    return {
+      content: parts.join('\n\n'),
+      gistSummary: gist,
+      provider: quizData.provider ?? lastProvider,
+      discipline: bp.discipline ?? params.discipline,
+    };
   };
 
   const compressImageForToc = async (file: File): Promise<File> => {
@@ -621,16 +653,12 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       return;
     }
     setGenerating(true);
-    setGeneratingStatus('Starting draft…');
+    setGeneratingStatus('Starting 2-Pass lecture builder…');
     setError('');
     setMessage('');
     try {
-      const response = await fetch('/api/admin/ai-generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'GENERATE_NOTE',
-          stream: true,
+      const result = await generateDeepTopicDraft(
+        {
           courseCode: selectedCourse.code,
           courseTitle: selectedCourse.title,
           chapter,
@@ -639,21 +667,20 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           discipline,
           providerPreference: providerPref,
           questionCount,
-        }),
-      });
-      const result = await readAiDraftStream(
-        response,
-        'Could not generate the note draft. Please try again.',
-        (statusText) => setGeneratingStatus(statusText)
+        },
+        {
+          onStatus: (statusText) => setGeneratingStatus(statusText),
+          onPartial: (partialContent, partialGist) => {
+            setContent(partialContent);
+            if (partialGist) setGistSummary(partialGist);
+          },
+        }
       );
-      if (!response.ok || !result.content || !result.gistSummary) {
-        throw new Error(result.error ?? 'Could not generate the note draft.');
-      }
       setContent(result.content);
       setGistSummary(result.gistSummary);
       setStatus('DRAFT');
       setMessage(
-        `Draft generated with ${result.provider ?? 'AI'} (${(result.discipline ?? discipline).replace('_', ' ')}). Switch to Live Preview to inspect it before publishing.`
+        `Deep lecture draft generated with ${result.provider} (${result.discipline.replace('_', ' ')}). Switch to Live Preview to inspect it before publishing.`
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not generate the note draft.');
@@ -1123,26 +1150,16 @@ labels:
       });
 
       try {
-        const genRes = await fetch('/api/admin/ai-generate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'GENERATE_NOTE',
-            stream: true,
-            courseCode: selectedCourse.code,
-            courseTitle: selectedCourse.title,
-            chapter: item.chapter,
-            topicTitle: item.topicTitle,
-            specialInstructions: selectedCourse.specialInstructions,
-            discipline,
-            providerPreference: providerPref,
-            questionCount,
-          }),
+        const draft = await generateDeepTopicDraft({
+          courseCode: selectedCourse.code,
+          courseTitle: selectedCourse.title,
+          chapter: item.chapter,
+          topicTitle: item.topicTitle,
+          specialInstructions: selectedCourse.specialInstructions,
+          discipline,
+          providerPreference: providerPref,
+          questionCount,
         });
-        const draft = await readAiDraftStream(genRes, 'AI generation failed.');
-        if (!genRes.ok || !draft.content || !draft.gistSummary) {
-          throw new Error(draft.error ?? 'Draft generation failed.');
-        }
 
         const saveRes = await fetch('/api/admin/content', {
           method: 'POST',

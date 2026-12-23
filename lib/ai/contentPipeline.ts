@@ -1,4 +1,5 @@
 import Groq from 'groq-sdk';
+import { type Interactions } from '@google/genai';
 import { generateAiAnswer } from '@/lib/ai/aiService';
 
 export type AcademicDiscipline =
@@ -35,6 +36,30 @@ export interface TopicDraft {
   gistSummary: string;
   provider: 'GROQ' | 'GEMINI';
   discipline: Exclude<AcademicDiscipline, 'AUTO'>;
+}
+
+export interface LectureSectionSpec {
+  title: string;
+  goal: string;
+  termsToIntroduceFromZero: string[];
+  includeWorkedSteps: boolean;
+  includeFadedPractice: boolean;
+  includeQuickCheck: boolean;
+  includePauseAndWhy: boolean;
+}
+
+export interface LectureBlueprint {
+  openingMarkdown: string;
+  sections: LectureSectionSpec[];
+  gistSummary: string;
+  provider: 'GROQ' | 'GEMINI';
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>;
+}
+
+export interface LectureSectionResult {
+  markdown: string;
+  sectionSummary: string;
+  provider: 'GROQ' | 'GEMINI';
 }
 
 export const DISCIPLINE_LABELS: Record<AcademicDiscipline, string> = {
@@ -86,22 +111,30 @@ function disciplineInstructions(discipline: Exclude<AcademicDiscipline, 'AUTO'>)
     case 'MEDICINE_NURSING':
       return 'Use clinical teaching rigor: include normal physiological ranges, anatomical relationships, bedside safety checks, and realistic Nigerian hospital scenarios (without fabricating specific hospital statistics). Include a flow pathway or clean SVG schematic.';
     case 'ENGINEERING':
-      return 'Use engineering rigor: state equations clearly, define every variable and SI unit, state sign conventions, show a short worked calculation step-by-step, and include a clear flow diagram or clean SVG schematic.';
+      return 'Use engineering rigor: state equations clearly, define every variable and SI unit from scratch, state sign conventions, walk through every calculation step conversationally, and include a clear flow diagram or clean SVG schematic.';
     case 'MATHEMATICS':
-      return 'Use step-by-step mathematical derivations, clear inline formulas, explicit domain/condition checks, at least one worked problem showing common algebra mistakes, and a clean SVG or decision-flow diagram.';
+      return 'Build from concrete numbers and everyday motion/change BEFORE formal symbols. Never drop a rule name (like Power Rule, Chain Rule, or Quotient Rule) without first showing why the pattern happens step by step, then naming it. Use detailed ```steps walkthroughs showing every algebra step, one ```faded practice problem, and a clean SVG or flow diagram.';
     case 'COMPUTER_SCIENCE':
-      return 'Include clean pseudocode or code snippets (in inline backticks or short lists), time/space complexity notes where relevant, real system examples, and a clear architecture or execution flow diagram.';
+      return 'Introduce ideas with real-world analogies first, include clean pseudocode or code snippets (in inline backticks or short lists), explain time/space trade-offs in plain words before Big-O symbols, and include an execution flow diagram.';
     case 'LAW':
-      return 'Respect legal methodology: state the governing legal principle, jurisdiction (Nigerian law / common law principles where accurate), key elements/tests, and application to a short hypothetical scenario. NEVER invent fake case citations or fake statutory section numbers — if unsure of an exact year/citation, state the principle without fabricating a citation.';
+      return 'Respect legal methodology: introduce each legal concept with an everyday Nigerian dispute first, then state the governing principle, key elements/tests, and application to a short hypothetical scenario. NEVER invent fake case citations or fake statutory section numbers.';
     case 'ECONOMICS':
-      return 'Include core assumptions, key relationships (e.g. price vs quantity, marginal vs average), real Nigerian market examples, a short numerical or policy application, and a clear flow diagram or SVG concept chart.';
+      return 'Ground every concept in relatable Nigerian market/campus examples first, explain core assumptions and relationships (e.g. marginal vs average) conversationally before formulas, include a short numerical application, and a clear flow or SVG chart.';
     case 'HISTORY_HUMANITIES':
-      return 'Include chronological sequence/context, key arguments or competing perspectives, cause-and-effect links, and clear academic writing/analysis guidance. Never invent quotes or primary source dates.';
+      return 'Explain events conversationally like storytelling grounded in cause-and-effect, introduce key analytical terms in plain words before formalizing them, compare competing perspectives, and never invent quotes or primary source dates.';
     case 'GENERAL_SCIENCE':
     default:
-      return 'Include clear definitions, core laws/mechanisms, units and formulas where applicable, everyday Nigerian examples, and a clean conceptual flow diagram or SVG visual.';
+      return 'Start with tangible everyday phenomena before scientific jargon, define every symbol and unit clearly, explain mechanisms step-by-step like a patient lecturer, and include a clean flow or SVG visual.';
   }
 }
+
+const LECTURE_VOICE_RULES = `CONVERSATIONAL LECTURE & ZERO-JARGON RULES (CRITICAL):
+1. VOICE: Teach like a warm, sharp lecturer talking directly to a beginner student sitting in front of you — conversational, encouraging, and crystal clear ("Picture this for a second...", "Pause right here and look at why that happens...", "Before we touch any scary formula..."). Never write dry, robotic textbook walls.
+2. INTRODUCE BEFORE NAMING (NEVER DROP SUDDEN JARGON): Never mention a technical rule or term (e.g., "Power Rule", "Chain Rule", "Stoichiometry", "Consideration", "Osmosis") as if the student already knows it! Always:
+   a) First show the everyday intuition or concrete numbers so the student sees the pattern with their own eyes.
+   b) Walk through WHY it behaves that way in plain English.
+   c) ONLY THEN attach the official name ("Notice how the exponent jumped to the front and dropped by 1? Because of that shortcut, lecturers call this the **Power Rule**.").
+3. NO SKIPPED MICRO-STEPS: Never jump from Step A to Step C assuming the student will "just see" the algebra, mechanism, or logic between them. Explain every single bridge.`;
 
 function stripCodeFence(value: string): string {
   return value.trim().replace(/^```(?:json|markdown|md)?\s*/i, '').replace(/\s*```$/, '').trim();
@@ -211,12 +244,481 @@ Do not invent unreadable titles. Omit page numbers. Keep the chapter labels and 
   return parseToc(response);
 }
 
+const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGE_?ME|ENTER_|INSERT_|XXX)/i;
+
+function getValidGroqKey(): string | null {
+  const raw = process.env.GROQ_API_KEY?.trim();
+  if (!raw || raw.length < 16 || PLACEHOLDER_KEY_RE.test(raw)) return null;
+  return raw;
+}
+
+async function callGroqJson(
+  prompt: string,
+  timeoutMs = 15_000,
+  temperature = 0.35
+): Promise<unknown> {
+  const apiKey = getValidGroqKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on this server.');
+  }
+  const groq = new Groq({ apiKey, timeout: timeoutMs, maxRetries: 0 });
+  const response = await groq.chat.completions.create({
+    model: 'llama-3.3-70b-versatile',
+    temperature,
+    response_format: { type: 'json_object' },
+    messages: [{ role: 'user', content: prompt }],
+  });
+  const content = response.choices[0]?.message?.content;
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new Error('Groq returned an empty response.');
+  }
+  return extractJsonValue(content);
+}
+
+async function callStructuredAiJson(
+  prompt: string,
+  responseFormat: Interactions.TextResponseFormat,
+  preference: AiProviderPreference,
+  groqTimeoutMs = 9_000
+): Promise<{ data: unknown; provider: 'GROQ' | 'GEMINI' }> {
+  const hasGroq = Boolean(getValidGroqKey());
+
+  if (preference === 'GROQ') {
+    if (!hasGroq) {
+      throw new Error('GROQ_API_KEY is not configured on this server. Switch provider to Auto or Gemini.');
+    }
+    return { data: await callGroqJson(prompt, groqTimeoutMs), provider: 'GROQ' };
+  }
+
+  if (preference === 'GEMINI') {
+    const raw = await generateAiAnswer(prompt, undefined, {
+      thinkingLevel: 'low',
+      responseFormat,
+    });
+    return { data: extractJsonValue(raw), provider: 'GEMINI' };
+  }
+
+  if (hasGroq) {
+    try {
+      return { data: await callGroqJson(prompt, groqTimeoutMs), provider: 'GROQ' };
+    } catch {
+      const raw = await generateAiAnswer(prompt, undefined, {
+        thinkingLevel: 'low',
+        responseFormat,
+      });
+      return { data: extractJsonValue(raw), provider: 'GEMINI' };
+    }
+  }
+
+  const raw = await generateAiAnswer(prompt, undefined, {
+    thinkingLevel: 'low',
+    responseFormat,
+  });
+  return { data: extractJsonValue(raw), provider: 'GEMINI' };
+}
+
+function buildBlueprintPrompt(
+  input: TopicDraftInput,
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>
+): string {
+  return `You are planning a deeply beginner-friendly, conversational lecture note for Jotta Academic (Nigerian universities first, global academic standards).
+Course: ${input.courseCode} — ${input.courseTitle}
+Discipline: ${DISCIPLINE_LABELS[discipline]}
+Chapter: ${input.chapter}
+Topic: ${input.topicTitle}
+${input.specialInstructions?.trim() ? `Course-specific instructions: ${input.specialInstructions.trim()}` : ''}
+
+DISCIPLINE RULES:
+${disciplineInstructions(discipline)}
+
+${LECTURE_VOICE_RULES}
+
+TASK — PASS 1 (LECTURE BLUEPRINT + OPENING):
+Do NOT write the whole lesson yet. Plan a 3-section beginner-first lecture flow AND write the opening hook + visual map so the student understands the big picture before any technical jargon appears.
+
+Return ONLY valid JSON matching:
+{
+  "openingMarkdown": "Markdown string containing ONLY:\n1. A warm, conversational 'Why this matters:' paragraph (2-3 sentences connecting the topic to real life or exams without unexplained jargon).\n2. A 'Simple:' paragraph (everyday analogy a beginner gets in 10 seconds).\n3. A visual-first \`\`\`flow block (title, discipline, direction: vertical, caption, 3-5 '- Step Title | Short explanation | cyan/violet/positive' lines).\n4. Optionally ONE crisp \`\`\`svg block (viewBox=\"0 0 600 340\", xmlns=\"http://www.w3.org/2000/svg\", soft #F8FAFC background, NO blank lines inside <svg>) ONLY if a visual graph/schematic genuinely helps.",
+  "sections": [
+    {
+      "title": "Section 1 title (concrete intuition & building from zero)",
+      "goal": "Exact teaching goal for a total beginner",
+      "termsToIntroduceFromZero": ["Term 1", "Term 2"],
+      "includeWorkedSteps": false,
+      "includeFadedPractice": false,
+      "includeQuickCheck": false,
+      "includePauseAndWhy": true
+    },
+    {
+      "title": "Section 2 title (step-by-step mechanics & worked walkthroughs)",
+      "goal": "Walk through two concrete worked examples with every single step explained",
+      "termsToIntroduceFromZero": ["Rule or theorem name"],
+      "includeWorkedSteps": true,
+      "includeFadedPractice": false,
+      "includeQuickCheck": true,
+      "includePauseAndWhy": false
+    },
+    {
+      "title": "Section 3 title (common traps, guided practice & mastery)",
+      "goal": "Expose common mistakes and let the student finish a guided half-solved problem",
+      "termsToIntroduceFromZero": [],
+      "includeWorkedSteps": false,
+      "includeFadedPractice": true,
+      "includeQuickCheck": false,
+      "includePauseAndWhy": true
+    }
+  ],
+  "gistSummary": "4 concise bullet points starting with '- ' for a 60-second recap"
+}`;
+}
+
+const BLUEPRINT_FORMAT: Interactions.TextResponseFormat = {
+  type: 'text',
+  mime_type: 'application/json',
+  schema: {
+    type: 'object',
+    properties: {
+      openingMarkdown: { type: 'string' },
+      sections: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            goal: { type: 'string' },
+            termsToIntroduceFromZero: { type: 'array', items: { type: 'string' } },
+            includeWorkedSteps: { type: 'boolean' },
+            includeFadedPractice: { type: 'boolean' },
+            includeQuickCheck: { type: 'boolean' },
+            includePauseAndWhy: { type: 'boolean' },
+          },
+          required: ['title', 'goal'],
+        },
+      },
+      gistSummary: { type: 'string' },
+    },
+    required: ['openingMarkdown', 'sections', 'gistSummary'],
+  },
+};
+
+function defaultSectionsFor(topicTitle: string): LectureSectionSpec[] {
+  return [
+    {
+      title: `The Big Idea Behind ${topicTitle}`,
+      goal: 'Build plain-English intuition from an everyday picture before introducing formal labels.',
+      termsToIntroduceFromZero: [topicTitle],
+      includeWorkedSteps: false,
+      includeFadedPractice: false,
+      includeQuickCheck: false,
+      includePauseAndWhy: true,
+    },
+    {
+      title: 'Step-by-Step Walkthrough & Worked Examples',
+      goal: 'Walk slowly through two concrete problems showing every single reasoning bridge.',
+      termsToIntroduceFromZero: [],
+      includeWorkedSteps: true,
+      includeFadedPractice: false,
+      includeQuickCheck: true,
+      includePauseAndWhy: false,
+    },
+    {
+      title: 'Watch Out for Traps & Try Finishing One',
+      goal: 'Highlight classic exam traps and guide the student through finishing a half-solved problem.',
+      termsToIntroduceFromZero: [],
+      includeWorkedSteps: false,
+      includeFadedPractice: true,
+      includeQuickCheck: false,
+      includePauseAndWhy: true,
+    },
+  ];
+}
+
+export async function generateLectureBlueprint(input: TopicDraftInput): Promise<LectureBlueprint> {
+  const discipline = inferDiscipline(input.courseCode, input.courseTitle, input.discipline);
+  const preference = input.providerPreference ?? 'AUTO';
+  const prompt = buildBlueprintPrompt(input, discipline);
+
+  const { data, provider } = await callStructuredAiJson(prompt, BLUEPRINT_FORMAT, preference, 9_500);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`${provider} returned an invalid lecture blueprint.`);
+  }
+  const obj = data as Record<string, unknown>;
+  const openingMarkdown =
+    typeof obj.openingMarkdown === 'string' && obj.openingMarkdown.trim()
+      ? obj.openingMarkdown.trim()
+      : `Why this matters: Understanding ${input.topicTitle} unlocks key concepts across ${input.courseCode}.`;
+  const gistSummary =
+    typeof obj.gistSummary === 'string' && obj.gistSummary.trim()
+      ? obj.gistSummary.trim()
+      : `- Core intuition of ${input.topicTitle}\n- Step-by-step method\n- Common exam traps to avoid\n- Practical applications`;
+
+  const rawSections = Array.isArray(obj.sections) ? obj.sections : [];
+  const parsedSections: LectureSectionSpec[] = rawSections
+    .slice(0, 4)
+    .flatMap((entry, idx): LectureSectionSpec[] => {
+      if (!entry || typeof entry !== 'object') return [];
+      const rec = entry as Record<string, unknown>;
+      const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+      const goal = typeof rec.goal === 'string' ? rec.goal.trim() : '';
+      if (!title) return [];
+      const terms = Array.isArray(rec.termsToIntroduceFromZero)
+        ? rec.termsToIntroduceFromZero
+            .filter((t): t is string => typeof t === 'string')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : [];
+      return [
+        {
+          title,
+          goal: goal || `Explain ${title} clearly for a beginner.`,
+          termsToIntroduceFromZero: terms,
+          includeWorkedSteps:
+            typeof rec.includeWorkedSteps === 'boolean' ? rec.includeWorkedSteps : idx === 1,
+          includeFadedPractice:
+            typeof rec.includeFadedPractice === 'boolean' ? rec.includeFadedPractice : idx === 2,
+          includeQuickCheck:
+            typeof rec.includeQuickCheck === 'boolean' ? rec.includeQuickCheck : idx === 1,
+          includePauseAndWhy:
+            typeof rec.includePauseAndWhy === 'boolean' ? rec.includePauseAndWhy : idx === 0,
+        },
+      ];
+    });
+
+  const sections =
+    parsedSections.length >= 2 ? parsedSections : defaultSectionsFor(input.topicTitle);
+
+  return {
+    openingMarkdown,
+    sections,
+    gistSummary,
+    provider,
+    discipline,
+  };
+}
+
+function buildSectionPrompt(params: {
+  input: TopicDraftInput;
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>;
+  section: LectureSectionSpec;
+  sectionIndex: number;
+  totalSections: number;
+  priorSummary?: string;
+}): string {
+  const { input, discipline, section, sectionIndex, totalSections, priorSummary } = params;
+  const termsLine = section.termsToIntroduceFromZero.length
+    ? `Terms you MUST introduce from zero (explain plain intuition + why it works BEFORE using the name): ${section.termsToIntroduceFromZero.join(', ')}`
+    : 'Keep introducing any new technical term in plain words before naming it.';
+
+  const blocksNeeded: string[] = [];
+  if (section.includePauseAndWhy) {
+    blocksNeeded.push(
+      `ONE elaborative interrogation line formatted EXACTLY as:
+Pause & Why: <Thought-provoking beginner "why" question?> | <Clear 1-2 sentence explanation revealing why.>`
+    );
+  }
+  if (sectionIndex === 1) {
+    blocksNeeded.push(
+      `ONE "Academic:" paragraph giving the clean formal university definition/equation AFTER the intuitive explanation.`
+    );
+  }
+  if (section.includeWorkedSteps) {
+    blocksNeeded.push(
+      `ONE OR TWO detailed worked walkthroughs (start simple, then one richer example) formatted EXACTLY inside \`\`\`steps fences like:
+\`\`\`steps
+title: Worked Example — <clear short title>
+problem: <full problem statement>
+- <Step 1 short title> | <Conversational plain-English reason for this step> | <math/equation/work using $...$>
+- <Step 2 short title> | <Conversational plain-English reason for the next micro-step> | <math/equation/work>
+- <Step 3 short title> | <How we simplify/conclude cleanly> | <final expression>
+answer: <concise final answer>
+\`\`\``
+    );
+  }
+  if (section.includeFadedPractice) {
+    blocksNeeded.push(
+      `ONE guided "finish the last step" problem formatted EXACTLY inside a \`\`\`faded fence:
+\`\`\`faded
+title: Your Turn — Finish the Last Step
+setup: <1-2 lines showing how the lecturer already set up and solved the first part>
+given: <partially completed expression or reasoning showing where we paused, e.g. $5 \\cdot 4 \\cdot x^{4-1} = ?$>
+prompt: <Short question asking the student to finish the final step>
+A) Option A
+B) Option B
+C) Option C
+D) Option D
+Answer: B
+Why: <Encouraging 1-2 sentence explanation of why B completes it cleanly.>
+\`\`\``
+    );
+  }
+  if (section.includeQuickCheck) {
+    blocksNeeded.push(
+      `ONE inline check formatted EXACTLY as:
+\`\`\`check
+question: Short "predict what happens" check?
+A) First option
+B) Second option
+C) Third option
+D) Fourth option
+Answer: B
+Why: Concise 1–2 line explanation fixing the common misconception.
+\`\`\``
+    );
+  }
+  if (sectionIndex === totalSections - 1) {
+    blocksNeeded.push(
+      `ONE "Exam Lens:" paragraph warning about the exact careless traps Nigerian university examiners test here, plus an "Examples:" bulleted list if helpful.`
+    );
+  }
+
+  return `You are writing Section ${sectionIndex + 1} of ${totalSections} for a deeply helpful, conversational Jotta lecture note.
+Course: ${input.courseCode} — ${input.courseTitle} (${DISCIPLINE_LABELS[discipline]})
+Chapter: ${input.chapter}
+Topic: ${input.topicTitle}
+Section Title: ${section.title}
+Section Teaching Goal: ${section.goal}
+${priorSummary ? `What previous sections already covered (build smoothly on this, do NOT repeat it):\n${priorSummary}` : ''}
+${input.specialInstructions?.trim() ? `Course instructions: ${input.specialInstructions.trim()}` : ''}
+
+${LECTURE_VOICE_RULES}
+${termsLine}
+
+EQUATIONS & FORMATTING:
+- Use LaTeX with $...$ inline and $$...$$ on standalone lines for textbook equations — NEVER backticks for math expressions.
+- Keep paragraphs conversational and readable (350–550 words of genuine teaching depth, not rushed bullets).
+- Start the markdown directly with: ## ${section.title}
+${blocksNeeded.length ? `\nREQUIRED INTERACTIVE BLOCKS IN THIS SECTION:\n${blocksNeeded.map((b, i) => `${i + 1}. ${b}`).join('\n\n')}` : ''}
+
+Return ONLY valid JSON:
+{"markdown":"## ${section.title}\\n\\n...","sectionSummary":"1-2 sentence summary of what this section just taught so the next section continues smoothly"}`;
+}
+
+const SECTION_FORMAT: Interactions.TextResponseFormat = {
+  type: 'text',
+  mime_type: 'application/json',
+  schema: {
+    type: 'object',
+    properties: {
+      markdown: { type: 'string' },
+      sectionSummary: { type: 'string' },
+    },
+    required: ['markdown', 'sectionSummary'],
+  },
+};
+
+export async function generateLectureSection(params: {
+  input: TopicDraftInput;
+  section: LectureSectionSpec;
+  sectionIndex: number;
+  totalSections: number;
+  priorSummary?: string;
+}): Promise<LectureSectionResult> {
+  const discipline = inferDiscipline(
+    params.input.courseCode,
+    params.input.courseTitle,
+    params.input.discipline
+  );
+  const preference = params.input.providerPreference ?? 'AUTO';
+  const prompt = buildSectionPrompt({
+    input: params.input,
+    discipline,
+    section: params.section,
+    sectionIndex: params.sectionIndex,
+    totalSections: params.totalSections,
+    priorSummary: params.priorSummary,
+  });
+
+  const { data, provider } = await callStructuredAiJson(prompt, SECTION_FORMAT, preference, 9_500);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`${provider} returned an invalid lecture section.`);
+  }
+  const obj = data as Record<string, unknown>;
+  let markdown = typeof obj.markdown === 'string' ? obj.markdown.trim() : '';
+  if (!markdown) {
+    throw new Error(`${provider} returned an empty section.`);
+  }
+  if (!/^##\s+/m.test(markdown.split('\n')[0] ?? '')) {
+    markdown = `## ${params.section.title}\n\n${markdown}`;
+  }
+  const sectionSummary =
+    typeof obj.sectionSummary === 'string' && obj.sectionSummary.trim()
+      ? obj.sectionSummary.trim()
+      : `Covered ${params.section.title}.`;
+
+  return { markdown, sectionSummary, provider };
+}
+
+function buildClosingPrompt(
+  input: TopicDraftInput,
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>,
+  sectionSummaries: string[],
+  questionCount: number
+): string {
+  return `You are writing the Feynman reflection & practice quiz ending a Jotta lecture note.
+Course: ${input.courseCode} — ${input.courseTitle} (${DISCIPLINE_LABELS[discipline]})
+Chapter: ${input.chapter}
+Topic: ${input.topicTitle}
+What the lecture taught:\n${sectionSummaries.map((s, i) => `- Part ${i + 1}: ${s}`).join('\n')}
+
+Return ONLY valid JSON with ONE string field "markdown" containing:
+1. One "Explain It Back:" prompt paragraph inviting the student to explain the core idea in 2 plain sentences in their own words (no jargon required).
+2. "## Practice Questions" containing EXACTLY ${questionCount} university-level multiple-choice questions testing genuine understanding & application (mix beginner confidence checks and tricky exam traps). Format each EXACTLY as:
+Q1. Question text
+A) Option A
+B) Option B
+C) Option C
+D) Option D
+Answer: A
+Why: Encouraging 1-2 line explanation of why A is right and why the distractor fails.
+
+Do not leave stray markdown asterisks around quiz options (only use *italics* for genuine scientific names like *Zea mays*).`;
+}
+
+const CLOSING_FORMAT: Interactions.TextResponseFormat = {
+  type: 'text',
+  mime_type: 'application/json',
+  schema: {
+    type: 'object',
+    properties: {
+      markdown: { type: 'string' },
+    },
+    required: ['markdown'],
+  },
+};
+
+export async function generateLectureClosing(params: {
+  input: TopicDraftInput;
+  sectionSummaries: string[];
+  questionCount?: number;
+}): Promise<{ markdown: string; provider: 'GROQ' | 'GEMINI' }> {
+  const discipline = inferDiscipline(
+    params.input.courseCode,
+    params.input.courseTitle,
+    params.input.discipline
+  );
+  const preference = params.input.providerPreference ?? 'AUTO';
+  const count =
+    params.questionCount && [3, 5, 8].includes(params.questionCount) ? params.questionCount : 5;
+  const prompt = buildClosingPrompt(params.input, discipline, params.sectionSummaries, count);
+
+  const { data, provider } = await callStructuredAiJson(prompt, CLOSING_FORMAT, preference, 9_500);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`${provider} returned an invalid practice quiz.`);
+  }
+  const obj = data as Record<string, unknown>;
+  const markdown = typeof obj.markdown === 'string' ? obj.markdown.trim() : '';
+  if (!markdown) {
+    throw new Error(`${provider} returned an empty practice quiz.`);
+  }
+  return { markdown, provider };
+}
+
 function topicDraftPrompt(
   input: TopicDraftInput,
   discipline: Exclude<AcademicDiscipline, 'AUTO'>,
   questionCount: number
 ): string {
-  return `You are designing a high-clarity, university-grade study note for Jotta Academic (Nigerian universities first, global academic standards).
+  return `You are designing a deeply beginner-friendly, conversational university study note for Jotta Academic (Nigerian universities first, global academic standards).
 Course: ${input.courseCode} — ${input.courseTitle}
 Discipline focus: ${DISCIPLINE_LABELS[discipline]}
 Chapter: ${input.chapter}
@@ -226,120 +728,44 @@ ${input.specialInstructions?.trim() ? `Course-specific instructions: ${input.spe
 DISCIPLINE TEACHING RULES:
 ${disciplineInstructions(discipline)}
 
-5-UNIVERSITY CURRICULUM BENCHMARK (3 INTERNATIONAL + 2 NATIONAL):
-Before writing, silently cross-check how this exact topic is typically taught and examined across:
-- 3 international university standards/open curricula (e.g., MIT OCW, Oxford/Cambridge, OpenStax / Johns Hopkins level depth and terminology).
-- 2 Nigerian national standards/university expectations (e.g., NUC CCMAS framework plus typical UNILAG / UI / OAU / ABU lecture and exam framing).
-Synthesize the clearest definitions, missing nuances, worked examples, and classic exam traps across all 5 perspectives. Add a brief 1–2 sentence "Benchmark focus:" or weave that rigor naturally into Academic and Exam Lens. NEVER invent fake URLs, fake citations, fake page numbers, or claim direct quotes from specific university lecture notes.
+${LECTURE_VOICE_RULES}
 
 AUTOMATIC DETAILED COLOUR DIAGRAM CHECK:
-Decide automatically whether a textbook-style colour diagram helps a student grasp this topic faster (e.g., anatomy/organ structures, botanical/cell diagrams, chemical apparatus or bonding, physics forces/circuits/optics, engineering free-body/block diagrams, economics supply-demand curves, mathematical graphs, computing architectures, or biological cycles).
-- If YES, AUTOMATICALLY include a rich, detailed, multi-color labeled \`\`\`svg block right after the opening visual summary (inside the first or second main section). Use viewBox="0 0 600 340", a crisp soft rounded background (#F8FAFC with subtle #CBD5E1 border), multiple clear educational colours (#0284C7 cyan/blue, #7C3AED violet, #059669 emerald, #D97706 amber, #DC2626 rose), clean shapes/paths/arrows/axes, legible text labels (font-size 12–14, font-family="sans-serif"), leader lines, and a concise title + legend.
-- CRITICAL SVG VALIDITY RULES: Wrap the entire diagram inside a single \`\`\`svg ... \`\`\` fence. Do NOT put blank lines inside the SVG. Always include xmlns="http://www.w3.org/2000/svg". Always escape ampersands as &amp; inside <text>. Always close every tag and end with </svg> before closing \`\`\`. NO external URLs, NO <script>, NO event handlers.
-- Always keep the \`\`\`flow diagram block as well for the step-by-step mental model.
+Decide automatically whether a textbook-style colour diagram helps a student grasp this topic faster.
+- If YES, include a crisp, detailed, multi-color labeled \`\`\`svg block right after the opening visual summary. Use viewBox="0 0 600 340", soft #F8FAFC background, clean shapes/paths/axes/labels, NO blank lines inside <svg>, always include xmlns="http://www.w3.org/2000/svg", escape ampersands as &amp;, NO external URLs/scripts.
+- Always keep the \`\`\`flow diagram block as well.
 
 TEXTBOOK EQUATIONS (LaTeX / KaTeX):
-- Write mathematical, physics, chemistry, and engineering equations in real textbook notation using LaTeX — NEVER backtick code like \`1/x^2 = x^(-2)\` or \`A = [[a, b], [c, d]]\`.
-- Use inline math with single dollar signs: e.g. $\\frac{d}{dx}(x^n) = nx^{n-1}$ or $\\frac{1}{x^2} = x^{-2}$.
-- Use display math on its own lines with double dollar signs for standalone equations, multi-step derivations, fractions, integrals, and matrices:
-$$A^{-1} = \\frac{1}{\\det(A)} \\begin{bmatrix} d & -b \\\\ -c & a \\end{bmatrix}$$
+- Write equations using $...$ inline and $$...$$ display blocks — NEVER backtick code for math.
 
 STRICT ACCURACY RULES:
-- Never invent university syllabuses, fake citations, fake case names, fake statutes, or fake textbook page numbers.
-- Preserve exact academic terminology while explaining it clearly.
-- Distinguish established facts from assumptions or uncertain areas.
-- Teach for genuine understanding and application, not shallow summarizing.
-- Do not leave raw markdown asterisks inside quiz options or headings; use clean natural text (use italics only for genuine binomial scientific names like *Zea mays* when needed).
+- Never invent university syllabuses, fake citations, fake case names, fake statutes, or fake page numbers.
+- Do not leave raw markdown asterisks inside quiz options or headings.
 
 Return ONLY a valid JSON object with string fields "content" and "gistSummary".
-The "content" field must be Markdown following these exact Jotta Reader blocks:
+The "content" field must be Markdown following these Jotta Reader blocks:
+1. "Why this matters:" warm conversational hook.
+2. Visual-first \`\`\`flow block (and optional \`\`\`svg block).
+3. 3 clear ## sections walking from everyday intuition (introducing every term from zero before naming it) into deep conversational walkthroughs, including:
+   - "Simple:", "Academic:", and "Exam Lens:" paragraphs
+   - At least one "Pause & Why: <question> | <explanation>"
+   - At least one \`\`\`steps worked walkthrough (title, problem, '- Step | Plain why | Work', answer)
+   - At least one \`\`\`faded guided finish-the-step block (title, setup, given, prompt, A-D, Answer, Why)
+   - One \`\`\`check inline active recall check
+   - One "Examples:" list and one "Explain It Back:" prompt
+4. "## Practice Questions" with EXACTLY ${questionCount} university-level MCQs (Q1., A)-D), Answer:, Why:).
 
-1. Start immediately with a 1–2 sentence "Why this matters:" paragraph connecting the topic to real life or exams.
-2. Right after, include a VISUAL-FIRST \`\`\`flow diagram block summarizing the core mechanism/process/framework in 3–5 clear steps:
-\`\`\`flow
-title: Short Descriptive Title
-discipline: ${DISCIPLINE_LABELS[discipline]}
-direction: vertical
-caption: One-line takeaway explaining how to read the flow.
-- Step Title | Short crisp explanation | cyan
-- Step Title | Short crisp explanation | violet
-- Step Title | Short crisp explanation | positive
-\`\`\`
-3. Whenever the topic benefits from a visual structure, curve, anatomy, cycle, circuit, schematic, or labeled illustration (checked against the 5-university benchmark above), automatically include a detailed multi-color \`\`\`svg diagram block right where students need to see it:
-\`\`\`svg
-<svg viewBox="0 0 600 340" xmlns="http://www.w3.org/2000/svg">
-  <!-- rich, clean, labeled multi-color textbook diagram -->
-</svg>
-\`\`\`
-4. Organize the lesson with clear ## section headings (2–4 main sections).
-5. Include these three distinct explanation lenses on their own paragraphs (so students can switch between them in the Reader — they must teach the SAME concept accurately without contradicting each other):
-   - At least one "Simple:" paragraph (plain-language intuition/analogy a beginner grasps in 10 seconds).
-   - At least one "Academic:" paragraph (precise technical depth, definitions, equations/elements/mechanisms).
-   - At least one "Exam Lens:" paragraph (how examiners typically test this, classic traps, marks lost by careless errors).
-6. Include one inline mid-lesson active recall check formatted EXACTLY as:
-\`\`\`check
-question: Short application or "predict what happens" question?
-A) First option
-B) Second option
-C) Third option
-D) Fourth option
-Answer: B
-Why: Concise 1–2 line explanation fixing the common misconception.
-\`\`\`
-6. Include an "Examples:" block with a short bulleted list (real-world or worked examples).
-7. Include one "Explain It Back:" prompt paragraph inviting the student to explain the core idea in 2 sentences in their own words (e.g. "Explain It Back: In your own two sentences, explain why...").
-8. End with "## Practice Questions" containing EXACTLY ${questionCount} university-level multiple-choice questions (mix recall, understanding, and application). Format each as:
-Q1. Question text
-A) Option A
-B) Option B
-C) Option C
-D) Option D
-Answer: A
-Why: Short explanation of why A is right and the distractor fails.
-
-The "gistSummary" field must be 4 concise bullet points (each starting with "- " on its own line) suitable for a 60-second revision modal.
-Do not use decorative emoji. Do not wrap the JSON in outer code fences.`;
+The "gistSummary" field must be 4 concise bullet points starting with "- ".`;
 }
 
-const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGE_?ME|ENTER_|INSERT_|XXX)/i;
-
-function getValidGroqKey(): string | null {
-  const raw = process.env.GROQ_API_KEY?.trim();
-  if (!raw || raw.length < 16 || PLACEHOLDER_KEY_RE.test(raw)) return null;
-  return raw;
-}
-
-async function callGroqDraft(
-  prompt: string,
-  discipline: Exclude<AcademicDiscipline, 'AUTO'>,
-  timeoutMs = 20_000
-): Promise<TopicDraft> {
-  const apiKey = getValidGroqKey();
-  if (!apiKey) {
-    throw new Error('GROQ_API_KEY is not configured on this server.');
-  }
-  const groq = new Groq({ apiKey, timeout: timeoutMs, maxRetries: 0 });
-  const response = await groq.chat.completions.create({
-    model: 'llama-3.3-70b-versatile',
-    temperature: 0.3,
-    response_format: { type: 'json_object' },
-    messages: [{ role: 'user', content: prompt }],
-  });
-  const content = response.choices[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) {
-    throw new Error('Groq returned an empty note draft.');
-  }
-  return parseDraft(content, 'GROQ', discipline);
-}
-
-const DRAFT_RESPONSE_FORMAT = {
-  type: 'text' as const,
-  mime_type: 'application/json' as const,
+const DRAFT_RESPONSE_FORMAT: Interactions.TextResponseFormat = {
+  type: 'text',
+  mime_type: 'application/json',
   schema: {
-    type: 'object' as const,
+    type: 'object',
     properties: {
-      content: { type: 'string' as const },
-      gistSummary: { type: 'string' as const },
+      content: { type: 'string' },
+      gistSummary: { type: 'string' },
     },
     required: ['content', 'gistSummary'],
   },
@@ -351,50 +777,23 @@ export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicD
     input.questionCount && [3, 5, 8].includes(input.questionCount) ? input.questionCount : 5;
   const preference = input.providerPreference ?? 'AUTO';
   const prompt = topicDraftPrompt(input, discipline, questionCount);
-  const hasGroq = Boolean(getValidGroqKey());
 
-  if (preference === 'GROQ') {
-    if (!hasGroq) {
-      throw new Error('GROQ_API_KEY is not configured on this server. Switch provider to Auto or Gemini.');
-    }
-    return callGroqDraft(prompt, discipline);
-  }
-
-  if (preference === 'GEMINI') {
-    const response = await generateAiAnswer(prompt, undefined, {
-      thinkingLevel: 'low',
-      responseFormat: DRAFT_RESPONSE_FORMAT,
-    });
-    return parseDraft(response, 'GEMINI', discipline);
-  }
-
-  // AUTO: try Groq first for speed/JSON mode (10s cap), fall back cleanly to Gemini
-  if (hasGroq) {
-    try {
-      return await callGroqDraft(prompt, discipline, 10_000);
-    } catch {
-      const response = await generateAiAnswer(prompt, undefined, {
-        thinkingLevel: 'low',
-        responseFormat: DRAFT_RESPONSE_FORMAT,
-      });
-      return parseDraft(response, 'GEMINI', discipline);
-    }
-  }
-
-  const response = await generateAiAnswer(prompt, undefined, {
-    thinkingLevel: 'low',
-    responseFormat: DRAFT_RESPONSE_FORMAT,
-  });
-  return parseDraft(response, 'GEMINI', discipline);
+  const { data, provider } = await callStructuredAiJson(
+    prompt,
+    DRAFT_RESPONSE_FORMAT,
+    preference,
+    10_000
+  );
+  return parseDraft(JSON.stringify(data), provider, discipline);
 }
 
-const DIAGRAM_RESPONSE_FORMAT = {
-  type: 'text' as const,
-  mime_type: 'application/json' as const,
+const DIAGRAM_RESPONSE_FORMAT: Interactions.TextResponseFormat = {
+  type: 'text',
+  mime_type: 'application/json',
   schema: {
-    type: 'object' as const,
+    type: 'object',
     properties: {
-      svg: { type: 'string' as const },
+      svg: { type: 'string' },
     },
     required: ['svg'],
   },

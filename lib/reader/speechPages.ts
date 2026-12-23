@@ -1,4 +1,5 @@
 import { extractTopicSubtitle, paginateTopic, type ReaderPage, type TopicForReader } from './paginateTopic';
+import { extractFadedSpeechText, extractStepsSpeechText } from './lectureBlocks';
 
 export interface SpeechPageChunk {
   pageIndex: number;
@@ -13,6 +14,14 @@ export interface SpeechPageChunk {
  */
 export function stripMarkdownForSpeech(text: string): string {
   return text
+    .replace(/```steps\s*([\s\S]*?)```/gi, (_m, inner: string) => {
+      const spoken = extractStepsSpeechText(inner);
+      return spoken ? ` ${spoken} ` : ' ';
+    })
+    .replace(/```faded\s*([\s\S]*?)```/gi, (_m, inner: string) => {
+      const spoken = extractFadedSpeechText(inner);
+      return spoken ? ` ${spoken} ` : ' ';
+    })
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '$1 over $2')

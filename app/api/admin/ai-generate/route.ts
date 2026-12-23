@@ -3,10 +3,14 @@ import { requireAdmin } from '@/lib/adminAuth';
 import { AiServiceError } from '@/lib/ai/aiService';
 import {
   extractTocFromImage,
+  generateLectureBlueprint,
+  generateLectureClosing,
+  generateLectureSection,
   generateTopicDiagramSvg,
   generateTopicDraft,
   type AcademicDiscipline,
   type AiProviderPreference,
+  type LectureSectionSpec,
 } from '@/lib/ai/contentPipeline';
 import { checkAndRecordRateLimit } from '@/lib/security';
 
@@ -63,7 +67,7 @@ export async function POST(request: Request) {
         const rate = await checkAndRecordRateLimit(
           admin.userId,
           'admin_ai_generate',
-          30,
+          120,
           60_000 * 10
         );
         if (!rate.allowed) {
@@ -134,7 +138,12 @@ export async function POST(request: Request) {
       );
     }
 
-    if (body.mode !== 'GENERATE_NOTE') {
+    if (
+      body.mode !== 'GENERATE_NOTE' &&
+      body.mode !== 'GENERATE_BLUEPRINT' &&
+      body.mode !== 'GENERATE_SECTION' &&
+      body.mode !== 'GENERATE_QUIZ'
+    ) {
       return NextResponse.json({ error: 'Choose a supported AI generation mode.' }, { status: 400 });
     }
     const courseCode = typeof body.courseCode === 'string' ? body.courseCode.trim() : '';
@@ -171,6 +180,69 @@ export async function POST(request: Request) {
       providerPreference,
       questionCount,
     };
+
+    if (body.mode === 'GENERATE_BLUEPRINT') {
+      return NextResponse.json(await generateLectureBlueprint(draftInput));
+    }
+
+    if (body.mode === 'GENERATE_SECTION') {
+      const rawSec = body.section;
+      if (!rawSec || typeof rawSec !== 'object' || Array.isArray(rawSec)) {
+        return NextResponse.json({ error: 'Invalid section blueprint payload.' }, { status: 400 });
+      }
+      const secRec = rawSec as Record<string, unknown>;
+      const secTitle = typeof secRec.title === 'string' ? secRec.title.trim().slice(0, 200) : '';
+      const secGoal = typeof secRec.goal === 'string' ? secRec.goal.trim().slice(0, 500) : '';
+      if (!secTitle) {
+        return NextResponse.json({ error: 'Section title is required.' }, { status: 400 });
+      }
+      const sectionSpec: LectureSectionSpec = {
+        title: secTitle,
+        goal: secGoal || `Explain ${secTitle} clearly for beginners.`,
+        termsToIntroduceFromZero: Array.isArray(secRec.termsToIntroduceFromZero)
+          ? secRec.termsToIntroduceFromZero
+              .filter((t): t is string => typeof t === 'string')
+              .map((t) => t.trim())
+              .filter(Boolean)
+              .slice(0, 12)
+          : [],
+        includeWorkedSteps: Boolean(secRec.includeWorkedSteps),
+        includeFadedPractice: Boolean(secRec.includeFadedPractice),
+        includeQuickCheck: Boolean(secRec.includeQuickCheck),
+        includePauseAndWhy: Boolean(secRec.includePauseAndWhy),
+      };
+      const sectionIndex = Math.max(0, Math.min(8, Number(body.sectionIndex) || 0));
+      const totalSections = Math.max(1, Math.min(8, Number(body.totalSections) || 3));
+      const priorSummary =
+        typeof body.priorSummary === 'string' ? body.priorSummary.trim().slice(0, 2000) : undefined;
+
+      return NextResponse.json(
+        await generateLectureSection({
+          input: draftInput,
+          section: sectionSpec,
+          sectionIndex,
+          totalSections,
+          priorSummary,
+        })
+      );
+    }
+
+    if (body.mode === 'GENERATE_QUIZ') {
+      const sectionSummaries = Array.isArray(body.sectionSummaries)
+        ? body.sectionSummaries
+            .filter((s): s is string => typeof s === 'string')
+            .map((s) => s.trim().slice(0, 500))
+            .filter(Boolean)
+            .slice(0, 8)
+        : [];
+      return NextResponse.json(
+        await generateLectureClosing({
+          input: draftInput,
+          sectionSummaries,
+          questionCount,
+        })
+      );
+    }
 
     if (body.stream === true) {
       const encoder = new TextEncoder();

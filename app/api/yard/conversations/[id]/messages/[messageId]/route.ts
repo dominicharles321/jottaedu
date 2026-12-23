@@ -13,6 +13,7 @@ import {
   parseVoiceContent,
 } from '@/lib/yard/chatFormat';
 import { decryptChatContent, encryptChatContent } from '@/lib/yard/chatCrypto';
+import { addHiddenMessageId } from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
 
@@ -185,7 +186,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: { id: string; messageId: string } }
 ) {
   try {
@@ -201,22 +202,64 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid message ID.' }, { status: 400 });
     }
 
-    const existing = await db.chatMessage.findUnique({
-      where: { id: messageId },
-      select: {
-        id: true,
-        conversationId: true,
-        senderId: true,
-        isDeleted: true,
-      },
-    });
+    const [existing, membership, isAdmin] = await Promise.all([
+      db.chatMessage.findUnique({
+        where: { id: messageId },
+        select: {
+          id: true,
+          conversationId: true,
+          senderId: true,
+          isDeleted: true,
+        },
+      }),
+      db.conversationMember.findUnique({
+        where: { conversationId_userId: { conversationId, userId } },
+        select: { id: true },
+      }),
+      session?.user?.email ? resolveIsAdminEmail(session.user.email) : Promise.resolve(false),
+    ]);
+
     if (!existing || existing.conversationId !== conversationId || existing.isDeleted) {
       return NextResponse.json({ error: 'Message not found.' }, { status: 404 });
     }
 
-    const isAdmin = Boolean(session?.user?.email && (await resolveIsAdminEmail(session.user.email)));
+    if (!membership && !isAdmin) {
+      return NextResponse.json({ error: 'You do not have access to this chat.' }, { status: 403 });
+    }
+
+    const url = new URL(request.url);
+    let rawScope = url.searchParams.get('scope');
+    if (!rawScope) {
+      try {
+        const parsed: unknown = await request.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const bodyScope = (parsed as Record<string, unknown>).scope;
+          if (typeof bodyScope === 'string') rawScope = bodyScope;
+        }
+      } catch {
+        // DELETE requests without body are fine
+      }
+    }
+
+    const scope: 'me' | 'everyone' =
+      rawScope === 'me'
+        ? 'me'
+        : rawScope === 'everyone'
+          ? 'everyone'
+          : existing.senderId === userId
+            ? 'everyone'
+            : 'me';
+
+    if (scope === 'me') {
+      await addHiddenMessageId(userId, conversationId, messageId);
+      return NextResponse.json({ ok: true, id: messageId, scope: 'me' });
+    }
+
     if (existing.senderId !== userId && !isAdmin) {
-      return NextResponse.json({ error: 'You can only delete your own messages.' }, { status: 403 });
+      return NextResponse.json(
+        { error: 'You can only delete your own messages for everyone.' },
+        { status: 403 }
+      );
     }
 
     await db.chatMessage.update({
@@ -227,7 +270,7 @@ export async function DELETE(
       },
     });
 
-    return NextResponse.json({ ok: true, id: messageId });
+    return NextResponse.json({ ok: true, id: messageId, scope: 'everyone' });
   } catch (error) {
     console.error('Yard message DELETE error:', error);
     return NextResponse.json({ error: 'Could not delete message.' }, { status: 500 });
