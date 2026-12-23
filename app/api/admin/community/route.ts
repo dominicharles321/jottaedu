@@ -578,6 +578,23 @@ export async function DELETE(request: Request) {
     }
   }
 
+  if (type === 'POLL') {
+    if (!id) {
+      return NextResponse.json({ error: 'Provide a poll ID.' }, { status: 400 });
+    }
+    try {
+      await db.campusPoll.delete({ where: { id } });
+      await logAdminAction(admin.email, 'POLL_DELETED', id);
+      return NextResponse.json({ success: true, id });
+    } catch (error) {
+      if (isPrismaCode(error, 'P2025')) {
+        return NextResponse.json({ error: 'Poll not found.' }, { status: 404 });
+      }
+      console.error('Admin poll deletion failed:', error);
+      return NextResponse.json({ error: 'Could not delete the poll.' }, { status: 500 });
+    }
+  }
+
   if (type === 'BLITZ_CARD') {
     if (!id) {
       return NextResponse.json({ error: 'Provide a Fact or Cap card ID.' }, { status: 400 });

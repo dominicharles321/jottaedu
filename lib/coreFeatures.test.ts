@@ -21,6 +21,9 @@ import { hasDisallowedLinkOrPhone, isAllowedPushEndpoint } from './security';
 import { buildCourseAssessments } from './reader/assessments';
 import { buildTopicSpeechChunks, stripMarkdownForSpeech } from './reader/speechPages';
 import {
+  computeNextDmPollDelayMs,
+  DM_POLL_MAX_MS,
+  DM_POLL_MIN_MS,
   encodeImageContent,
   encodeVoiceContent,
   formatMessagePreview,
@@ -33,7 +36,11 @@ import {
   encryptChatContent,
   isEncryptedChatContent,
 } from './yard/chatCrypto';
-import { clearUserTyping, getActiveTypers, setUserTyping } from './yard/chatState';
+import {
+  clearUserTyping,
+  getActiveTypers,
+  setUserTyping,
+} from './yard/chatState';
 
 test('objectStorage pointer encoding and decoding roundtrips safely', () => {
   const ptr = encodeStoragePointer({
@@ -411,5 +418,18 @@ test('isAllowedPushEndpoint allows legitimate push services and blocks SSRF targ
   assert.equal(isAllowedPushEndpoint('https://push.apple.com/send'), false);
   assert.equal(isAllowedPushEndpoint('https://user:pass@fcm.googleapis.com/send'), false);
   assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com:8443/send'), false);
+});
+
+test('computeNextDmPollDelayMs backs off when idle, caps at 20s, and resets on activity', () => {
+  const step1 = computeNextDmPollDelayMs(DM_POLL_MIN_MS, false);
+  assert.equal(step1, 6_000);
+  const step2 = computeNextDmPollDelayMs(step1, false);
+  assert.equal(step2, 9_000);
+  const step3 = computeNextDmPollDelayMs(step2, false);
+  assert.equal(step3, 13_500);
+  const step4 = computeNextDmPollDelayMs(step3, false);
+  assert.equal(step4, DM_POLL_MAX_MS);
+  assert.equal(computeNextDmPollDelayMs(step4, false), DM_POLL_MAX_MS);
+  assert.equal(computeNextDmPollDelayMs(DM_POLL_MAX_MS, true), DM_POLL_MIN_MS);
 });
 

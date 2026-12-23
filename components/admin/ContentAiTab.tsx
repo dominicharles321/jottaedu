@@ -158,6 +158,8 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     label: string;
     allReady: boolean;
   } | null>(null);
+  const [mobileStep, setMobileStep] = useState<1 | 2 | 3>(1);
+  const [generatingStatus, setGeneratingStatus] = useState('');
   const batchCancelRef = useRef(false);
   const voiceCancelRef = useRef(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -404,6 +406,90 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     }
   };
 
+  const readAiDraftStream = async (
+    response: Response,
+    fallback: string,
+    onStatus?: (msg: string) => void
+  ): Promise<{
+    content?: string;
+    gistSummary?: string;
+    provider?: string;
+    discipline?: string;
+    error?: string;
+  }> => {
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!response.body || !contentType.includes('application/x-ndjson')) {
+      return readJsonSafe(response, fallback);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResult: {
+      content?: string;
+      gistSummary?: string;
+      provider?: string;
+      discipline?: string;
+      error?: string;
+    } | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        let event: Record<string, unknown>;
+        try {
+          event = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (event.type === 'status' && typeof event.message === 'string') {
+          onStatus?.(event.message);
+        } else if (event.type === 'error' && typeof event.error === 'string') {
+          throw new Error(event.error);
+        } else if (event.type === 'result') {
+          finalResult = event as {
+            content?: string;
+            gistSummary?: string;
+            provider?: string;
+            discipline?: string;
+          };
+        }
+      }
+    }
+
+    if (buffer.trim()) {
+      try {
+        const trailing = JSON.parse(buffer.trim()) as Record<string, unknown>;
+        if (trailing.type === 'error' && typeof trailing.error === 'string') {
+          throw new Error(trailing.error);
+        }
+        if (trailing.type === 'result') {
+          finalResult = trailing as {
+            content?: string;
+            gistSummary?: string;
+            provider?: string;
+            discipline?: string;
+          };
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message && !err.message.includes('JSON')) {
+          throw err;
+        }
+      }
+    }
+
+    if (!finalResult) {
+      throw new Error(fallback);
+    }
+    return finalResult;
+  };
+
   const compressImageForToc = async (file: File): Promise<File> => {
     if (file.type === 'image/gif' || file.size < 450_000) return file;
     return new Promise((resolve) => {
@@ -520,6 +606,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
 
     selectExtractedTopic(cleanChapter, cleanTopics[0]);
     setManualTopics('');
+    setMobileStep(3);
     setMessage(
       cleanTopics.length === 1
         ? `Added "${cleanTopics[0]}" under ${cleanChapter}. Ready to generate or write in Step 3.`
@@ -534,6 +621,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       return;
     }
     setGenerating(true);
+    setGeneratingStatus('Starting draft…');
     setError('');
     setMessage('');
     try {
@@ -542,6 +630,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'GENERATE_NOTE',
+          stream: true,
           courseCode: selectedCourse.code,
           courseTitle: selectedCourse.title,
           chapter,
@@ -552,13 +641,11 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           questionCount,
         }),
       });
-      const result = await readJsonSafe<{
-        content?: string;
-        gistSummary?: string;
-        provider?: string;
-        discipline?: string;
-        error?: string;
-      }>(response, 'Could not generate the note draft. Please try again.');
+      const result = await readAiDraftStream(
+        response,
+        'Could not generate the note draft. Please try again.',
+        (statusText) => setGeneratingStatus(statusText)
+      );
       if (!response.ok || !result.content || !result.gistSummary) {
         throw new Error(result.error ?? 'Could not generate the note draft.');
       }
@@ -572,6 +659,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       setError(cause instanceof Error ? cause.message : 'Could not generate the note draft.');
     } finally {
       setGenerating(false);
+      setGeneratingStatus('');
     }
   };
 
@@ -1040,6 +1128,7 @@ labels:
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'GENERATE_NOTE',
+            stream: true,
             courseCode: selectedCourse.code,
             courseTitle: selectedCourse.title,
             chapter: item.chapter,
@@ -1050,10 +1139,7 @@ labels:
             questionCount,
           }),
         });
-        const draft = await readJsonSafe<{ content?: string; gistSummary?: string; error?: string }>(
-          genRes,
-          'AI generation failed.'
-        );
+        const draft = await readAiDraftStream(genRes, 'AI generation failed.');
         if (!genRes.ok || !draft.content || !draft.gistSummary) {
           throw new Error(draft.error ?? 'Draft generation failed.');
         }
@@ -1108,7 +1194,33 @@ labels:
       {message && <p className={`rounded-xl border p-3 text-sm ${palette.surface} ${palette.accent}`} role="status">{message}</p>}
       {error && <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-600" role="alert">{error}</p>}
 
-      <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+      {/* Compact stepped wizard bar on mobile screens (< lg) */}
+      <nav
+        aria-label="Content studio steps"
+        className={`grid grid-cols-3 gap-1.5 rounded-2xl border p-1.5 lg:hidden ${palette.surface}`}
+      >
+        {(
+          [
+            { id: 1 as const, label: '1. Course' },
+            { id: 2 as const, label: '2. Topics' },
+            { id: 3 as const, label: '3. Publish' },
+          ]
+        ).map((step) => (
+          <button
+            key={step.id}
+            type="button"
+            onClick={() => setMobileStep(step.id)}
+            aria-current={mobileStep === step.id ? 'step' : undefined}
+            className={`min-h-[38px] rounded-xl px-2 py-1.5 text-xs font-bold transition-colors ${
+              mobileStep === step.id ? palette.button : `${palette.control} ${palette.secondary}`
+            }`}
+          >
+            {step.label}
+          </button>
+        ))}
+      </nav>
+
+      <section className={`${mobileStep === 1 ? 'block' : 'hidden lg:block'} rounded-2xl border p-4 ${palette.surface}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 1 · Course &amp; School</p>
@@ -1320,9 +1432,18 @@ labels:
             Add Dept
           </button>
         </div>
+        <div className="mt-4 flex justify-end lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileStep(2)}
+            className={`rounded-xl px-4 py-2 text-xs font-bold ${palette.button}`}
+          >
+            Next: Add Topics →
+          </button>
+        </div>
       </section>
 
-      <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+      <section className={`${mobileStep === 2 ? 'block' : 'hidden lg:block'} rounded-2xl border p-4 ${palette.surface}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             <FileImage className={`h-5 w-5 shrink-0 ${palette.accent}`} aria-hidden="true" />
@@ -1489,6 +1610,7 @@ labels:
                         key={`${item.chapter}-${topicName}`}
                         onClick={() => {
                           selectExtractedTopic(item.chapter, topicName);
+                          setMobileStep(3);
                           step3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                         }}
                         className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
@@ -1505,18 +1627,37 @@ labels:
             ))}
           </div>
         )}
+        <div className="mt-4 flex justify-between gap-2 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileStep(1)}
+            className={`rounded-xl border px-3 py-2 text-xs font-bold ${palette.control} ${palette.secondary}`}
+          >
+            ← Course
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileStep(3)}
+            className={`rounded-xl px-4 py-2 text-xs font-bold ${palette.button}`}
+          >
+            Next: Write &amp; Publish →
+          </button>
+        </div>
       </section>
 
-      <section ref={step3Ref} className={`rounded-2xl border p-4 ${palette.surface}`}>
+      <section ref={step3Ref} className={`${mobileStep === 3 ? 'block' : 'hidden lg:block'} rounded-2xl border p-4 ${palette.surface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className={`text-[10.5px] font-extrabold uppercase tracking-wider ${palette.accent}`}>Step 3 · Generate, Preview &amp; Publish</p>
             <h2 className="mt-0.5 font-heading text-base font-bold">{selectedTopic ? 'Edit topic' : 'Create topic draft'}</h2>
             {selectedTopic && <p className={`mt-1 text-xs ${palette.secondary}`}>Version {selectedTopic.version} · {selectedTopic.sizeBytes.toLocaleString()} bytes · {status}</p>}
+            {generating && generatingStatus && (
+              <p className={`mt-1 text-xs font-semibold ${palette.accent}`}>{generatingStatus}</p>
+            )}
           </div>
           <button type="button" onClick={() => void generateDraft()} disabled={generating || !selectedCourse || !chapter.trim() || !title.trim()} className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
             {generating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            Generate Note Draft
+            {generating ? 'Drafting…' : 'Generate Note Draft'}
           </button>
         </div>
 

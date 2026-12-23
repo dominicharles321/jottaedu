@@ -161,18 +161,74 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'One or more generation fields are too long.' }, { status: 400 });
     }
 
-    return NextResponse.json(
-      await generateTopicDraft({
-        courseCode,
-        courseTitle,
-        chapter,
-        topicTitle,
-        specialInstructions,
-        discipline,
-        providerPreference,
-        questionCount,
-      })
-    );
+    const draftInput = {
+      courseCode,
+      courseTitle,
+      chapter,
+      topicTitle,
+      specialInstructions,
+      discipline,
+      providerPreference,
+      questionCount,
+    };
+
+    if (body.stream === true) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        async start(controller) {
+          const send = (payload: Record<string, unknown>) => {
+            try {
+              controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+            } catch {
+              // stream already closed
+            }
+          };
+
+          send({ type: 'status', message: 'Benchmarking curriculum & structuring draft…' });
+          let tick = 0;
+          const messages = [
+            'Writing Simple, Academic & Exam Lens explanations…',
+            'Drafting diagram, worked examples & quiz checks…',
+            'Finalizing formatted study note…',
+          ];
+          const heartbeat = setInterval(() => {
+            send({ type: 'status', message: messages[Math.min(tick, messages.length - 1)] });
+            tick += 1;
+          }, 2500);
+
+          try {
+            const draft = await generateTopicDraft(draftInput);
+            send({ type: 'result', ...draft });
+          } catch (streamErr) {
+            const errMsg =
+              streamErr instanceof AiServiceError
+                ? streamErr.message
+                : streamErr instanceof Error
+                  ? streamErr.message
+                  : 'AI generation failed. Please try again.';
+            send({ type: 'error', error: errMsg });
+          } finally {
+            clearInterval(heartbeat);
+            try {
+              controller.close();
+            } catch {
+              // ignore double close
+            }
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+
+    return NextResponse.json(await generateTopicDraft(draftInput));
   } catch (error) {
     if (error instanceof AiServiceError) {
       console.error(`Admin AI content generation failed (${error.code}):`, error.message);

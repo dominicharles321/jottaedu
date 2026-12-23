@@ -4,6 +4,21 @@ export const ALLOWED_REACTION_SET = new Set<string>(ALLOWED_REACTIONS);
 export const MAX_VOICE_BYTES = 750 * 1024;
 export const MAX_VOICE_SECONDS = 60;
 
+export const DM_POLL_MIN_MS = 4_000;
+export const DM_POLL_MAX_MS = 20_000;
+
+export function computeNextDmPollDelayMs(
+  currentDelayMs: number,
+  hasActivity: boolean
+): number {
+  if (hasActivity) return DM_POLL_MIN_MS;
+  const safeBase =
+    Number.isFinite(currentDelayMs) && currentDelayMs >= DM_POLL_MIN_MS
+      ? currentDelayMs
+      : DM_POLL_MIN_MS;
+  return Math.min(DM_POLL_MAX_MS, Math.round(safeBase * 1.5));
+}
+
 export const ALLOWED_AUDIO_BASE_TYPES = new Set([
   'audio/webm',
   'audio/mp4',

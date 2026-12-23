@@ -311,13 +311,14 @@ function getValidGroqKey(): string | null {
 
 async function callGroqDraft(
   prompt: string,
-  discipline: Exclude<AcademicDiscipline, 'AUTO'>
+  discipline: Exclude<AcademicDiscipline, 'AUTO'>,
+  timeoutMs = 20_000
 ): Promise<TopicDraft> {
   const apiKey = getValidGroqKey();
   if (!apiKey) {
     throw new Error('GROQ_API_KEY is not configured on this server.');
   }
-  const groq = new Groq({ apiKey, timeout: 25_000, maxRetries: 0 });
+  const groq = new Groq({ apiKey, timeout: timeoutMs, maxRetries: 0 });
   const response = await groq.chat.completions.create({
     model: 'llama-3.3-70b-versatile',
     temperature: 0.3,
@@ -367,10 +368,10 @@ export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicD
     return parseDraft(response, 'GEMINI', discipline);
   }
 
-  // AUTO: try Groq first for speed/JSON mode, fall back cleanly to Gemini
+  // AUTO: try Groq first for speed/JSON mode (10s cap), fall back cleanly to Gemini
   if (hasGroq) {
     try {
-      return await callGroqDraft(prompt, discipline);
+      return await callGroqDraft(prompt, discipline, 10_000);
     } catch {
       const response = await generateAiAnswer(prompt, undefined, {
         thinkingLevel: 'low',

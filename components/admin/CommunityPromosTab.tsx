@@ -159,6 +159,7 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
     { label: '', baseVotes: 0 },
     { label: '', baseVotes: 0 },
   ]);
+  const [confirmDeletePollId, setConfirmDeletePollId] = useState<string | null>(null);
 
   // Blitz card form state
   const [cardTag, setCardTag] = useState('');
@@ -341,6 +342,19 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
           ]
     );
     setMessage(`Loaded poll for ${poll.jottaDayKey} into the editor.`);
+  };
+
+  const handleDeletePoll = async (poll: CampusPoll) => {
+    const result = await mutate(
+      `poll-del-${poll.id}`,
+      'DELETE',
+      { type: 'POLL', id: poll.id },
+      `Deleted poll for ${poll.jottaDayKey}.`
+    );
+    if (result) {
+      setConfirmDeletePollId(null);
+      setPolls((current) => current.filter((item) => item.id !== poll.id));
+    }
   };
 
   const handleBlitzSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -657,13 +671,47 @@ export function CommunityPromosTab({ isDarkMode, currentAdminEmail }: CommunityP
                       </span>
                       <p className="mt-1.5 text-sm font-semibold">{poll.question}</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => loadPollIntoForm(poll)}
-                      className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${palette.surface}`}
-                    >
-                      Edit
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => loadPollIntoForm(poll)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold ${palette.surface}`}
+                      >
+                        Edit
+                      </button>
+                      {confirmDeletePollId === poll.id ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={workingKey === `poll-del-${poll.id}`}
+                            onClick={() => void handleDeletePoll(poll)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+                          >
+                            {workingKey === `poll-del-${poll.id}` && (
+                              <LoaderCircle className="h-3 w-3 animate-spin" />
+                            )}
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePollId(null)}
+                            className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${palette.surface}`}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`Delete poll for ${poll.jottaDayKey}`}
+                          onClick={() => setConfirmDeletePollId(poll.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-bold text-rose-500"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Delete
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {poll.options.map((opt, idx) => (

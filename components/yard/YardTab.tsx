@@ -43,6 +43,8 @@ import {
 } from '@/lib/yard/chatCache';
 import {
   ALLOWED_REACTIONS,
+  computeNextDmPollDelayMs,
+  DM_POLL_MIN_MS,
   formatDuration,
   MAX_VOICE_BYTES,
   MAX_VOICE_SECONDS,
@@ -296,6 +298,7 @@ export function YardTab({
   const chatPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const lastTypingPingRef = useRef<number>(0);
   const skipAutoScrollRef = useRef<boolean>(false);
+  const dmPollDelayRef = useRef<number>(DM_POLL_MIN_MS);
 
   // Real voice note recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -422,9 +425,14 @@ export function YardTab({
   }, [currentUser, fetchConversations, onUnreadChange]);
 
   const fetchThreadMessages = useCallback(
-    async (conversationId: string, delta: boolean, silent = delta) => {
-      if (!currentUser) return;
+    async (
+      conversationId: string,
+      delta: boolean,
+      silent = delta
+    ): Promise<boolean> => {
+      if (!currentUser) return false;
       if (!silent) setThreadLoading(true);
+      let hadActivity = false;
       try {
         const params = new URLSearchParams();
         if (delta && lastMessageIsoRef.current) {
@@ -447,6 +455,8 @@ export function YardTab({
         if (!res.ok) throw new Error(data.error ?? 'Could not load messages.');
         const incoming = Array.isArray(data.messages) ? data.messages : [];
         const peerReadAtMs = data.peerReadAt ? Date.parse(data.peerReadAt) : 0;
+        const activeTypers = Array.isArray(data.typingUsers) ? data.typingUsers : [];
+        hadActivity = incoming.length > 0 || activeTypers.length > 0;
         if (Array.isArray(data.peerReaders)) {
           setPeerReaders(data.peerReaders);
         }
@@ -489,6 +499,7 @@ export function YardTab({
       } finally {
         if (!silent) setThreadLoading(false);
       }
+      return hadActivity;
     },
     [currentUser, onUnreadChange]
   );
@@ -537,12 +548,13 @@ export function YardTab({
     }
   }, [activeThreadId, currentUser, loadingOlder, oldestCursor]);
 
-  // Sync active thread messages on open (hydrate cache in 0ms) + 4s visible-tab delta polling
+  // Sync active thread messages on open (hydrate cache in 0ms) + adaptive backoff polling (4s -> 20s idle)
   useEffect(() => {
     if (!activeThreadId || !currentUser) return;
     const cached = readCachedThread(currentUser.id, activeThreadId);
     const newestCached = cached.filter((m) => !m.pending).at(-1);
     lastMessageIsoRef.current = newestCached?.createdAt ?? null;
+    dmPollDelayRef.current = DM_POLL_MIN_MS;
     setThreadMessages(cached);
     setPeerReaders([]);
     setTypingUsers([]);
@@ -554,14 +566,44 @@ export function YardTab({
     setConfirmLeaveGroup(false);
     setThreadError('');
     setReactionPickerFor(null);
-    void fetchThreadMessages(activeThreadId, false, cached.length > 0);
 
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+    let cancelled = false;
+    let timeoutId: number | null = null;
+
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(async () => {
+        if (cancelled) return;
+        if (document.visibilityState === 'visible') {
+          const hadActivity = await fetchThreadMessages(activeThreadId, true, true);
+          dmPollDelayRef.current = computeNextDmPollDelayMs(
+            dmPollDelayRef.current,
+            hadActivity
+          );
+        }
+        scheduleNext(dmPollDelayRef.current);
+      }, delayMs);
+    };
+
+    void fetchThreadMessages(activeThreadId, false, cached.length > 0).then(() => {
+      scheduleNext(DM_POLL_MIN_MS);
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && !cancelled) {
+        dmPollDelayRef.current = DM_POLL_MIN_MS;
         void fetchThreadMessages(activeThreadId, true, true);
+        scheduleNext(DM_POLL_MIN_MS);
       }
-    }, 4_000);
-    return () => window.clearInterval(timer);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [activeThreadId, currentUser, fetchThreadMessages]);
 
   // Stop any active mic recording cleanly if leaving thread or unmounting
@@ -806,6 +848,7 @@ export function YardTab({
   const pingTyping = useCallback(
     (conversationId: string) => {
       if (!currentUser) return;
+      dmPollDelayRef.current = DM_POLL_MIN_MS;
       const now = Date.now();
       if (now - lastTypingPingRef.current < 3000) return;
       lastTypingPingRef.current = now;
@@ -820,6 +863,7 @@ export function YardTab({
     event.preventDefault();
     if (!activeThreadId || !threadDraft.trim() || sendingMessage) return;
     if (!onRequireAuth('Sign in with Google to send messages.')) return;
+    dmPollDelayRef.current = DM_POLL_MIN_MS;
 
     const text = threadDraft.trim();
 
