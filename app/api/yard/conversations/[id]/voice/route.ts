@@ -14,6 +14,7 @@ import {
   MAX_VOICE_SECONDS,
   normalizeAudioMime,
 } from '@/lib/yard/chatFormat';
+import { decryptChatContent } from '@/lib/yard/chatCrypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -191,13 +192,17 @@ export async function POST(
         recipientUserIds: member.conversation.members.map((m) => m.userId),
         senderName,
         preview: `Voice note (${seconds}s)`,
+        conversationId,
       });
     }
 
     const createdIso = created.createdAt.toISOString();
     const replyTo = created.replyTo
       ? (() => {
-          const preview = formatReplyPreview(created.replyTo.content, created.replyTo.isDeleted);
+          const decryptedReply = created.replyTo.isDeleted
+            ? ''
+            : decryptChatContent(conversationId, created.replyTo.content);
+          const preview = formatReplyPreview(decryptedReply, created.replyTo.isDeleted);
           const replyIsMe = created.replyTo.senderId === userId;
           return {
             id: created.replyTo.id,

@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { generatePaymentReference, getBankDetails, PLAN_METADATA, type PassPlan } from '@/lib/plans';
+import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -65,6 +66,14 @@ export async function POST(request: Request) {
   const email = session?.user?.email?.trim().toLowerCase();
   if (!userId || !email) {
     return NextResponse.json({ error: 'Sign in to start a checkout.' }, { status: 401 });
+  }
+
+  const rate = await checkAndRecordRateLimit(userId, 'payment_checkout', 6, 15 * 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many checkout requests. Please wait a few minutes and try again.' },
+      { status: 429 }
+    );
   }
 
   let input: unknown;

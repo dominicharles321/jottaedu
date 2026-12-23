@@ -15,6 +15,7 @@ export interface ReplyPreview {
   author: string;
   text: string;
   isVoice?: boolean;
+  isImage?: boolean;
   isDeleted?: boolean;
 }
 
@@ -27,9 +28,12 @@ export interface CacheableThreadBubble {
   time: string;
   createdAt: string;
   read?: boolean;
+  edited?: boolean;
   isVoice?: boolean;
   voiceSeconds?: number;
   voiceUrl?: string;
+  isImage?: boolean;
+  imageUrl?: string;
   replyTo?: ReplyPreview | null;
   reactions: NormalizedReaction[];
   pending?: boolean;

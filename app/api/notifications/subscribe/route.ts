@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { PUSH_SUBS_PREFIX } from '@/lib/notify';
-import { checkAndRecordRateLimit } from '@/lib/security';
+import { checkAndRecordRateLimit, isAllowedPushEndpoint } from '@/lib/security';
 import { isWebPushConfigured, type WebPushSubscriptionRecord } from '@/lib/webPush';
 
 export const dynamic = 'force-dynamic';
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
   const p256dh = keys && typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '';
   const auth = keys && typeof keys.auth === 'string' ? keys.auth.trim() : '';
 
-  if (!endpoint.startsWith('https://') || endpoint.length > 512 || !p256dh || !auth) {
+  if (!isAllowedPushEndpoint(endpoint) || !p256dh || !auth) {
     return NextResponse.json({ error: 'Invalid browser push subscription.' }, { status: 400 });
   }
 

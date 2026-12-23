@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { readStoredMediaBytes } from '@/lib/objectStorage';
+import { getPublicMediaRedirectUrl, readStoredMediaBytes } from '@/lib/objectStorage';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +36,16 @@ export async function GET(
     });
     if (!media || !ALLOWED_SERVE_TYPES.has(media.mimeType)) {
       return NextResponse.json({ error: 'Diagram not found.' }, { status: 404 });
+    }
+
+    const redirectUrl = getPublicMediaRedirectUrl(media.dataBase64, 'image');
+    if (redirectUrl) {
+      return NextResponse.redirect(redirectUrl, {
+        status: 302,
+        headers: {
+          'Cache-Control': 'public, max-age=86400, s-maxage=31536000',
+        },
+      });
     }
 
     const bytes = await readStoredMediaBytes(media.dataBase64);

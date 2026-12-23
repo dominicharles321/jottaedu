@@ -5,6 +5,8 @@ import {
   ArrowDown,
   ArrowLeft,
   Award,
+  Bell,
+  BellOff,
   Check,
   ChevronDown,
   Flag,
@@ -12,9 +14,12 @@ import {
   Heart,
   Image as ImageIcon,
   LoaderCircle,
+  LogOut,
   MessageCircle,
   MessageSquarePlus,
   Mic,
+  MoreVertical,
+  Pencil,
   Pin,
   Plus,
   Reply,
@@ -65,6 +70,7 @@ interface ConversationSummary {
   time: string;
   updatedAt: string;
   unread: number;
+  muted?: boolean;
   pinned?: string;
   memberCount?: number;
   liveLabel?: string;
@@ -275,7 +281,21 @@ export function YardTab({
   const [swipeState, setSwipeState] = useState<{ id: string; dx: number } | null>(null);
   const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(null);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [oldestCursor, setOldestCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
+  const [uploadingChatPhoto, setUploadingChatPhoto] = useState(false);
+  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const [confirmLeaveGroup, setConfirmLeaveGroup] = useState(false);
+  const [updatingThreadSetting, setUpdatingThreadSetting] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  const threadMenuRef = useRef<HTMLDivElement | null>(null);
+  const chatPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const lastTypingPingRef = useRef<number>(0);
+  const skipAutoScrollRef = useRef<boolean>(false);
 
   // Real voice note recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -315,6 +335,11 @@ export function YardTab({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editingPostText, setEditingPostText] = useState('');
+  const [savingPostEdit, setSavingPostEdit] = useState(false);
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
+  const [postActionError, setPostActionError] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const threadScrollRef = useRef<HTMLDivElement | null>(null);
@@ -414,6 +439,9 @@ export function YardTab({
           messages?: ThreadBubble[];
           peerReadAt?: string | null;
           peerReaders?: Array<{ nickname: string; initial: string; lastReadAt: string }>;
+          typingUsers?: string[];
+          hasMore?: boolean;
+          oldestCursor?: string | null;
           error?: string;
         };
         if (!res.ok) throw new Error(data.error ?? 'Could not load messages.');
@@ -421,6 +449,13 @@ export function YardTab({
         const peerReadAtMs = data.peerReadAt ? Date.parse(data.peerReadAt) : 0;
         if (Array.isArray(data.peerReaders)) {
           setPeerReaders(data.peerReaders);
+        }
+        if (Array.isArray(data.typingUsers)) {
+          setTypingUsers(data.typingUsers);
+        }
+        if (!delta) {
+          setHasMoreHistory(Boolean(data.hasMore));
+          setOldestCursor(typeof data.oldestCursor === 'string' ? data.oldestCursor : null);
         }
 
         setThreadError('');
@@ -458,6 +493,50 @@ export function YardTab({
     [currentUser, onUnreadChange]
   );
 
+  const loadOlderMessages = useCallback(async () => {
+    if (!activeThreadId || !oldestCursor || loadingOlder || !currentUser) return;
+    const scroller = threadScrollRef.current;
+    const prevScrollHeight = scroller?.scrollHeight ?? 0;
+    setLoadingOlder(true);
+    setThreadError('');
+    try {
+      const params = new URLSearchParams({ before: oldestCursor });
+      const res = await fetch(
+        `/api/yard/conversations/${activeThreadId}/messages?${params.toString()}`,
+        { cache: 'no-store' }
+      );
+      const data = (await res.json()) as {
+        messages?: ThreadBubble[];
+        hasMore?: boolean;
+        oldestCursor?: string | null;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error ?? 'Could not load earlier messages.');
+      const older = Array.isArray(data.messages) ? data.messages : [];
+      setHasMoreHistory(Boolean(data.hasMore));
+      setOldestCursor(typeof data.oldestCursor === 'string' ? data.oldestCursor : null);
+      if (older.length > 0) {
+        skipAutoScrollRef.current = true;
+        setThreadMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const uniqueOlder = older.filter((m) => !existingIds.has(m.id));
+          return uniqueOlder.length > 0 ? [...uniqueOlder, ...prev] : prev;
+        });
+        window.requestAnimationFrame(() => {
+          const target = threadScrollRef.current;
+          if (target) {
+            const delta = target.scrollHeight - prevScrollHeight;
+            target.scrollTop += Math.max(0, delta);
+          }
+        });
+      }
+    } catch (err) {
+      setThreadError(err instanceof Error ? err.message : 'Could not load earlier messages.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [activeThreadId, currentUser, loadingOlder, oldestCursor]);
+
   // Sync active thread messages on open (hydrate cache in 0ms) + 4s visible-tab delta polling
   useEffect(() => {
     if (!activeThreadId || !currentUser) return;
@@ -466,6 +545,13 @@ export function YardTab({
     lastMessageIsoRef.current = newestCached?.createdAt ?? null;
     setThreadMessages(cached);
     setPeerReaders([]);
+    setTypingUsers([]);
+    setHasMoreHistory(false);
+    setOldestCursor(null);
+    setEditingMessage(null);
+    setConfirmDeleteMsgId(null);
+    setThreadMenuOpen(false);
+    setConfirmLeaveGroup(false);
     setThreadError('');
     setReactionPickerFor(null);
     void fetchThreadMessages(activeThreadId, false, cached.length > 0);
@@ -509,15 +595,19 @@ export function YardTab({
   }, [stopAndReleaseMic]);
 
   useEffect(() => {
-    if (!filterMenuOpen) return;
+    if (!filterMenuOpen && !threadMenuOpen) return;
     const handleOutside = (event: MouseEvent) => {
       if (filterMenuRef.current && !filterMenuRef.current.contains(event.target as Node)) {
         setFilterMenuOpen(false);
       }
+      if (threadMenuRef.current && !threadMenuRef.current.contains(event.target as Node)) {
+        setThreadMenuOpen(false);
+        setConfirmLeaveGroup(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
-  }, [filterMenuOpen]);
+  }, [filterMenuOpen, threadMenuOpen]);
 
   const fetchTrending = useCallback(async () => {
     try {
@@ -713,12 +803,59 @@ export function YardTab({
     return list;
   }, [currentUser?.profile?.nickname, posts]);
 
+  const pingTyping = useCallback(
+    (conversationId: string) => {
+      if (!currentUser) return;
+      const now = Date.now();
+      if (now - lastTypingPingRef.current < 3000) return;
+      lastTypingPingRef.current = now;
+      void fetch(`/api/yard/conversations/${conversationId}/typing`, {
+        method: 'POST',
+      }).catch(() => null);
+    },
+    [currentUser]
+  );
+
   const sendThreadMessage = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!activeThreadId || !threadDraft.trim() || sendingMessage) return;
     if (!onRequireAuth('Sign in with Google to send messages.')) return;
 
     const text = threadDraft.trim();
+
+    // Edit existing message mode
+    if (editingMessage) {
+      setSendingMessage(true);
+      setThreadError('');
+      try {
+        const res = await fetch(
+          `/api/yard/conversations/${activeThreadId}/messages/${editingMessage.id}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content: text }),
+          }
+        );
+        const data = (await res.json()) as { message?: ThreadBubble; error?: string };
+        if (!res.ok || !data.message) {
+          throw new Error(data.error ?? 'Could not update message.');
+        }
+        const updated = data.message;
+        setThreadMessages((prev) => {
+          const next = prev.map((m) => (m.id === updated.id ? { ...m, ...updated, edited: true } : m));
+          if (currentUser) writeCachedThread(currentUser.id, activeThreadId, next);
+          return next;
+        });
+        setEditingMessage(null);
+        setThreadDraft('');
+      } catch (err) {
+        setThreadError(err instanceof Error ? err.message : 'Could not update message.');
+      } finally {
+        setSendingMessage(false);
+      }
+      return;
+    }
+
     const clientMessageId = makeClientMessageId();
     const replySnapshot = replyingTo;
     const nowIso = new Date().toISOString();
@@ -786,6 +923,178 @@ export function YardTab({
       setThreadDraft(text);
     } finally {
       setSendingMessage(false);
+    }
+  };
+
+  const handleDeleteThreadMessage = async (messageId: string) => {
+    if (!activeThreadId || !currentUser) return;
+    setConfirmDeleteMsgId(null);
+    setThreadError('');
+    try {
+      const res = await fetch(
+        `/api/yard/conversations/${activeThreadId}/messages/${messageId}`,
+        { method: 'DELETE' }
+      );
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not delete message.');
+      setThreadMessages((prev) => {
+        const next = prev.filter((m) => m.id !== messageId);
+        writeCachedThread(currentUser.id, activeThreadId, next);
+        return next;
+      });
+      if (editingMessage?.id === messageId) {
+        setEditingMessage(null);
+        setThreadDraft('');
+      }
+      if (replyingTo?.id === messageId) setReplyingTo(null);
+    } catch (err) {
+      setThreadError(err instanceof Error ? err.message : 'Could not delete message.');
+    }
+  };
+
+  const handleSelectChatPhoto = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !activeThreadId || uploadingChatPhoto) return;
+    if (!onRequireAuth('Sign in with Google to share photos in chat.')) return;
+
+    setUploadingChatPhoto(true);
+    setThreadError('');
+    try {
+      const compressed = await compressYardImage(file);
+      const formData = new FormData();
+      formData.append('image', compressed.file);
+      formData.append('clientMessageId', makeClientMessageId());
+      if (replyingTo) {
+        formData.append('replyToId', replyingTo.id);
+      }
+
+      const res = await fetch(`/api/yard/conversations/${activeThreadId}/image`, {
+        method: 'POST',
+        body: formData,
+      });
+      const data = (await res.json()) as { message?: ThreadBubble; error?: string };
+      if (!res.ok || !data.message) {
+        throw new Error(data.error ?? 'Could not send photo.');
+      }
+      const confirmed = data.message;
+      isNearBottomRef.current = true;
+      setReplyingTo(null);
+      lastMessageIsoRef.current = confirmed.createdAt;
+      setThreadMessages((prev) => {
+        const next = [...prev, confirmed];
+        if (currentUser) writeCachedThread(currentUser.id, activeThreadId, next);
+        return next;
+      });
+      setConversations((prev) => {
+        const next = prev
+          .map((item) =>
+            item.id === activeThreadId
+              ? {
+                  ...item,
+                  preview: 'You: Photo',
+                  time: confirmed.time,
+                  updatedAt: confirmed.createdAt,
+                }
+              : item
+          )
+          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+        if (currentUser) writeCachedInbox(currentUser.id, next);
+        return next;
+      });
+    } catch (err) {
+      setThreadError(err instanceof Error ? err.message : 'Photo upload failed.');
+    } finally {
+      setUploadingChatPhoto(false);
+    }
+  };
+
+  const handleThreadSetting = async (action: 'mute' | 'unmute' | 'leave') => {
+    if (!activeThreadId || !currentUser || updatingThreadSetting) return;
+    setUpdatingThreadSetting(true);
+    setThreadError('');
+    try {
+      const res = await fetch(`/api/yard/conversations/${activeThreadId}/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as { ok?: boolean; muted?: boolean; left?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not update chat settings.');
+
+      setThreadMenuOpen(false);
+      setConfirmLeaveGroup(false);
+
+      if (action === 'leave') {
+        const removedId = activeThreadId;
+        setActiveThreadId(null);
+        setThreadMessages([]);
+        setConversations((prev) => {
+          const next = prev.filter((item) => item.id !== removedId);
+          writeCachedInbox(currentUser.id, next);
+          onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
+          return next;
+        });
+        return;
+      }
+
+      const nextMuted = action === 'mute';
+      setConversations((prev) => {
+        const next = prev.map((item) =>
+          item.id === activeThreadId ? { ...item, muted: nextMuted } : item
+        );
+        writeCachedInbox(currentUser.id, next);
+        return next;
+      });
+    } catch (err) {
+      setThreadError(err instanceof Error ? err.message : 'Could not update chat settings.');
+    } finally {
+      setUpdatingThreadSetting(false);
+    }
+  };
+
+  const handleSavePostEdit = async (postId: string) => {
+    const clean = editingPostText.trim();
+    if (!clean || savingPostEdit) return;
+    setSavingPostEdit(true);
+    setPostActionError('');
+    try {
+      const res = await fetch(`/api/yard/${postId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+      });
+      const data = (await res.json()) as { ok?: boolean; text?: string; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not edit post.');
+      const nextText = typeof data.text === 'string' ? data.text : clean;
+      setPosts((prev) => {
+        const next = prev.map((p) => (p.id === postId ? { ...p, text: nextText } : p));
+        onMessagesSynced(next);
+        return next;
+      });
+      setEditingPostId(null);
+      setEditingPostText('');
+    } catch (err) {
+      setPostActionError(err instanceof Error ? err.message : 'Could not edit post.');
+    } finally {
+      setSavingPostEdit(false);
+    }
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    setConfirmDeletePostId(null);
+    setPostActionError('');
+    try {
+      const res = await fetch(`/api/yard/${postId}`, { method: 'DELETE' });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not delete post.');
+      setPosts((prev) => {
+        const next = prev.filter((p) => p.id !== postId);
+        onMessagesSynced(next);
+        return next;
+      });
+    } catch (err) {
+      setPostActionError(err instanceof Error ? err.message : 'Could not delete post.');
     }
   };
 
@@ -1080,13 +1389,17 @@ export function YardTab({
 
   const startReplyTo = useCallback((bubble: ThreadBubble) => {
     if (bubble.pending) return;
+    setEditingMessage(null);
     setReplyingTo({
       id: bubble.id,
       author: bubble.sender === 'me' ? 'You' : bubble.author,
       text: bubble.isVoice
         ? `Voice note (${formatDuration(bubble.voiceSeconds ?? 1)})`
-        : bubble.text.slice(0, 120),
+        : bubble.isImage
+          ? 'Photo'
+          : bubble.text.slice(0, 120),
       isVoice: bubble.isVoice,
+      isImage: bubble.isImage,
     });
     window.requestAnimationFrame(() => composerInputRef.current?.focus());
   }, []);
@@ -1142,6 +1455,11 @@ export function YardTab({
       setNewWhileScrolledCount(0);
       const raf = window.requestAnimationFrame(() => scrollToThreadBottom('auto'));
       return () => window.cancelAnimationFrame(raf);
+    }
+
+    if (skipAutoScrollRef.current) {
+      skipAutoScrollRef.current = false;
+      return;
     }
 
     if (addedCount > 0) {
@@ -1293,15 +1611,94 @@ export function YardTab({
             </div>
           )}
 
-          <span
-            className={`inline-flex h-7 shrink-0 items-center rounded-full border px-3 text-[11.5px] font-semibold leading-none ${
-              isVioletThread
-                ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-            }`}
-          >
-            {activeThread.kind === 'group' ? 'Group' : 'Direct'}
-          </span>
+          <div ref={threadMenuRef} className="relative flex shrink-0 items-center gap-1.5">
+            {activeThread.muted && (
+              <BellOff
+                aria-label="Muted conversation"
+                className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                strokeWidth={2.2}
+              />
+            )}
+            <button
+              type="button"
+              aria-label="Chat options"
+              aria-expanded={threadMenuOpen}
+              onClick={() => {
+                setConfirmLeaveGroup(false);
+                setThreadMenuOpen((open) => !open);
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-primary)] hover:opacity-90"
+            >
+              <MoreVertical className="h-4 w-4" strokeWidth={2.2} />
+            </button>
+
+            {threadMenuOpen && (
+              <div
+                role="menu"
+                className="jotta-dropdown-in absolute right-0 top-[calc(100%+6px)] z-40 w-48 overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={updatingThreadSetting}
+                  onClick={() => void handleThreadSetting(activeThread.muted ? 'unmute' : 'mute')}
+                  className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-sub)] disabled:opacity-50"
+                >
+                  {activeThread.muted ? (
+                    <>
+                      <Bell className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+                      <span>Unmute chat</span>
+                    </>
+                  ) : (
+                    <>
+                      <BellOff className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={2.2} />
+                      <span>Mute chat</span>
+                    </>
+                  )}
+                </button>
+
+                {activeThread.kind === 'group' && (
+                  <>
+                    <div className="my-1 border-t border-[var(--border-hairline)]" />
+                    {confirmLeaveGroup ? (
+                      <div className="space-y-1.5 px-3 py-1.5">
+                        <p className="text-[11px] font-semibold text-rose-500">
+                          Leave this study room?
+                        </p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={updatingThreadSetting}
+                            onClick={() => void handleThreadSetting('leave')}
+                            className="flex-1 rounded-lg bg-rose-500 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+                          >
+                            Leave
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmLeaveGroup(false)}
+                            className="flex-1 rounded-lg bg-[var(--bg-surface-sub)] py-1.5 text-[11px] font-semibold text-[var(--text-secondary)]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => setConfirmLeaveGroup(true)}
+                        className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-semibold text-rose-500 hover:bg-rose-500/10"
+                      >
+                        <LogOut className="h-4 w-4" strokeWidth={2.2} />
+                        <span>Leave group</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Optional Pinned Study Bar for Groups */}
@@ -1322,6 +1719,26 @@ export function YardTab({
           className="flex-1 min-h-0 space-y-3.5 overflow-y-auto overscroll-y-contain px-3.5 pb-4 pt-4"
           style={{ WebkitOverflowScrolling: 'touch', overflowAnchor: 'auto' }}
         >
+          {hasMoreHistory && threadMessages.length > 0 && (
+            <div className="flex justify-center pb-1">
+              <button
+                type="button"
+                disabled={loadingOlder}
+                onClick={() => void loadOlderMessages()}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[11.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60"
+              >
+                {loadingOlder ? (
+                  <>
+                    <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--accent-cyan)]" />
+                    Loading earlier…
+                  </>
+                ) : (
+                  'Load earlier messages'
+                )}
+              </button>
+            </div>
+          )}
+
           {threadLoading && threadMessages.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--text-secondary)]">
               <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
@@ -1333,7 +1750,7 @@ export function YardTab({
                 No messages yet
               </p>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Say hello or send a quick voice note to start the conversation.
+                Say hello, share a photo, or send a quick voice note to start.
               </p>
             </div>
           ) : (
@@ -1453,15 +1870,31 @@ export function YardTab({
                           activeId={playingVoiceId}
                           onActiveChange={setPlayingVoiceId}
                         />
+                      ) : bubble.isImage && bubble.imageUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxUrl(bubble.imageUrl!)}
+                          className="block overflow-hidden rounded-xl border border-white/15"
+                        >
+                          <img
+                            src={bubble.imageUrl}
+                            alt={`Photo from ${bubble.author}`}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
+                            className="max-h-60 w-full max-w-[230px] rounded-xl object-cover"
+                          />
+                        </button>
                       ) : (
                         <p className="whitespace-pre-wrap break-words">{bubble.text}</p>
                       )}
 
                       <div
-                        className={`mt-1.5 flex items-center justify-end gap-1 text-[11px] tabular-nums ${
+                        className={`mt-1.5 flex items-center justify-end gap-1.5 text-[11px] tabular-nums ${
                           isMe ? 'opacity-85' : 'text-[var(--text-secondary)]'
                         }`}
                       >
+                        {bubble.edited && <span className="italic opacity-80">edited</span>}
                         <span>{bubble.pending ? 'Sending…' : bubble.time}</span>
                       </div>
                     </div>
@@ -1564,6 +1997,51 @@ export function YardTab({
                         >
                           + React
                         </button>
+                        {isMe && !bubble.isVoice && !bubble.isImage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplyingTo(null);
+                              setConfirmDeleteMsgId(null);
+                              setEditingMessage({ id: bubble.id, text: bubble.text });
+                              setThreadDraft(bubble.text);
+                              window.requestAnimationFrame(() => composerInputRef.current?.focus());
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-[var(--accent-cyan)]"
+                          >
+                            <Pencil className="h-2.5 w-2.5" strokeWidth={2.2} />
+                            Edit
+                          </button>
+                        )}
+                        {(isMe || currentUser?.role === 'ADMIN') && (
+                          confirmDeleteMsgId === bubble.id ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-bold">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteThreadMessage(bubble.id)}
+                                className="text-rose-500"
+                              >
+                                Delete?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteMsgId(null)}
+                                className="text-[var(--text-muted)]"
+                              >
+                                No
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label="Delete message"
+                              onClick={() => setConfirmDeleteMsgId(bubble.id)}
+                              className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-rose-500"
+                            >
+                              <Trash2 className="h-2.5 w-2.5" strokeWidth={2.2} />
+                            </button>
+                          )
+                        )}
                       </>
                     )}
                   </div>
@@ -1605,13 +2083,53 @@ export function YardTab({
 
         {/* Bottom Composer Bar (in normal flex column so it never fights scrolling) */}
         <div className="shrink-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 jotta-sheen-surface">
+          <input
+            ref={chatPhotoInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => void handleSelectChatPhoto(e)}
+            className="hidden"
+          />
+
+          {typingUsers.length > 0 && (
+            <p className="mb-1.5 px-1 text-[11px] font-semibold text-[var(--accent-cyan)]">
+              {typingUsers.length === 1
+                ? `@${typingUsers[0]} is typing…`
+                : `${typingUsers.slice(0, 2).map((n) => `@${n}`).join(', ')} are typing…`}
+            </p>
+          )}
+
           {threadError && (
             <p role="alert" className="mb-1.5 px-1 text-[11px] font-semibold text-rose-500">
               {threadError}
             </p>
           )}
 
-          {replyingTo && (
+          {editingMessage && (
+            <div className="mb-2 flex items-center gap-2 rounded-xl border-l-[3px] border-[var(--accent-violet)] bg-[var(--bg-surface-sub)] px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[10.5px] font-bold text-[var(--accent-violet)]">
+                  Editing message
+                </p>
+                <p className="truncate text-[11.5px] text-[var(--text-secondary)]">
+                  {editingMessage.text}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cancel edit"
+                onClick={() => {
+                  setEditingMessage(null);
+                  setThreadDraft('');
+                }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {replyingTo && !editingMessage && (
             <div className="mb-2 flex items-center gap-2 rounded-xl border-l-[3px] border-[var(--accent-cyan)] bg-[var(--bg-surface-sub)] px-3 py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[10.5px] font-bold text-[var(--accent-cyan)]">
@@ -1661,42 +2179,78 @@ export function YardTab({
               </button>
             </div>
           ) : (
-            <form onSubmit={(e) => void sendThreadMessage(e)} className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={uploadingVoice}
-                aria-label="Record voice note"
-                onClick={() => void startVoiceRecording()}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95 disabled:opacity-50"
-              >
-                {uploadingVoice ? (
-                  <LoaderCircle className="h-[18px] w-[18px] animate-spin text-[var(--accent-cyan)]" />
-                ) : (
-                  <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
-                )}
-              </button>
+            <form onSubmit={(e) => void sendThreadMessage(e)} className="flex items-center gap-2">
+              {!editingMessage && (
+                <>
+                  <button
+                    type="button"
+                    disabled={uploadingVoice || uploadingChatPhoto}
+                    aria-label="Send photo"
+                    onClick={() => chatPhotoInputRef.current?.click()}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95 disabled:opacity-50"
+                  >
+                    {uploadingChatPhoto ? (
+                      <LoaderCircle className="h-[18px] w-[18px] animate-spin text-[var(--accent-cyan)]" />
+                    ) : (
+                      <ImageIcon className="h-[18px] w-[18px]" strokeWidth={2} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploadingVoice || uploadingChatPhoto}
+                    aria-label="Record voice note"
+                    onClick={() => void startVoiceRecording()}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95 disabled:opacity-50"
+                  >
+                    {uploadingVoice ? (
+                      <LoaderCircle className="h-[18px] w-[18px] animate-spin text-[var(--accent-cyan)]" />
+                    ) : (
+                      <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
+                    )}
+                  </button>
+                </>
+              )}
 
               <input
                 ref={composerInputRef}
                 type="text"
                 value={threadDraft}
-                onChange={(e) => setThreadDraft(e.target.value)}
-                placeholder={uploadingVoice ? 'Sending voice note…' : replyingTo ? 'Write a reply…' : 'Message The Yard...'}
+                onChange={(e) => {
+                  setThreadDraft(e.target.value);
+                  if (!editingMessage && e.target.value.trim()) {
+                    pingTyping(activeThread.id);
+                  }
+                }}
+                placeholder={
+                  uploadingChatPhoto
+                    ? 'Checking & sending photo…'
+                    : uploadingVoice
+                      ? 'Sending voice note…'
+                      : editingMessage
+                        ? 'Edit your message…'
+                        : replyingTo
+                          ? 'Write a reply…'
+                          : 'Message The Yard...'
+                }
                 className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[16px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none sm:text-[14px]"
               />
 
               <button
                 type="submit"
-                disabled={sendingMessage || uploadingVoice || !threadDraft.trim()}
-                aria-label="Send message"
+                disabled={sendingMessage || uploadingVoice || uploadingChatPhoto || !threadDraft.trim()}
+                aria-label={editingMessage ? 'Save edit' : 'Send message'}
                 className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-55 ${
                   threadDraft.trim()
-                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    ? editingMessage
+                      ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
+                      : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
                     : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                 }`}
               >
                 {sendingMessage ? (
                   <LoaderCircle className="h-[18px] w-[18px] animate-spin" />
+                ) : editingMessage ? (
+                  <Check className="h-[18px] w-[18px]" strokeWidth={2.5} />
                 ) : (
                   <Send className="h-[18px] w-[18px]" strokeWidth={2.2} />
                 )}
@@ -2122,6 +2676,13 @@ export function YardTab({
                         <p className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
                           {item.name}
                         </p>
+                        {item.muted && (
+                          <BellOff
+                            aria-label="Muted"
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                            strokeWidth={2.2}
+                          />
+                        )}
                         {item.kind === 'group' && (
                           <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] px-2 text-[10.5px] font-semibold leading-none text-[var(--accent-violet)]">
                             Group
@@ -2281,7 +2842,21 @@ export function YardTab({
           </div>
 
           <div className="space-y-3">
-            {filteredPosts.map((post) => (
+            {postActionError && (
+              <p role="alert" className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-500">
+                {postActionError}
+              </p>
+            )}
+            {filteredPosts.map((post) => {
+              const isPostAuthor =
+                Boolean(post.isMine) ||
+                Boolean(
+                  currentUser?.profile?.nickname &&
+                    currentUser.profile.nickname.toLowerCase() === post.nickname.toLowerCase()
+                );
+              const canDeletePost = Boolean(post.canDelete) || isPostAuthor || currentUser?.role === 'ADMIN';
+              const isEditingThis = editingPostId === post.id;
+              return (
               <article
                 key={post.id}
                 className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
@@ -2301,10 +2876,7 @@ export function YardTab({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {!(
-                      currentUser?.profile?.nickname &&
-                      currentUser.profile.nickname.toLowerCase() === post.nickname.toLowerCase()
-                    ) && (
+                    {!isPostAuthor && (
                       <button
                         type="button"
                         onClick={() =>
@@ -2329,9 +2901,41 @@ export function YardTab({
                   </div>
                 </div>
 
-                <p className="mt-2.5 whitespace-pre-wrap text-[14px] leading-relaxed text-[var(--text-primary)]">
-                  {post.text}
-                </p>
+                {isEditingThis ? (
+                  <div className="mt-2.5 space-y-2">
+                    <textarea
+                      rows={3}
+                      value={editingPostText}
+                      onChange={(e) => setEditingPostText(e.target.value)}
+                      className="w-full resize-none rounded-xl border border-[var(--accent-violet)] bg-[var(--bg-surface-sub)] p-2.5 text-sm text-[var(--text-primary)] focus:outline-none"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPostId(null);
+                          setEditingPostText('');
+                          setPostActionError('');
+                        }}
+                        className="rounded-full px-3 py-1 text-xs font-semibold text-[var(--text-secondary)]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingPostEdit || !editingPostText.trim()}
+                        onClick={() => void handleSavePostEdit(post.id)}
+                        className="jotta-btn-cyan inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-bold disabled:opacity-50"
+                      >
+                        {savingPostEdit ? <LoaderCircle className="h-3 w-3 animate-spin" /> : 'Save'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 whitespace-pre-wrap text-[14px] leading-relaxed text-[var(--text-primary)]">
+                    {post.text}
+                  </p>
+                )}
 
                 {post.imageUrl && (
                   <button
@@ -2343,12 +2947,14 @@ export function YardTab({
                       src={post.imageUrl}
                       alt={`Campus photo by @${post.nickname}`}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       className="max-h-64 w-full object-cover"
                     />
                   </button>
                 )}
 
-                <div className="mt-3 flex items-center gap-5 border-t border-[var(--border-hairline)] pt-2 text-xs">
+                <div className="mt-3 flex items-center gap-4 border-t border-[var(--border-hairline)] pt-2 text-xs">
                   <button
                     type="button"
                     onClick={() => onLike(post.id)}
@@ -2378,17 +2984,66 @@ export function YardTab({
                       <Share2 className="h-4 w-4" />
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void onReport(post.id)}
-                    aria-label="Report post"
-                    className="ml-auto flex h-9 w-9 items-center justify-center text-[var(--text-muted)]"
-                  >
-                    <Flag className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="ml-auto flex items-center gap-1">
+                    {isPostAuthor && !isEditingThis && (
+                      <button
+                        type="button"
+                        aria-label="Edit post"
+                        onClick={() => {
+                          setConfirmDeletePostId(null);
+                          setPostActionError('');
+                          setEditingPostId(post.id);
+                          setEditingPostText(post.text);
+                        }}
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--accent-cyan)]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {canDeletePost && (
+                      confirmDeletePostId === post.id ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-1 text-[10.5px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeletePost(post.id)}
+                            className="text-rose-500"
+                          >
+                            Delete?
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePostId(null)}
+                            className="text-[var(--text-muted)]"
+                          >
+                            No
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="Delete post"
+                          onClick={() => setConfirmDeletePostId(post.id)}
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-rose-500"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )
+                    )}
+                    {!isPostAuthor && (
+                      <button
+                        type="button"
+                        onClick={() => void onReport(post.id)}
+                        aria-label="Report post"
+                        className="flex h-8 w-8 items-center justify-center text-[var(--text-muted)]"
+                      >
+                        <Flag className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -2414,6 +3069,7 @@ export function YardTab({
             <img
               src={lightboxUrl}
               alt="Expanded campus photo"
+              decoding="async"
               className="max-h-full max-w-full rounded-xl object-contain"
             />
           </div>

@@ -9,6 +9,7 @@ export interface StorageRef {
 }
 
 const EXT_PREFIX = 'ext://';
+const STORAGE_FETCH_TIMEOUT_MS = 8000;
 
 export function isExternalPointer(value: string | null | undefined): boolean {
   return typeof value === 'string' && value.startsWith(EXT_PREFIX);
@@ -41,25 +42,89 @@ export function decodeStoragePointer(value: string | null | undefined): StorageR
   }
 }
 
-export function getActiveStorageBackend(): StorageBackend {
-  if (
+export type MediaKind = 'image' | 'audio';
+
+export function hasS3Config(): boolean {
+  return Boolean(
     process.env.S3_BUCKET?.trim() &&
-    process.env.S3_ACCESS_KEY_ID?.trim() &&
-    process.env.S3_SECRET_ACCESS_KEY?.trim()
-  ) {
-    return 's3';
-  }
-  if (process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
-    return 'vercel_blob';
-  }
-  if (
+      process.env.S3_ACCESS_KEY_ID?.trim() &&
+      process.env.S3_SECRET_ACCESS_KEY?.trim()
+  );
+}
+
+export function hasBlobConfig(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
+}
+
+export function hasCloudinaryConfig(): boolean {
+  return Boolean(
     process.env.CLOUDINARY_CLOUD_NAME?.trim() &&
-    process.env.CLOUDINARY_API_KEY?.trim() &&
-    process.env.CLOUDINARY_API_SECRET?.trim()
-  ) {
-    return 'cloudinary';
+      process.env.CLOUDINARY_API_KEY?.trim() &&
+      process.env.CLOUDINARY_API_SECRET?.trim()
+  );
+}
+
+function getPreferredExternalBackends(kind: MediaKind): Array<Exclude<StorageBackend, 'inline'>> {
+  const order: Array<Exclude<StorageBackend, 'inline'>> =
+    kind === 'image'
+      ? ['cloudinary', 'vercel_blob', 's3']
+      : ['vercel_blob', 's3', 'cloudinary'];
+
+  return order.filter((backend) => {
+    if (backend === 's3') return hasS3Config();
+    if (backend === 'vercel_blob') return hasBlobConfig();
+    return hasCloudinaryConfig();
+  });
+}
+
+export function resolveStorageBackend(kind: MediaKind): StorageBackend {
+  const available = getPreferredExternalBackends(kind);
+  return available[0] ?? 'inline';
+}
+
+export function getActiveStorageBackend(): StorageBackend {
+  return resolveStorageBackend('audio') !== 'inline'
+    ? resolveStorageBackend('audio')
+    : resolveStorageBackend('image');
+}
+
+export function getStorageRoutingSummary(): {
+  images: StorageBackend;
+  audio: StorageBackend;
+  configured: { s3: boolean; vercelBlob: boolean; cloudinary: boolean };
+} {
+  return {
+    images: resolveStorageBackend('image'),
+    audio: resolveStorageBackend('audio'),
+    configured: {
+      s3: hasS3Config(),
+      vercelBlob: hasBlobConfig(),
+      cloudinary: hasCloudinaryConfig(),
+    },
+  };
+}
+
+export function optimizeCloudinaryImageUrl(url: string): string {
+  const marker = '/image/upload/';
+  if (!url.startsWith('https://res.cloudinary.com/') || !url.includes(marker)) {
+    return url;
   }
-  return 'inline';
+  if (url.includes('/image/upload/f_auto,q_auto')) {
+    return url;
+  }
+  return url.replace(marker, `${marker}f_auto,q_auto/`);
+}
+
+export function getPublicMediaRedirectUrl(
+  storedValue: string,
+  kind: MediaKind = 'image'
+): string | null {
+  const ref = decodeStoragePointer(storedValue);
+  if (!ref?.url || !ref.url.startsWith('https://')) return null;
+  if (kind === 'image' && ref.backend === 'cloudinary') {
+    return optimizeCloudinaryImageUrl(ref.url);
+  }
+  return ref.url;
 }
 
 function sha256Hex(data: Buffer | string): string {
@@ -186,8 +251,14 @@ export async function uploadObjectBytes(params: {
   mimeType: string;
   bytes: Buffer;
 }): Promise<{ storedValue: string; backend: StorageBackend }> {
-  const backend = getActiveStorageBackend();
-  if (backend === 'inline') {
+  const kind: MediaKind =
+    params.mimeType.startsWith('audio/') ||
+    params.folder === 'yard-voice' ||
+    params.folder === 'tts-audio'
+      ? 'audio'
+      : 'image';
+  const candidates = getPreferredExternalBackends(kind);
+  if (candidates.length === 0) {
     return { storedValue: params.bytes.toString('base64'), backend: 'inline' };
   }
 
@@ -212,85 +283,98 @@ export async function uploadObjectBytes(params: {
     `${params.folder}/${params.filename ? `${params.filename}` : `${Date.now()}-${randomUUID()}.${ext}`}`
   );
 
-  if (backend === 's3') {
-    const signed = signS3Request({
-      method: 'PUT',
-      objectKey,
-      payload: params.bytes,
-      contentType: params.mimeType,
-    });
-    const res = await fetch(signed.url, {
-      method: 'PUT',
-      headers: signed.headers,
-      body: new Uint8Array(params.bytes),
-    });
-    if (!res.ok) {
-      throw new Error(`S3/R2 upload failed (${res.status})`);
+  let lastError: unknown = null;
+  for (const backend of candidates) {
+    try {
+      if (backend === 's3') {
+        const signed = signS3Request({
+          method: 'PUT',
+          objectKey,
+          payload: params.bytes,
+          contentType: params.mimeType,
+        });
+        const res = await fetch(signed.url, {
+          method: 'PUT',
+          headers: signed.headers,
+          body: new Uint8Array(params.bytes),
+          signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          throw new Error(`S3/R2 upload failed (${res.status})`);
+        }
+        const base = process.env.S3_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+        const ref: StorageRef = {
+          backend: 's3',
+          key: objectKey,
+          ...(base ? { url: `${base}/${objectKey}` } : {}),
+        };
+        return { storedValue: encodeStoragePointer(ref), backend: 's3' };
+      }
+
+      if (backend === 'vercel_blob') {
+        const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
+        const res = await fetch(`https://blob.vercel-storage.com/${objectKey}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': params.mimeType,
+            'x-api-version': '7',
+            'x-content-type': params.mimeType,
+          },
+          body: new Uint8Array(params.bytes),
+          signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          throw new Error(`Vercel Blob upload failed (${res.status})`);
+        }
+        const json = (await res.json()) as { url?: string; pathname?: string };
+        const ref: StorageRef = {
+          backend: 'vercel_blob',
+          key: json.pathname || objectKey,
+          ...(typeof json.url === 'string' ? { url: json.url } : {}),
+        };
+        return { storedValue: encodeStoragePointer(ref), backend: 'vercel_blob' };
+      }
+
+      // Cloudinary signed upload
+      const cloudName = process.env.CLOUDINARY_CLOUD_NAME!.trim();
+      const apiKey = process.env.CLOUDINARY_API_KEY!.trim();
+      const apiSecret = process.env.CLOUDINARY_API_SECRET!.trim();
+      const timestamp = Math.floor(Date.now() / 1000);
+      const publicId = objectKey.replace(/\.[^.]+$/, '');
+      const resourceType = params.mimeType.startsWith('audio/') ? 'video' : 'image';
+      const toSign = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+      const signature = createHash('sha1').update(toSign).digest('hex');
+
+      const form = new FormData();
+      form.set('file', `data:${params.mimeType};base64,${params.bytes.toString('base64')}`);
+      form.set('public_id', publicId);
+      form.set('timestamp', String(timestamp));
+      form.set('api_key', apiKey);
+      form.set('signature', signature);
+
+      const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        throw new Error(`Cloudinary upload failed (${res.status})`);
+      }
+      const json = (await res.json()) as { secure_url?: string; public_id?: string };
+      const ref: StorageRef = {
+        backend: 'cloudinary',
+        key: `${resourceType}:${json.public_id || publicId}`,
+        ...(typeof json.secure_url === 'string' ? { url: json.secure_url } : {}),
+      };
+      return { storedValue: encodeStoragePointer(ref), backend: 'cloudinary' };
+    } catch (err) {
+      lastError = err;
+      console.warn(`Storage backend "${backend}" upload failed, trying fallback:`, err);
     }
-    const base = process.env.S3_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
-    const ref: StorageRef = {
-      backend: 's3',
-      key: objectKey,
-      ...(base ? { url: `${base}/${objectKey}` } : {}),
-    };
-    return { storedValue: encodeStoragePointer(ref), backend: 's3' };
   }
 
-  if (backend === 'vercel_blob') {
-    const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
-    const res = await fetch(`https://blob.vercel-storage.com/${objectKey}`, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': params.mimeType,
-        'x-api-version': '7',
-        'x-content-type': params.mimeType,
-      },
-      body: new Uint8Array(params.bytes),
-    });
-    if (!res.ok) {
-      throw new Error(`Vercel Blob upload failed (${res.status})`);
-    }
-    const json = (await res.json()) as { url?: string; pathname?: string };
-    const ref: StorageRef = {
-      backend: 'vercel_blob',
-      key: json.pathname || objectKey,
-      ...(typeof json.url === 'string' ? { url: json.url } : {}),
-    };
-    return { storedValue: encodeStoragePointer(ref), backend: 'vercel_blob' };
-  }
-
-  // Cloudinary signed upload
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME!.trim();
-  const apiKey = process.env.CLOUDINARY_API_KEY!.trim();
-  const apiSecret = process.env.CLOUDINARY_API_SECRET!.trim();
-  const timestamp = Math.floor(Date.now() / 1000);
-  const publicId = objectKey.replace(/\.[^.]+$/, '');
-  const resourceType = params.mimeType.startsWith('audio/') ? 'video' : 'image';
-  const toSign = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
-  const signature = createHash('sha1').update(toSign).digest('hex');
-
-  const form = new FormData();
-  form.set('file', `data:${params.mimeType};base64,${params.bytes.toString('base64')}`);
-  form.set('public_id', publicId);
-  form.set('timestamp', String(timestamp));
-  form.set('api_key', apiKey);
-  form.set('signature', signature);
-
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`, {
-    method: 'POST',
-    body: form,
-  });
-  if (!res.ok) {
-    throw new Error(`Cloudinary upload failed (${res.status})`);
-  }
-  const json = (await res.json()) as { secure_url?: string; public_id?: string };
-  const ref: StorageRef = {
-    backend: 'cloudinary',
-    key: `${resourceType}:${json.public_id || publicId}`,
-    ...(typeof json.secure_url === 'string' ? { url: json.secure_url } : {}),
-  };
-  return { storedValue: encodeStoragePointer(ref), backend: 'cloudinary' };
+  throw lastError instanceof Error ? lastError : new Error('All configured storage backends failed.');
 }
 
 export async function readStoredMediaBytes(storedValue: string): Promise<Buffer | null> {
@@ -301,23 +385,27 @@ export async function readStoredMediaBytes(storedValue: string): Promise<Buffer 
 
   if (ref.backend === 's3') {
     if (ref.url) {
-      const direct = await fetch(ref.url);
-      if (direct.ok) return Buffer.from(await direct.arrayBuffer());
+      const direct = await fetch(ref.url, { signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS) }).catch(() => null);
+      if (direct?.ok) return Buffer.from(await direct.arrayBuffer());
     }
-    if (getActiveStorageBackend() !== 's3') return null;
+    if (!hasS3Config()) return null;
     const signed = signS3Request({
       method: 'GET',
       objectKey: ref.key,
       payload: '',
     });
-    const res = await fetch(signed.url, { method: 'GET', headers: signed.headers });
-    if (!res.ok) return null;
+    const res = await fetch(signed.url, {
+      method: 'GET',
+      headers: signed.headers,
+      signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS),
+    }).catch(() => null);
+    if (!res?.ok) return null;
     return Buffer.from(await res.arrayBuffer());
   }
 
   if (ref.url) {
-    const res = await fetch(ref.url);
-    if (!res.ok) return null;
+    const res = await fetch(ref.url, { signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS) }).catch(() => null);
+    if (!res?.ok) return null;
     return Buffer.from(await res.arrayBuffer());
   }
 
@@ -329,13 +417,17 @@ export async function deleteStoredMediaObject(storedValue: string): Promise<bool
   if (!ref) return true; // inline row will be deleted from DB directly
 
   try {
-    if (ref.backend === 's3' && getActiveStorageBackend() === 's3') {
+    if (ref.backend === 's3' && hasS3Config()) {
       const signed = signS3Request({
         method: 'DELETE',
         objectKey: ref.key,
         payload: '',
       });
-      const res = await fetch(signed.url, { method: 'DELETE', headers: signed.headers });
+      const res = await fetch(signed.url, {
+        method: 'DELETE',
+        headers: signed.headers,
+        signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS),
+      });
       return res.ok || res.status === 404;
     }
 
@@ -348,6 +440,7 @@ export async function deleteStoredMediaObject(storedValue: string): Promise<bool
           'x-api-version': '7',
         },
         body: JSON.stringify({ urls: [ref.url] }),
+        signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS),
       });
       return res.ok;
     }
@@ -378,6 +471,7 @@ export async function deleteStoredMediaObject(storedValue: string): Promise<bool
       const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${type}/destroy`, {
         method: 'POST',
         body: form,
+        signal: AbortSignal.timeout(STORAGE_FETCH_TIMEOUT_MS),
       });
       return res.ok;
     }

@@ -5,11 +5,53 @@ export const MAX_LEVEL_CHANGES_PER_MONTH = 0;
 export const ALLOWED_LEVELS = ['L100', 'L200', 'L300', 'L400'] as const;
 export type AcademicLevelCode = (typeof ALLOWED_LEVELS)[number];
 
-const LINK_OR_PHONE_PATTERN =
-  /(https?:\/\/|www\.|\.com\b|\.ng\b|\.net\b|\.org\b|\.xyz\b|t\.me\/|wa\.me\/|bit\.ly\/|\b(?:\+?234|0)[789]\d{9}\b|\b\d{10,11}\b)/i;
+const LINK_PATTERN =
+  /(https?:\/\/|www\.|\b(?:t|wa|bit|lnkd|is|cutt|rb)\s*\.\s*(?:me|ly|in|gd|gy)\b|\b(?:linktr\.ee|tinyurl\.com|tiny\.cc|shorturl\.at|whatsapp\.com|telegram\.me|chat\.whatsapp)\b|\b[a-z0-9-]+\s*\.\s*(?:com|ng|net|org|xyz|io|ly|gg)\b|\b[a-z0-9-]+\.(?:co|app|me|edu|gov|info|biz)(?:\/|\b))/i;
+
+const CONTIGUOUS_PHONE_PATTERN = /\b(?:\+?234|0)[789]\d{9}\b|\b\d{10,11}\b/;
+
+// Matches spaced/dashed/dotted/parenthesized phone numbers like "080 3123 4567", "0803-123-4567", "+234 803 123 4567"
+const FORMATTED_PHONE_PATTERN =
+  /(?:\+?\s*234[\s.\-()]*[789]\d(?:[\s.\-()]*\d){7,8}|\b0[\s.\-()]*[789][01](?:[\s.\-()]*\d){8}\b|\b\d{3,4}[\s.\-]+\d{3,4}[\s.\-]+\d{3,4}\b)/;
 
 export function hasDisallowedLinkOrPhone(text: string): boolean {
-  return LINK_OR_PHONE_PATTERN.test(text);
+  if (!text) return false;
+  if (LINK_PATTERN.test(text)) return true;
+  if (CONTIGUOUS_PHONE_PATTERN.test(text)) return true;
+  if (FORMATTED_PHONE_PATTERN.test(text)) return true;
+  return false;
+}
+
+const EXACT_PUSH_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+]);
+
+const SUFFIX_PUSH_HOSTS = [
+  '.push.services.mozilla.com',
+  '.push.apple.com',
+  '.notify.windows.com',
+];
+
+export function isAllowedPushEndpoint(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl.length > 512) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host === 'localhost') return false;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.startsWith('[')) return false;
+
+  if (EXACT_PUSH_HOSTS.has(host)) return true;
+  return SUFFIX_PUSH_HOSTS.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);
 }
 
 export function sanitizePlainText(text: string, maxLength: number): string {

@@ -352,6 +352,7 @@ export function HomeFeed({
                 referrerPolicy="no-referrer"
                 className="max-h-64 w-full object-cover"
                 loading="lazy"
+                decoding="async"
               />
             </button>
           )}

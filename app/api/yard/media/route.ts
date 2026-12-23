@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkImageForBannedContactInfo } from '@/lib/imageModeration';
 import { uploadObjectBytes } from '@/lib/objectStorage';
 import { checkAndRecordRateLimit, isMissingSchemaError } from '@/lib/security';
 import {
@@ -65,6 +66,21 @@ export async function POST(req: Request) {
     if (!detectedMime || !ALLOWED_YARD_IMAGE_TYPES.has(detectedMime)) {
       return NextResponse.json(
         { error: 'Invalid image file. Upload a genuine JPEG, PNG, or WebP photo.' },
+        { status: 400 }
+      );
+    }
+
+    const imageModeration = await checkImageForBannedContactInfo({
+      base64: buffer.toString('base64'),
+      mimeType: detectedMime,
+    });
+    if (!imageModeration.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            imageModeration.reason ||
+            'Links, phone numbers, and QR codes are blocked in Yard photos.',
+        },
         { status: 400 }
       );
     }

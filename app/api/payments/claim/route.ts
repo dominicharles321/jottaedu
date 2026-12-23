@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import {
+  PAYMENT_PROOF_PREFIX,
+  PAYMENT_RECEIPT_PREFIX,
+  sanitizeReceiptSessionId,
+  type StoredPaymentProof,
+} from '@/lib/paymentProof';
+import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +18,14 @@ export async function POST(request: Request) {
   const userId = session?.user?.id;
   if (!userId) {
     return NextResponse.json({ error: 'Sign in to claim your transfer.' }, { status: 401 });
+  }
+
+  const rate = await checkAndRecordRateLimit(userId, 'payment_claim', 10, 15 * 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many transfer claim attempts. Please wait a few minutes.' },
+      { status: 429 }
+    );
   }
 
   let input: unknown;
@@ -21,10 +37,30 @@ export async function POST(request: Request) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
-  const reference =
-    'reference' in input && typeof input.reference === 'string' ? input.reference.trim() : '';
+  const body = input as Record<string, unknown>;
+  const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
   if (!/^T[A-HJ-NP-Z2-9]{6}$/.test(reference)) {
     return NextResponse.json({ error: 'Enter a valid transfer reference.' }, { status: 400 });
+  }
+
+  const sessionId = sanitizeReceiptSessionId(body.sessionId);
+  const rawReceiptId =
+    typeof body.receiptMediaId === 'string' ? body.receiptMediaId.trim() : '';
+  let verifiedReceiptMediaId: string | null = null;
+  if (rawReceiptId && /^[a-zA-Z0-9_-]{8,64}$/.test(rawReceiptId)) {
+    const [mediaRow, markerRow] = await Promise.all([
+      db.yardMedia.findUnique({
+        where: { id: rawReceiptId },
+        select: { id: true, userId: true },
+      }),
+      db.systemSetting.findUnique({
+        where: { key: `${PAYMENT_RECEIPT_PREFIX}${rawReceiptId}` },
+        select: { key: true },
+      }),
+    ]);
+    if (mediaRow && mediaRow.userId === userId && markerRow) {
+      verifiedReceiptMediaId = mediaRow.id;
+    }
   }
 
   const now = new Date();
@@ -72,7 +108,27 @@ export async function POST(request: Request) {
         { status: 404 }
       );
     }
-    return NextResponse.json({ payment: result.payment });
+
+    let proof: StoredPaymentProof | null = null;
+    if (sessionId || verifiedReceiptMediaId) {
+      proof = {
+        sessionId,
+        receiptMediaId: verifiedReceiptMediaId,
+        submittedAt: now.toISOString(),
+      };
+      await db.systemSetting.upsert({
+        where: { key: `${PAYMENT_PROOF_PREFIX}${reference}` },
+        create: {
+          key: `${PAYMENT_PROOF_PREFIX}${reference}`,
+          value: proof as unknown as Prisma.InputJsonValue,
+        },
+        update: {
+          value: proof as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+
+    return NextResponse.json({ payment: result.payment, proof });
   } catch (error) {
     console.error('Payment claim failed:', error);
     return NextResponse.json({ error: 'Could not submit your payment for review.' }, { status: 500 });

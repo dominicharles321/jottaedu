@@ -40,8 +40,9 @@ export async function cleanupOrphanedMedia(minAgeHours = 24): Promise<CleanupMed
 
   const candidateIds = candidates.map((m) => m.id);
   const adminKeys = candidateIds.map((id) => `admin_diagram:${id}`);
+  const receiptKeys = candidateIds.map((id) => `payment_receipt:${id}`);
 
-  const [yardMessages, adminMarkers, voiceMessages, topicMatches] = await Promise.all([
+  const [yardMessages, markerRows, voiceMessages, imageMessages, topicMatches] = await Promise.all([
     db.yardMessage
       .findMany({
         where: { mediaId: { in: candidateIds }, isDeleted: false },
@@ -50,13 +51,20 @@ export async function cleanupOrphanedMedia(minAgeHours = 24): Promise<CleanupMed
       .catch(() => []),
     db.systemSetting
       .findMany({
-        where: { key: { in: adminKeys } },
+        where: { key: { in: [...adminKeys, ...receiptKeys] } },
         select: { key: true },
       })
       .catch(() => []),
     db.chatMessage
       .findMany({
         where: { isDeleted: false, content: { contains: '[[voice:' } },
+        select: { content: true },
+        take: 1000,
+      })
+      .catch(() => []),
+    db.chatMessage
+      .findMany({
+        where: { isDeleted: false, content: { contains: '[[image:' } },
         select: { content: true },
         take: 1000,
       })
@@ -74,8 +82,8 @@ export async function cleanupOrphanedMedia(minAgeHours = 24): Promise<CleanupMed
   for (const row of yardMessages) {
     if (typeof row.mediaId === 'string') activeIds.add(row.mediaId);
   }
-  for (const marker of adminMarkers) {
-    const id = marker.key.replace(/^admin_diagram:/, '');
+  for (const marker of markerRows) {
+    const id = marker.key.replace(/^(admin_diagram|payment_receipt):/, '');
     if (id) activeIds.add(id);
   }
   for (const msg of voiceMessages) {
@@ -83,6 +91,15 @@ export async function cleanupOrphanedMedia(minAgeHours = 24): Promise<CleanupMed
     if (matches) {
       for (const token of matches) {
         const id = token.slice(8, -1);
+        if (id) activeIds.add(id);
+      }
+    }
+  }
+  for (const msg of imageMessages) {
+    const matches = msg.content.match(/\[\[image:([a-zA-Z0-9_-]+)\]\]/g);
+    if (matches) {
+      for (const token of matches) {
+        const id = token.slice(8, -2);
         if (id) activeIds.add(id);
       }
     }

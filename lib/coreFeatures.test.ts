@@ -4,7 +4,11 @@ import {
   decodeStoragePointer,
   encodeStoragePointer,
   isExternalPointer,
+  optimizeCloudinaryImageUrl,
+  resolveStorageBackend,
 } from './objectStorage';
+import { parseByteRange } from './httpRange';
+import { parseStoredPaymentProof, sanitizeReceiptSessionId } from './paymentProof';
 import {
   buildTtsCacheKey,
   checkNonPassDailyQuota,
@@ -12,9 +16,24 @@ import {
 } from './ttsCache';
 import { evaluateBlitzEligibility } from './blitzRules';
 import { checkTextModeration, shouldAutoHideByReports } from './moderation';
+import { parseImageModerationVerdict } from './imageModeration';
+import { hasDisallowedLinkOrPhone, isAllowedPushEndpoint } from './security';
 import { buildCourseAssessments } from './reader/assessments';
 import { buildTopicSpeechChunks, stripMarkdownForSpeech } from './reader/speechPages';
-import { encodeVoiceContent, formatReplyPreview } from './yard/chatFormat';
+import {
+  encodeImageContent,
+  encodeVoiceContent,
+  formatMessagePreview,
+  formatReplyPreview,
+  isReservedMediaToken,
+  parseImageContent,
+} from './yard/chatFormat';
+import {
+  decryptChatContent,
+  encryptChatContent,
+  isEncryptedChatContent,
+} from './yard/chatCrypto';
+import { clearUserTyping, getActiveTypers, setUserTyping } from './yard/chatState';
 
 test('objectStorage pointer encoding and decoding roundtrips safely', () => {
   const ptr = encodeStoragePointer({
@@ -185,10 +204,11 @@ test('buildTopicSpeechChunks strips markdown/math consistently for pre-publish a
   );
 });
 
-test('formatReplyPreview handles text, truncation, voice notes, and deleted messages', () => {
+test('formatReplyPreview handles text, truncation, voice notes, photos, and deleted messages', () => {
   assert.deepEqual(formatReplyPreview('See you at Main Lib 4pm'), {
     text: 'See you at Main Lib 4pm',
     isVoice: false,
+    isImage: false,
     isDeleted: false,
   });
 
@@ -196,12 +216,27 @@ test('formatReplyPreview handles text, truncation, voice notes, and deleted mess
   assert.deepEqual(formatReplyPreview(voice), {
     text: 'Voice note (0:18)',
     isVoice: true,
+    isImage: false,
     isDeleted: false,
   });
+
+  const photo = encodeImageContent('img_12345678');
+  assert.deepEqual(formatReplyPreview(photo), {
+    text: 'Photo',
+    isVoice: false,
+    isImage: true,
+    isDeleted: false,
+  });
+  assert.equal(formatMessagePreview(photo), 'Photo');
+  assert.deepEqual(parseImageContent(photo), { mediaId: 'img_12345678' });
+  assert.equal(isReservedMediaToken(photo), true);
+  assert.equal(isReservedMediaToken(voice), true);
+  assert.equal(isReservedMediaToken('normal message'), false);
 
   assert.deepEqual(formatReplyPreview('secret', true), {
     text: 'Message deleted',
     isVoice: false,
+    isImage: false,
     isDeleted: true,
   });
 
@@ -209,3 +244,172 @@ test('formatReplyPreview handles text, truncation, voice notes, and deleted mess
   assert.equal(long.text.endsWith('…'), true);
   assert.ok(long.text.length <= 98);
 });
+
+test('split storage routes images to Cloudinary and audio/TTS to Vercel Blob when both are configured', () => {
+  const prev = {
+    s3b: process.env.S3_BUCKET,
+    s3k: process.env.S3_ACCESS_KEY_ID,
+    s3s: process.env.S3_SECRET_ACCESS_KEY,
+    blob: process.env.BLOB_READ_WRITE_TOKEN,
+    cn: process.env.CLOUDINARY_CLOUD_NAME,
+    ck: process.env.CLOUDINARY_API_KEY,
+    cs: process.env.CLOUDINARY_API_SECRET,
+  };
+  try {
+    delete process.env.S3_BUCKET;
+    delete process.env.S3_ACCESS_KEY_ID;
+    delete process.env.S3_SECRET_ACCESS_KEY;
+    process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_test';
+    process.env.CLOUDINARY_CLOUD_NAME = 'demo';
+    process.env.CLOUDINARY_API_KEY = '12345';
+    process.env.CLOUDINARY_API_SECRET = 'secret';
+
+    assert.equal(resolveStorageBackend('image'), 'cloudinary');
+    assert.equal(resolveStorageBackend('audio'), 'vercel_blob');
+  } finally {
+    if (prev.s3b === undefined) delete process.env.S3_BUCKET; else process.env.S3_BUCKET = prev.s3b;
+    if (prev.s3k === undefined) delete process.env.S3_ACCESS_KEY_ID; else process.env.S3_ACCESS_KEY_ID = prev.s3k;
+    if (prev.s3s === undefined) delete process.env.S3_SECRET_ACCESS_KEY; else process.env.S3_SECRET_ACCESS_KEY = prev.s3s;
+    if (prev.blob === undefined) delete process.env.BLOB_READ_WRITE_TOKEN; else process.env.BLOB_READ_WRITE_TOKEN = prev.blob;
+    if (prev.cn === undefined) delete process.env.CLOUDINARY_CLOUD_NAME; else process.env.CLOUDINARY_CLOUD_NAME = prev.cn;
+    if (prev.ck === undefined) delete process.env.CLOUDINARY_API_KEY; else process.env.CLOUDINARY_API_KEY = prev.ck;
+    if (prev.cs === undefined) delete process.env.CLOUDINARY_API_SECRET; else process.env.CLOUDINARY_API_SECRET = prev.cs;
+  }
+
+  assert.equal(
+    optimizeCloudinaryImageUrl('https://res.cloudinary.com/demo/image/upload/v1/yard-images/pic.jpg'),
+    'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto/v1/yard-images/pic.jpg'
+  );
+  assert.equal(
+    optimizeCloudinaryImageUrl('https://res.cloudinary.com/demo/image/upload/f_auto,q_auto/v1/yard-images/pic.jpg'),
+    'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto/v1/yard-images/pic.jpg'
+  );
+});
+
+test('parseByteRange handles valid, open-ended, suffix, and unsatisfiable HTTP Range headers', () => {
+  assert.deepEqual(parseByteRange('bytes=0-99', 500), { start: 0, end: 99 });
+  assert.deepEqual(parseByteRange('bytes=100-', 500), { start: 100, end: 499 });
+  assert.deepEqual(parseByteRange('bytes=-50', 500), { start: 450, end: 499 });
+  assert.equal(parseByteRange('bytes=500-600', 500), 'unsatisfiable');
+  assert.equal(parseByteRange('bytes=200-100', 500), 'unsatisfiable');
+  assert.equal(parseByteRange(null, 500), null);
+});
+
+test('paymentProof sanitizes session IDs and validates stored receipt pointers', () => {
+  assert.equal(sanitizeReceiptSessionId('  0000142501  \n  9928  '), '0000142501 9928');
+  assert.equal(sanitizeReceiptSessionId('   '), null);
+  assert.equal(sanitizeReceiptSessionId('X'.repeat(140))?.length, 100);
+
+  assert.deepEqual(
+    parseStoredPaymentProof({
+      sessionId: 'NIP-123456',
+      receiptMediaId: 'media_abc12345',
+      submittedAt: '2026-12-23T00:00:00.000Z',
+    }),
+    {
+      sessionId: 'NIP-123456',
+      receiptMediaId: 'media_abc12345',
+      submittedAt: '2026-12-23T00:00:00.000Z',
+    }
+  );
+  assert.equal(parseStoredPaymentProof({ sessionId: '', receiptMediaId: 'bad!' }), null);
+});
+
+test('hasDisallowedLinkOrPhone blocks obfuscated links and formatted phone numbers without breaking normal text', () => {
+  assert.equal(hasDisallowedLinkOrPhone('080 3123 4567'), true);
+  assert.equal(hasDisallowedLinkOrPhone('0803-123-4567'), true);
+  assert.equal(hasDisallowedLinkOrPhone('+234 803 123 4567'), true);
+  assert.equal(hasDisallowedLinkOrPhone('Call me on (0803) 456 7890'), true);
+  assert.equal(hasDisallowedLinkOrPhone('wa . me/2348031234567'), true);
+  assert.equal(hasDisallowedLinkOrPhone('t . me/examruns'), true);
+  assert.equal(hasDisallowedLinkOrPhone('bit.ly/3abc12'), true);
+  assert.equal(hasDisallowedLinkOrPhone('linktr.ee/campusplug'), true);
+  assert.equal(hasDisallowedLinkOrPhone('check example.io/guide'), true);
+  assert.equal(hasDisallowedLinkOrPhone('Chapter 2 page 14 for GST 101'), false);
+  assert.equal(hasDisallowedLinkOrPhone('2025/2026 session fee is 5000 naira'), false);
+  assert.equal(hasDisallowedLinkOrPhone('Wait. App is slow today'), false);
+});
+
+test('parseImageModerationVerdict handles blocked, allowed, fenced, and malformed responses', () => {
+  assert.deepEqual(
+    parseImageModerationVerdict('{"blocked": true, "reason": "Contains phone number"}'),
+    { allowed: false, reason: 'Contains phone number' }
+  );
+  assert.deepEqual(
+    parseImageModerationVerdict('```json\n{"blocked": false, "reason": ""}\n```'),
+    { allowed: true }
+  );
+  assert.equal(
+    parseImageModerationVerdict('Sorry, "blocked": true detected').allowed,
+    false
+  );
+  assert.deepEqual(parseImageModerationVerdict('not valid json at all'), { allowed: true });
+});
+
+test('typing indicator TTL store tracks active peer typers and expires cleanly', () => {
+  const convId = 'conv-typing-test';
+  setUserTyping(convId, 'user-a', 'Tobi', 1000);
+  setUserTyping(convId, 'user-b', 'Zainab', 2000);
+
+  assert.deepEqual(getActiveTypers(convId, 'user-a', 3000), ['Zainab']);
+  assert.deepEqual(getActiveTypers(convId, 'user-c', 6500), ['Zainab']);
+  assert.deepEqual(getActiveTypers(convId, 'user-c', 7500), []);
+
+  setUserTyping(convId, 'user-a', 'Tobi', 8000);
+  clearUserTyping(convId, 'user-a');
+  assert.deepEqual(getActiveTypers(convId, 'user-b', 8100), []);
+});
+
+test('chatCrypto encrypts messages at rest with per-conversation AAD and skips media tokens', () => {
+  const prevKey = process.env.CHAT_ENCRYPTION_KEY;
+  process.env.CHAT_ENCRYPTION_KEY = 'unit-test-chat-secret-key-material-32bytes';
+  try {
+    const convA = 'conv-alpha-123';
+    const convB = 'conv-beta-456';
+    const sample = 'Meet at Faculty Hall 4pm 📚';
+
+    const encrypted = encryptChatContent(convA, sample);
+    assert.equal(isEncryptedChatContent(encrypted), true);
+    assert.equal(encrypted.includes('Faculty Hall'), false);
+    assert.equal(decryptChatContent(convA, encrypted), sample);
+
+    // Different conversation ID cannot decrypt (key + AAD bound)
+    assert.equal(decryptChatContent(convB, encrypted), '[Message could not be verified]');
+
+    // Tampered ciphertext fails authentication cleanly
+    const parts = encrypted.split(':');
+    const tamperedCt = parts[4].slice(0, -2) + (parts[4].endsWith('AA') ? 'BB' : 'AA');
+    const tampered = [...parts.slice(0, 4), tamperedCt].join(':');
+    assert.equal(decryptChatContent(convA, tampered), '[Message could not be verified]');
+
+    // Legacy plaintext rows and media tokens pass through unchanged
+    assert.equal(decryptChatContent(convA, 'Legacy plaintext msg'), 'Legacy plaintext msg');
+    const voiceTok = encodeVoiceContent('media_99887766', 12);
+    const imgTok = encodeImageContent('img_99887766');
+    assert.equal(encryptChatContent(convA, voiceTok), voiceTok);
+    assert.equal(encryptChatContent(convA, imgTok), imgTok);
+  } finally {
+    if (prevKey === undefined) delete process.env.CHAT_ENCRYPTION_KEY;
+    else process.env.CHAT_ENCRYPTION_KEY = prevKey;
+  }
+});
+
+test('isAllowedPushEndpoint allows legitimate push services and blocks SSRF targets', () => {
+  assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com/fcm/send/abc123'), true);
+  assert.equal(isAllowedPushEndpoint('https://android.googleapis.com/gcm/send/xyz'), true);
+  assert.equal(isAllowedPushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/tok'), true);
+  assert.equal(isAllowedPushEndpoint('https://web.push.apple.com/Q123'), true);
+  assert.equal(isAllowedPushEndpoint('https://wns2-db3p.notify.windows.com/w/?token=1'), true);
+
+  assert.equal(isAllowedPushEndpoint('http://fcm.googleapis.com/fcm/send/abc'), false);
+  assert.equal(isAllowedPushEndpoint('https://127.0.0.1/hook'), false);
+  assert.equal(isAllowedPushEndpoint('https://169.254.169.254/latest/meta-data/'), false);
+  assert.equal(isAllowedPushEndpoint('https://localhost/push'), false);
+  assert.equal(isAllowedPushEndpoint('https://[::1]/push'), false);
+  assert.equal(isAllowedPushEndpoint('https://evil.example.com/push'), false);
+  assert.equal(isAllowedPushEndpoint('https://evil-fcm.googleapis.com/send'), false);
+  assert.equal(isAllowedPushEndpoint('https://push.apple.com/send'), false);
+  assert.equal(isAllowedPushEndpoint('https://user:pass@fcm.googleapis.com/send'), false);
+  assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com:8443/send'), false);
+});
+

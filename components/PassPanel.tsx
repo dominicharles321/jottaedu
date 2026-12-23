@@ -11,11 +11,14 @@ import {
   ChevronDown,
   Clock3,
   Copy,
+  ImagePlus,
   LoaderCircle,
   Ticket,
   Users,
+  X,
 } from 'lucide-react';
 import { DeviceLockCard } from '@/components/DeviceLockCard';
+import { compressYardImage } from '@/components/yard/imageUtils';
 
 type Plan = 'SEMESTER' | 'MONTHLY' | 'STUDY_GROUP';
 type PlanCardId = 'MONTHLY' | 'SEMESTER' | 'FOUNDING' | 'STUDY_GROUP';
@@ -104,6 +107,8 @@ export function PassPanel({
   const [senderName, setSenderName] = useState('');
   const [senderBank, setSenderBank] = useState('');
   const [transferRefInput, setTransferRefInput] = useState('');
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
   const [showPromo, setShowPromo] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [checkout, setCheckout] = useState<CheckoutData | null>(null);
@@ -223,15 +228,42 @@ export function PassPanel({
       }
 
       if (paymentRef) {
+        let receiptMediaId: string | undefined;
+        if (receiptFile) {
+          const compressed = await compressYardImage(receiptFile).catch(() => ({
+            file: receiptFile,
+          }));
+          const form = new FormData();
+          form.append('receipt', compressed.file);
+          const uploadRes = await fetch('/api/payments/proof', {
+            method: 'POST',
+            body: form,
+          });
+          const uploadData = (await uploadRes.json()) as { mediaId?: string; error?: string };
+          if (!uploadRes.ok || !uploadData.mediaId) {
+            throw new Error(uploadData.error ?? 'Could not upload receipt screenshot.');
+          }
+          receiptMediaId = uploadData.mediaId;
+        }
+
         const claimRes = await fetch('/api/payments/claim', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reference: paymentRef }),
+          body: JSON.stringify({
+            reference: paymentRef,
+            ...(transferRefInput.trim() ? { sessionId: transferRefInput.trim() } : {}),
+            ...(receiptMediaId ? { receiptMediaId } : {}),
+          }),
         });
         const claimData = (await claimRes.json()) as { payment?: Payment; error?: string };
         if (claimRes.ok && claimData.payment) {
           setCheckout((prev) => (prev ? { ...prev, payment: claimData.payment! } : prev));
         }
+        if (receiptPreview) {
+          URL.revokeObjectURL(receiptPreview);
+        }
+        setReceiptFile(null);
+        setReceiptPreview(null);
       }
 
       setStep(3);
@@ -596,15 +628,72 @@ export function PassPanel({
 
             <label className="block">
               <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                Transfer Reference (optional)
+                Transfer Reference / Session ID (optional)
               </span>
               <input
                 value={transferRefInput}
                 onChange={(e) => setTransferRefInput(e.target.value)}
+                maxLength={100}
                 placeholder="Paste bank receipt session ID"
                 className="mt-1 h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-sm tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
               />
             </label>
+
+            <div>
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Receipt Screenshot (optional — faster approval)
+              </span>
+              {receiptPreview ? (
+                <div className="relative mt-1.5 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-2">
+                  <img
+                    src={receiptPreview}
+                    alt="Selected transfer receipt"
+                    className="h-14 w-14 rounded-lg object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                      {receiptFile?.name ?? 'Receipt screenshot'}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Ready to send privately to admin</p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Remove receipt screenshot"
+                    onClick={() => {
+                      if (receiptPreview) URL.revokeObjectURL(receiptPreview);
+                      setReceiptFile(null);
+                      setReceiptPreview(null);
+                    }}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <label className="mt-1.5 flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)]">
+                  <ImagePlus className="h-4 w-4 text-[var(--accent-cyan)]" aria-hidden="true" />
+                  Upload receipt image (JPG/PNG/WebP)
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] ?? null;
+                      e.target.value = '';
+                      if (!picked) return;
+                      if (picked.size > 5 * 1024 * 1024) {
+                        setError('Receipt screenshot must be under 5 MB.');
+                        return;
+                      }
+                      if (receiptPreview) URL.revokeObjectURL(receiptPreview);
+                      setError('');
+                      setReceiptFile(picked);
+                      setReceiptPreview(URL.createObjectURL(picked));
+                    }}
+                  />
+                </label>
+              )}
+            </div>
 
             <button
               type="submit"

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { cleanupOrphanedMedia } from '@/lib/mediaCleanup';
-import { getActiveStorageBackend } from '@/lib/objectStorage';
+import { getActiveStorageBackend, getStorageRoutingSummary } from '@/lib/objectStorage';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,13 +23,16 @@ export async function POST(request: Request) {
 
   try {
     const result = await cleanupOrphanedMedia(minAgeHours);
+    const storageRouting = getStorageRoutingSummary();
     await logAdminAction(admin.email, 'CLEANUP_ORPHANED_MEDIA', undefined, {
       ...result,
       storageBackend: getActiveStorageBackend(),
+      storageRouting,
     });
     return NextResponse.json({
       ...result,
       storageBackend: getActiveStorageBackend(),
+      storageRouting,
     });
   } catch (error) {
     console.error('Orphaned media cleanup error:', error);

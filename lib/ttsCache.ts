@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
-import { getActiveStorageBackend, readStoredMediaBytes, uploadObjectBytes } from '@/lib/objectStorage';
+import { readStoredMediaBytes, resolveStorageBackend, uploadObjectBytes } from '@/lib/objectStorage';
 import type { TtsSettings } from '@/lib/ttsConfig';
 
 export const TTS_CACHE_PREFIX = 'tts_cache:';
@@ -112,7 +112,7 @@ export async function setCachedTtsClip(cacheKey: string, clip: CachedTtsClip): P
   try {
     const bytes = Buffer.from(clip.audioBase64, 'base64');
     // Only persist inline to Postgres when reasonably sized (< 1.2 MB) or when external object storage is active
-    const backend = getActiveStorageBackend();
+    const backend = resolveStorageBackend('audio');
     if (backend === 'inline' && bytes.length > 1200 * 1024) {
       return;
     }

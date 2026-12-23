@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +11,14 @@ export async function POST(request: Request) {
   const userId = session?.user?.id;
   if (!userId) {
     return NextResponse.json({ error: 'Sign in to redeem an access code.' }, { status: 401 });
+  }
+
+  const rate = await checkAndRecordRateLimit(userId, 'pass_redeem', 8, 10 * 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many code attempts. Wait a few minutes before trying again.' },
+      { status: 429 }
+    );
   }
 
   let input: unknown;

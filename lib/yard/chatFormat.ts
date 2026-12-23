@@ -38,6 +38,27 @@ export function parseVoiceContent(content: string): ParsedVoiceNote | null {
   return { mediaId: match[1], seconds };
 }
 
+export function encodeImageContent(mediaId: string): string {
+  return `[[image:${mediaId}]]`;
+}
+
+export interface ParsedChatImage {
+  mediaId: string;
+}
+
+const IMAGE_TOKEN_RE = /^\[\[image:([a-zA-Z0-9_-]{8,64})\]\]$/;
+
+export function parseImageContent(content: string): ParsedChatImage | null {
+  const match = IMAGE_TOKEN_RE.exec(content.trim());
+  if (!match) return null;
+  return { mediaId: match[1] };
+}
+
+export function isReservedMediaToken(content: string): boolean {
+  const trimmed = content.trim();
+  return /^\[\[(?:voice|image):/i.test(trimmed);
+}
+
 export function formatDuration(seconds: number): string {
   const safe = Math.max(0, Math.round(seconds));
   const mins = Math.floor(safe / 60);
@@ -48,27 +69,37 @@ export function formatDuration(seconds: number): string {
 export function formatMessagePreview(content: string): string {
   const voice = parseVoiceContent(content);
   if (voice) return `Voice note (${formatDuration(voice.seconds)})`;
+  if (parseImageContent(content)) return 'Photo';
   return content.replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
 export function formatReplyPreview(
   content: string,
   isDeleted?: boolean
-): { text: string; isVoice: boolean; isDeleted: boolean } {
+): { text: string; isVoice: boolean; isImage: boolean; isDeleted: boolean } {
   if (isDeleted) {
-    return { text: 'Message deleted', isVoice: false, isDeleted: true };
+    return { text: 'Message deleted', isVoice: false, isImage: false, isDeleted: true };
   }
   const voice = parseVoiceContent(content);
   if (voice) {
     return {
       text: `Voice note (${formatDuration(voice.seconds)})`,
       isVoice: true,
+      isImage: false,
+      isDeleted: false,
+    };
+  }
+  if (parseImageContent(content)) {
+    return {
+      text: 'Photo',
+      isVoice: false,
+      isImage: true,
       isDeleted: false,
     };
   }
   const clean = content.replace(/\s+/g, ' ').trim();
   const truncated = clean.length > 96 ? `${clean.slice(0, 96).trimEnd()}…` : clean;
-  return { text: truncated || 'Message', isVoice: false, isDeleted: false };
+  return { text: truncated || 'Message', isVoice: false, isImage: false, isDeleted: false };
 }
 
 export function makeDmSlug(userA: string, userB: string): string {

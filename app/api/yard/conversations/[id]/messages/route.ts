@@ -2,16 +2,23 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { checkAndRecordRateLimit, sanitizePlainText } from '@/lib/security';
+import { checkTextModeration } from '@/lib/moderation';
 import { notifyClassmateDm } from '@/lib/notify';
+import { checkAndRecordRateLimit, sanitizePlainText } from '@/lib/security';
 import {
   formatChatTimestamp,
   formatReplyPreview,
+  isReservedMediaToken,
   normalizeReactions,
+  parseImageContent,
   parseVoiceContent,
 } from '@/lib/yard/chatFormat';
+import { decryptChatContent, encryptChatContent } from '@/lib/yard/chatCrypto';
+import { clearUserTyping, getActiveTypers } from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
+
+const PAGE_SIZE = 40;
 
 const MESSAGE_SELECT = {
   id: true,
@@ -54,20 +61,27 @@ type SerializedSourceMessage = {
 function serializeMessage(
   msg: SerializedSourceMessage,
   viewerUserId: string,
-  peerMaxLastReadAt: Date | null
+  peerMaxLastReadAt: Date | null,
+  editedIds: ReadonlySet<string>
 ) {
-  const voice = parseVoiceContent(msg.content);
+  const decryptedContent = decryptChatContent(msg.conversationId, msg.content);
+  const voice = parseVoiceContent(decryptedContent);
+  const image = !voice ? parseImageContent(decryptedContent) : null;
   const createdIso = msg.createdAt.toISOString();
   const isMe = msg.senderId === viewerUserId;
   const replyTo = msg.replyTo
     ? (() => {
-        const preview = formatReplyPreview(msg.replyTo.content, msg.replyTo.isDeleted);
+        const decryptedReply = msg.replyTo.isDeleted
+          ? ''
+          : decryptChatContent(msg.conversationId, msg.replyTo.content);
+        const preview = formatReplyPreview(decryptedReply, msg.replyTo.isDeleted);
         const replyIsMe = msg.replyTo.senderId === viewerUserId;
         return {
           id: msg.replyTo.id,
           author: replyIsMe ? 'You' : msg.replyTo.sender.profile?.nickname ?? 'Student',
           text: preview.text,
           isVoice: preview.isVoice,
+          isImage: preview.isImage,
           isDeleted: preview.isDeleted,
         };
       })()
@@ -77,18 +91,30 @@ function serializeMessage(
     clientMessageId: msg.clientMessageId,
     sender: isMe ? ('me' as const) : ('them' as const),
     author: isMe ? 'You' : msg.sender.profile?.nickname ?? 'Student',
-    text: voice ? 'Voice note' : msg.content,
+    text: voice ? 'Voice note' : image ? 'Photo' : decryptedContent,
     time: formatChatTimestamp(createdIso),
     createdAt: createdIso,
     read: isMe && peerMaxLastReadAt ? peerMaxLastReadAt >= msg.createdAt : false,
+    edited: !voice && !image && editedIds.has(msg.id),
     isVoice: Boolean(voice),
     voiceSeconds: voice?.seconds,
     voiceUrl: voice
       ? `/api/yard/conversations/${msg.conversationId}/voice/${voice.mediaId}`
       : undefined,
+    isImage: Boolean(image),
+    imageUrl: image
+      ? `/api/yard/conversations/${msg.conversationId}/image/${image.mediaId}`
+      : undefined,
     replyTo,
     reactions: normalizeReactions(msg.reactions, viewerUserId),
   };
+}
+
+function parseEditedIds(raw: unknown): Set<string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return new Set();
+  const ids = (raw as Record<string, unknown>).ids;
+  if (!Array.isArray(ids)) return new Set();
+  return new Set(ids.filter((item): item is string => typeof item === 'string'));
 }
 
 export async function GET(
@@ -143,13 +169,19 @@ export async function GET(
 
     const url = new URL(request.url);
     const afterParam = url.searchParams.get('after');
+    const beforeParam = url.searchParams.get('before');
     let afterDate: Date | null = null;
+    let beforeDate: Date | null = null;
     if (afterParam) {
       const parsed = new Date(afterParam);
       if (Number.isFinite(parsed.getTime())) afterDate = parsed;
     }
+    if (!afterDate && beforeParam) {
+      const parsed = new Date(beforeParam);
+      if (Number.isFinite(parsed.getTime())) beforeDate = parsed;
+    }
 
-    const [peerMembers, rawMessages] = await Promise.all([
+    const [peerMembers, rawMessages, editedSetting] = await Promise.all([
       db.conversationMember.findMany({
         where: { conversationId, userId: { not: userId } },
         select: {
@@ -167,15 +199,30 @@ export async function GET(
         where: {
           conversationId,
           isDeleted: false,
-          ...(afterDate ? { createdAt: { gt: afterDate } } : {}),
+          ...(afterDate
+            ? { createdAt: { gt: afterDate } }
+            : beforeDate
+              ? { createdAt: { lt: beforeDate } }
+              : {}),
         },
         orderBy: { createdAt: afterDate ? 'asc' : 'desc' },
-        take: 60,
+        take: afterDate ? 60 : PAGE_SIZE + 1,
         select: MESSAGE_SELECT,
       }),
+      db.systemSetting
+        .findUnique({
+          where: { key: `chat_edited:${conversationId}` },
+          select: { value: true },
+        })
+        .catch(() => null),
     ]);
 
-    const ordered = afterDate ? rawMessages : [...rawMessages].reverse();
+    const hasMore = !afterDate && rawMessages.length > PAGE_SIZE;
+    const sliced = hasMore ? rawMessages.slice(0, PAGE_SIZE) : rawMessages;
+    const ordered = afterDate ? sliced : [...sliced].reverse();
+    const oldestCursor = ordered.length > 0 ? ordered[0].createdAt.toISOString() : null;
+    const editedIds = parseEditedIds(editedSetting?.value);
+
     const peerMaxLastReadAt = peerMembers.reduce<Date | null>(
       (max, row) => (!max || row.lastReadAt > max ? row.lastReadAt : max),
       null
@@ -189,10 +236,11 @@ export async function GET(
       };
     });
 
-    // Only write lastReadAt when there are actually unread incoming messages to clear
+    // Only write lastReadAt when not paginating backward and there are unread incoming messages
     const hasUnreadIncoming =
-      !lastReadAt ||
-      ordered.some((msg) => msg.senderId !== userId && msg.createdAt > lastReadAt);
+      !beforeDate &&
+      (!lastReadAt ||
+        ordered.some((msg) => msg.senderId !== userId && msg.createdAt > lastReadAt));
     if (hasUnreadIncoming) {
       void db.conversationMember
         .update({
@@ -202,10 +250,14 @@ export async function GET(
         .catch(() => null);
     }
 
+    const typingUsers = getActiveTypers(conversationId, userId);
+
     return NextResponse.json({
-      messages: ordered.map((msg) => serializeMessage(msg, userId, peerMaxLastReadAt)),
+      messages: ordered.map((msg) => serializeMessage(msg, userId, peerMaxLastReadAt, editedIds)),
       peerReadAt: peerMaxLastReadAt?.toISOString() ?? null,
       peerReaders,
+      typingUsers,
+      ...(!afterDate ? { hasMore, oldestCursor } : {}),
     });
   } catch (error) {
     console.error('Yard messages GET error:', error);
@@ -291,9 +343,22 @@ export async function POST(
     if (!content) {
       return NextResponse.json({ error: 'Write a message before sending.' }, { status: 400 });
     }
-    // Block spoofing raw voice note tokens from plain text sends
-    if (/^\[\[voice:/i.test(content)) {
+    // Block spoofing raw voice/image note tokens from plain text sends
+    if (isReservedMediaToken(content)) {
       return NextResponse.json({ error: 'Invalid message format.' }, { status: 400 });
+    }
+
+    // Enforce strict no-link, no-phone-number, anti-scam moderation inside DMs and group chats
+    const moderation = checkTextModeration(content);
+    if (!moderation.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            moderation.reason ||
+            'Links and phone numbers are blocked to keep scammers out of Yard chats.',
+        },
+        { status: 400 }
+      );
     }
 
     const rawClientId =
@@ -309,7 +374,7 @@ export async function POST(
       });
       if (existing) {
         return NextResponse.json({
-          message: serializeMessage(existing, userId, null),
+          message: serializeMessage(existing, userId, null, new Set()),
         });
       }
     }
@@ -333,10 +398,12 @@ export async function POST(
         senderId: userId,
         clientMessageId,
         replyToId: verifiedReplyToId,
-        content,
+        content: encryptChatContent(conversationId, content),
       },
       select: MESSAGE_SELECT,
     });
+
+    clearUserTyping(conversationId, userId);
 
     await Promise.all([
       db.conversation.update({
@@ -355,11 +422,12 @@ export async function POST(
         recipientUserIds: member.conversation.members.map((m) => m.userId),
         senderName,
         preview: content,
+        conversationId,
       });
     }
 
     return NextResponse.json(
-      { message: serializeMessage(created, userId, null) },
+      { message: serializeMessage(created, userId, null, new Set()) },
       { status: 201 }
     );
   } catch (error) {

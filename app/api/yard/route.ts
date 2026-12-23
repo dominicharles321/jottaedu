@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { authOptions, resolveIsAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkTextModeration } from '@/lib/moderation';
 import {
@@ -24,6 +24,7 @@ export const dynamic = 'force-dynamic';
 
 type RawYardReply = {
   id: string;
+  userId?: string | null;
   nickname: string;
   schoolShort: string;
   level: string;
@@ -41,8 +42,13 @@ type RawYardMessage = RawYardReply & {
   replies: RawYardReply[];
 };
 
-function serializeReply(reply: RawYardReply, viewerKey: string | null): Record<string, unknown> {
+function serializeReply(
+  reply: RawYardReply,
+  viewerKey: string | null,
+  isAdminViewer: boolean
+): Record<string, unknown> {
   const likedBy = Array.isArray(reply.likedBy) ? reply.likedBy : [];
+  const isMine = Boolean(viewerKey && reply.userId && reply.userId === viewerKey);
   return {
     id: reply.id,
     nickname: reply.nickname,
@@ -55,8 +61,10 @@ function serializeReply(reply: RawYardReply, viewerKey: string | null): Record<s
     scope: reply.schoolShort,
     likes: reply.likes,
     hasLiked: Boolean(viewerKey && likedBy.includes(viewerKey)),
+    isMine,
+    canDelete: isMine || isAdminViewer,
     replies: Array.isArray(reply.replies)
-      ? reply.replies.map((nested) => serializeReply(nested, viewerKey))
+      ? reply.replies.map((nested) => serializeReply(nested, viewerKey, isAdminViewer))
       : [],
   };
 }
@@ -65,6 +73,9 @@ export async function GET(req: Request) {
   try {
     const session = await getServerSession(authOptions);
     const viewerKey = session?.user?.id ?? null;
+    const isAdminViewer = Boolean(
+      session?.user?.email && (await resolveIsAdminEmail(session.user.email))
+    );
 
     const url = new URL(req.url);
     const tabParam = url.searchParams.get('tab') ?? 'trending';
@@ -99,6 +110,7 @@ export async function GET(req: Request) {
         take: Math.max(limit, 50),
         select: {
           id: true,
+          userId: true,
           nickname: true,
           schoolShort: true,
           level: true,
@@ -112,6 +124,7 @@ export async function GET(req: Request) {
             orderBy: { createdAt: 'asc' },
             select: {
               id: true,
+              userId: true,
               nickname: true,
               schoolShort: true,
               level: true,
@@ -125,6 +138,7 @@ export async function GET(req: Request) {
                 orderBy: { createdAt: 'asc' },
                 select: {
                   id: true,
+                  userId: true,
                   nickname: true,
                   schoolShort: true,
                   level: true,
@@ -154,6 +168,7 @@ export async function GET(req: Request) {
         take: Math.max(limit, 50),
         select: {
           id: true,
+          userId: true,
           nickname: true,
           schoolShort: true,
           level: true,
@@ -169,6 +184,7 @@ export async function GET(req: Request) {
             orderBy: { createdAt: 'asc' },
             select: {
               id: true,
+              userId: true,
               nickname: true,
               schoolShort: true,
               level: true,
@@ -182,6 +198,7 @@ export async function GET(req: Request) {
                 orderBy: { createdAt: 'asc' },
                 select: {
                   id: true,
+                  userId: true,
                   nickname: true,
                   schoolShort: true,
                   level: true,
@@ -217,6 +234,7 @@ export async function GET(req: Request) {
         take: Math.max(limit, 50),
         select: {
           id: true,
+          userId: true,
           nickname: true,
           schoolShort: true,
           level: true,
@@ -230,6 +248,7 @@ export async function GET(req: Request) {
             orderBy: { createdAt: 'asc' },
             select: {
               id: true,
+              userId: true,
               nickname: true,
               schoolShort: true,
               level: true,
@@ -243,6 +262,7 @@ export async function GET(req: Request) {
                 orderBy: { createdAt: 'asc' },
                 select: {
                   id: true,
+                  userId: true,
                   nickname: true,
                   schoolShort: true,
                   level: true,
@@ -279,6 +299,7 @@ export async function GET(req: Request) {
         createdAt: row.createdAt,
         nowMs,
       });
+      const isMine = Boolean(viewerKey && row.userId && row.userId === viewerKey);
       return {
         id: row.id,
         nickname: row.nickname,
@@ -293,12 +314,14 @@ export async function GET(req: Request) {
         scope: row.schoolShort,
         likes: row.likes,
         hasLiked: Boolean(viewerKey && likedBy.includes(viewerKey)),
+        isMine,
+        canDelete: isMine || isAdminViewer,
         reposts: meta?.reposts ?? 0,
         hasReposted: meta?.hasReposted ?? false,
         poll: meta?.poll ?? null,
         replyCount,
         trendScore,
-        replies: row.replies.map((reply) => serializeReply(reply, viewerKey)),
+        replies: row.replies.map((reply) => serializeReply(reply, viewerKey, isAdminViewer)),
       };
     });
 

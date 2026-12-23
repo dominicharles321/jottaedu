@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
+import { isAllowedPushEndpoint } from '@/lib/security';
 import {
   isWebPushConfigured,
   sendWebPushNotification,
@@ -77,7 +78,7 @@ export async function sendEmailNotification(params: {
 }): Promise<boolean> {
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const webhookUrl = process.env.EMAIL_WEBHOOK_URL?.trim();
-  const from = process.env.EMAIL_FROM?.trim() || 'Jotta Campus <alerts@jotta.ng>';
+  const from = process.env.EMAIL_FROM?.trim() || 'Jotta Campus <onboarding@resend.dev>';
 
   try {
     if (resendKey) {
@@ -96,6 +97,7 @@ export async function sendEmailNotification(params: {
             params.subject
           )}</h2><p>${escapeHtml(params.text)}</p><p style="color:#64748B;font-size:12px">— Jotta Academic</p></div>`,
         }),
+        signal: AbortSignal.timeout(5000),
       });
       return res.ok;
     }
@@ -105,6 +107,7 @@ export async function sendEmailNotification(params: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ from, ...params }),
+        signal: AbortSignal.timeout(5000),
       });
       return res.ok;
     }
@@ -127,35 +130,55 @@ export async function pushNotifyUsers(
       select: { key: true, value: true },
     });
 
+    const BATCH_SIZE = 10;
+    const tasks: Array<{ rowKey: string; sub: WebPushSubscriptionRecord }> = [];
+    const aliveByKey = new Map<string, WebPushSubscriptionRecord[]>();
+    const prunedKeys = new Set<string>();
+
     for (const row of rows) {
       const rawVal = row.value as unknown as { subs?: unknown } | null;
       const subs = Array.isArray(rawVal?.subs)
         ? (rawVal.subs as WebPushSubscriptionRecord[])
         : [];
       if (subs.length === 0) continue;
-
-      const alive: WebPushSubscriptionRecord[] = [];
-      let pruned = false;
+      aliveByKey.set(row.key, []);
       for (const sub of subs) {
-        try {
-          const res = await sendWebPushNotification(sub, payload);
-          if (res.status === 404 || res.status === 410) {
-            pruned = true;
-          } else {
-            alive.push(sub);
-          }
-        } catch {
-          alive.push(sub);
+        if (!sub?.endpoint || !isAllowedPushEndpoint(sub.endpoint)) {
+          prunedKeys.add(row.key);
+          continue;
+        }
+        tasks.push({ rowKey: row.key, sub });
+      }
+    }
+
+    for (let i = 0; i < tasks.length; i += BATCH_SIZE) {
+      const chunk = tasks.slice(i, i + BATCH_SIZE);
+      const results = await Promise.allSettled(
+        chunk.map((item) => sendWebPushNotification(item.sub, payload))
+      );
+      for (let j = 0; j < chunk.length; j++) {
+        const { rowKey, sub } = chunk[j];
+        const result = results[j];
+        if (
+          result.status === 'fulfilled' &&
+          (result.value.status === 404 || result.value.status === 410)
+        ) {
+          prunedKeys.add(rowKey);
+        } else {
+          aliveByKey.get(rowKey)?.push(sub);
         }
       }
-      if (pruned) {
-        await db.systemSetting
-          .update({
-            where: { key: row.key },
-            data: { value: { subs: alive } as unknown as Prisma.InputJsonValue },
+    }
+
+    if (prunedKeys.size > 0) {
+      await Promise.allSettled(
+        Array.from(prunedKeys).map((key) =>
+          db.systemSetting.update({
+            where: { key },
+            data: { value: { subs: aliveByKey.get(key) ?? [] } as unknown as Prisma.InputJsonValue },
           })
-          .catch(() => null);
-      }
+        )
+      );
     }
   } catch (err) {
     console.warn('Web Push dispatch skipped:', err);
@@ -196,13 +219,40 @@ export async function notifyClassmateDm(params: {
   recipientUserIds: string[];
   senderName: string;
   preview: string;
+  conversationId?: string;
 }): Promise<void> {
   if (params.recipientUserIds.length === 0) return;
+
+  let activeRecipients = params.recipientUserIds;
+  if (params.conversationId) {
+    const convId = params.conversationId;
+    const muteChecks = await Promise.all(
+      activeRecipients.map(async (uid) => {
+        try {
+          const row = await db.systemSetting.findUnique({
+            where: { key: `chat_muted:${uid}` },
+            select: { value: true },
+          });
+          const ids =
+            row?.value && typeof row.value === 'object' && !Array.isArray(row.value)
+              ? (row.value as Record<string, unknown>).ids
+              : null;
+          return Array.isArray(ids) && ids.includes(convId) ? null : uid;
+        } catch {
+          return uid;
+        }
+      })
+    );
+    activeRecipients = muteChecks.filter((id): id is string => Boolean(id));
+  }
+
+  if (activeRecipients.length === 0) return;
+
   const title = `@${params.senderName} sent you a message`;
   const body = params.preview.slice(0, 120);
 
   await Promise.allSettled([
-    pushNotifyUsers(params.recipientUserIds, {
+    pushNotifyUsers(activeRecipients, {
       title,
       body,
       url: '/?tab=yard',

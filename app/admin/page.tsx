@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   CreditCard,
+  FileImage,
   LoaderCircle,
   Moon,
   RotateCcw,
@@ -38,6 +39,11 @@ interface AdminPayment {
   createdAt: string;
   claimedAt: string | null;
   proofExpiresAt: string | null;
+  proof?: {
+    sessionId: string | null;
+    receiptMediaId: string | null;
+    submittedAt: string;
+  } | null;
   user: {
     email: string;
     access: { until: string; deviceId: string | null; movesUsed: number } | null;
@@ -120,6 +126,7 @@ export default function AdminPage() {
   const [error, setError] = useState('');
   const [rejectPayment, setRejectPayment] = useState<AdminPayment | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [receiptModal, setReceiptModal] = useState<{ reference: string; mediaId: string } | null>(null);
   const [resetTarget, setResetTarget] = useState('');
 
   const palette = useMemo(
@@ -485,7 +492,27 @@ export default function AdminPage() {
                       <p>Claimed: <span className={palette.primary}>{formatDate(payment.claimedAt)}</span></p>
                       <p>User ID: <span className="break-all font-mono">{payment.userId}</span></p>
                       <p>Device: <span className={palette.primary}>{payment.user.access?.deviceId ? 'Bound' : 'Not bound'} · {payment.user.access?.movesUsed ?? 0}/2 moves</span></p>
+                      {payment.proof?.sessionId && (
+                        <p className="sm:col-span-2">
+                          Bank Session ID: <span className={`break-all font-mono font-bold ${palette.accent}`}>{payment.proof.sessionId}</span>
+                        </p>
+                      )}
                     </div>
+                    {payment.proof?.receiptMediaId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReceiptModal({
+                            reference: payment.reference,
+                            mediaId: payment.proof!.receiptMediaId!,
+                          })
+                        }
+                        className={`mt-2.5 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${palette.surface}`}
+                      >
+                        <FileImage className={`h-3.5 w-3.5 ${palette.accent}`} aria-hidden="true" />
+                        View Receipt Screenshot
+                      </button>
+                    )}
                     {payment.rejectionReason && <p className="mt-2 text-xs text-rose-600">Reason: {payment.rejectionReason}</p>}
                     {(payment.status === 'CLAIMED' || payment.status === 'AWAITING') && (
                       <div className="mt-3 flex gap-2">
@@ -675,6 +702,43 @@ export default function AdminPage() {
                 {workingId === rejectPayment.id ? 'Submitting…' : 'Confirm rejection'}
               </button>
             </form>
+          </section>
+        </div>
+      )}
+      {receiptModal && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4"
+          role="presentation"
+          onClick={() => setReceiptModal(null)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Transfer receipt ${receiptModal.reference}`}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-lg overflow-hidden rounded-2xl border p-4 shadow-2xl ${palette.surface}`}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-heading text-base font-bold">Transfer Receipt</h2>
+                <p className={`text-xs font-mono ${palette.secondary}`}>{receiptModal.reference}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptModal(null)}
+                aria-label="Close receipt viewer"
+                className={`rounded-lg border p-2 ${palette.control}`}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="max-h-[70vh] overflow-auto rounded-xl bg-black/40 p-2">
+              <img
+                src={`/api/admin/payments/proof/${receiptModal.mediaId}`}
+                alt={`Transfer receipt for ${receiptModal.reference}`}
+                className="mx-auto max-h-[65vh] w-auto rounded-lg object-contain"
+              />
+            </div>
           </section>
         </div>
       )}

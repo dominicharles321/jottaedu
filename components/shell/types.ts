@@ -31,6 +31,8 @@ export interface ChatMessage {
   replyCount?: number;
   trendScore?: number;
   createdAt?: string;
+  isMine?: boolean;
+  canDelete?: boolean;
   replies: ChatMessage[];
 }
 

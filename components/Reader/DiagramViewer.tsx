@@ -186,7 +186,16 @@ export function sanitizeSvgMarkup(rawSvg: string): string {
           node.removeAttribute(attr.name);
           continue;
         }
-        if ((name === 'marker-end' || name === 'marker-start' || name === 'marker-mid' || name === 'clip-path') && /url\(/i.test(val)) {
+        if (
+          (name === 'marker-end' ||
+            name === 'marker-start' ||
+            name === 'marker-mid' ||
+            name === 'clip-path' ||
+            name === 'fill' ||
+            name === 'stroke' ||
+            name === 'mask') &&
+          /url\(/i.test(val)
+        ) {
           if (!/^url\(#[-a-zA-Z0-9_]+\)$/.test(val)) {
             node.removeAttribute(attr.name);
           }

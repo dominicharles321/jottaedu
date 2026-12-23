@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { ConversationType } from '@prisma/client';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkTextModeration } from '@/lib/moderation';
 import {
   checkAndRecordRateLimit,
   formatLevelLabel,
@@ -18,6 +19,8 @@ import {
   formatMessagePreview,
   makeDmSlug,
 } from '@/lib/yard/chatFormat';
+import { decryptChatContent } from '@/lib/yard/chatCrypto';
+import { readMutedConversationIds } from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
 
@@ -159,7 +162,7 @@ export async function GET(request: Request) {
       });
     }
 
-    const [myProfile, initialMemberships, unreadRows] = await Promise.all([
+    const [myProfile, initialMemberships, unreadRows, mutedIds] = await Promise.all([
       db.profile.findUnique({
         where: { userId },
         select: {
@@ -184,6 +187,7 @@ export async function GET(request: Request) {
           AND m."createdAt" > cm."lastReadAt"
         GROUP BY m."conversationId"
       `,
+      readMutedConversationIds(userId),
     ]);
 
     let memberships = initialMemberships;
@@ -267,7 +271,7 @@ export async function GET(request: Request) {
         ? 'New conversation — say hi!'
         : conv.description || 'Start the study chat!';
       if (latest) {
-        const textPreview = formatMessagePreview(latest.content);
+        const textPreview = formatMessagePreview(decryptChatContent(conv.id, latest.content));
         if (isDm) {
           preview = latest.senderId === userId ? `You: ${textPreview}` : textPreview;
         } else {
@@ -305,6 +309,7 @@ export async function GET(request: Request) {
         time: formatChatTimestamp(timeIso),
         updatedAt: timeIso,
         unread: unreadCount,
+        muted: mutedIds.has(conv.id),
         pinned: !isDm ? conv.description ?? undefined : undefined,
         memberCount: !isDm ? conv._count.members : undefined,
         liveLabel: !isDm ? shortName : undefined,
@@ -384,6 +389,22 @@ export async function POST(request: Request) {
         typeof body.courseCode === 'string'
           ? sanitizePlainText(body.courseCode, 20).toUpperCase()
           : null;
+
+      // Enforce strict no-link / no-phone / anti-scam moderation on study room metadata
+      for (const fieldValue of [title, description, courseCode ?? '']) {
+        if (!fieldValue) continue;
+        const moderation = checkTextModeration(fieldValue);
+        if (!moderation.allowed) {
+          return NextResponse.json(
+            {
+              error:
+                moderation.reason ||
+                'Links and phone numbers are blocked in study room names and descriptions.',
+            },
+            { status: 400 }
+          );
+        }
+      }
 
       const created = await db.conversation.create({
         data: {

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { readStoredMediaBytes } from '@/lib/objectStorage';
+import { getPublicMediaRedirectUrl, readStoredMediaBytes } from '@/lib/objectStorage';
 import { isMissingSchemaError } from '@/lib/security';
 import { ALLOWED_YARD_IMAGE_TYPES } from '@/lib/yardMedia';
 
@@ -24,15 +24,39 @@ export async function GET(
       return NextResponse.json({ error: 'Image not found.' }, { status: 404 });
     }
 
-    // Hide image if its linked post was removed by moderation
-    const deletedLink = await db.yardMessage
-      .findFirst({
-        where: { mediaId: id, isDeleted: true },
-        select: { id: true },
-      })
-      .catch(() => null);
-    if (deletedLink) {
-      return NextResponse.json({ error: 'Image removed.' }, { status: 404 });
+    // Hide private payment receipt proofs, private DM/group photos, and moderation-removed posts
+    const [deletedLink, receiptMarker, chatImageMarker] = await Promise.all([
+      db.yardMessage
+        .findFirst({
+          where: { mediaId: id, isDeleted: true },
+          select: { id: true },
+        })
+        .catch(() => null),
+      db.systemSetting
+        .findUnique({
+          where: { key: `payment_receipt:${id}` },
+          select: { key: true },
+        })
+        .catch(() => null),
+      db.systemSetting
+        .findUnique({
+          where: { key: `chat_image:${id}` },
+          select: { key: true },
+        })
+        .catch(() => null),
+    ]);
+    if (deletedLink || receiptMarker || chatImageMarker) {
+      return NextResponse.json({ error: 'Image not found.' }, { status: 404 });
+    }
+
+    const redirectUrl = getPublicMediaRedirectUrl(media.dataBase64, 'image');
+    if (redirectUrl) {
+      return NextResponse.redirect(redirectUrl, {
+        status: 302,
+        headers: {
+          'Cache-Control': 'public, max-age=86400, s-maxage=31536000',
+        },
+      });
     }
 
     const bytes = await readStoredMediaBytes(media.dataBase64);
