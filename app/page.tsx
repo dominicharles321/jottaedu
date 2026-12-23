@@ -1,5 +1,5 @@
 'use client';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { signIn, signOut, useSession } from 'next-auth/react';
 import { useAppTheme } from '@/components/ThemeProvider';
@@ -357,6 +357,8 @@ function YardPost({
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabView>('home');
+  const hasSyncedInitialTabRef = useRef(false);
+  const pendingInitialTabRef = useRef<TabView | null>(null);
   const [feedTab, setFeedTab] = useState<'foryou' | 'updates' | 'yard'>('foryou');
   const { isDarkMode, setIsDarkMode } = useAppTheme();
   const { data: session, status: sessionStatus } = useSession();
@@ -617,10 +619,17 @@ export default function HomePage() {
       requestedTab === 'pass' ||
       requestedTab === 'courses' ||
       requestedTab === 'yard' ||
-      requestedTab === 'blitz' ||
-      requestedTab === 'home'
+      requestedTab === 'blitz'
     ) {
+      pendingInitialTabRef.current = requestedTab;
       setActiveTab(requestedTab);
+    } else {
+      hasSyncedInitialTabRef.current = true;
+      if (requestedTab === 'home') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('tab');
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
     }
     const refCode = params.get('ref')?.trim().replace(/^@/, '') ?? '';
     if (/^[a-zA-Z0-9_]{3,20}$/.test(refCode)) {
@@ -631,6 +640,28 @@ export default function HomePage() {
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (pendingInitialTabRef.current !== null) {
+      if (activeTab === pendingInitialTabRef.current) {
+        pendingInitialTabRef.current = null;
+        hasSyncedInitialTabRef.current = true;
+      }
+      return;
+    }
+    if (!hasSyncedInitialTabRef.current) return;
+    const url = new URL(window.location.href);
+    const currentParam = url.searchParams.get('tab');
+    const desiredParam = activeTab === 'home' ? null : activeTab;
+    if (currentParam === desiredParam) return;
+    if (desiredParam) {
+      url.searchParams.set('tab', desiredParam);
+    } else {
+      url.searchParams.delete('tab');
+    }
+    const nextRelative = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(null, '', nextRelative);
+  }, [activeTab]);
 
   useEffect(() => {
     const handleStatsUpdate = (event: Event) => {
