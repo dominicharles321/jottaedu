@@ -27,18 +27,27 @@ export function mapAdminCourseError(
   fallbackMessage: string
 ): MappedCourseError {
   const code = extractPrismaErrorCode(error);
-  if (code === 'P2002') {
+  const metaCode =
+    error &&
+    typeof error === 'object' &&
+    'meta' in error &&
+    (error as { meta?: unknown }).meta &&
+    typeof (error as { meta: { code?: unknown } }).meta === 'object'
+      ? String((error as { meta: { code?: unknown } }).meta.code ?? '')
+      : '';
+
+  if (code === 'P2002' || (code === 'P2010' && metaCode === '23505')) {
     return {
       status: 409,
       error: 'A course with that code already exists.',
-      code,
+      code: code === 'P2010' ? 'P2002' : code,
     };
   }
-  if (code === 'P2003') {
+  if (code === 'P2003' || (code === 'P2010' && metaCode === '23503')) {
     return {
       status: 400,
       error: 'Selected school was not found. Refresh the page and choose a school again.',
-      code,
+      code: code === 'P2010' ? 'P2003' : code,
     };
   }
   if (code === 'P2025') {

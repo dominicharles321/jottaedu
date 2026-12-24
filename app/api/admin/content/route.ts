@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { AcademicLevel, ContentStatus, Prisma, SubjectType } from '@prisma/client';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { mapAdminCourseError } from '@/lib/admin/courseErrors';
+import { createCourseCompat } from '@/lib/admin/createCourseCompat';
 import { db } from '@/lib/db';
 import { isMissingSchemaError } from '@/lib/security';
 import { getSchemaCapabilities, invalidateSchemaCapabilitiesCache } from '@/lib/schemaReady';
@@ -160,8 +161,7 @@ export async function POST(request: Request) {
         }
       }
 
-      const caps = await getSchemaCapabilities();
-      const baseCourseData: Prisma.CourseUncheckedCreateInput = {
+      const course = await createCourseCompat({
         code,
         title,
         description,
@@ -170,39 +170,8 @@ export async function POST(request: Request) {
         subjectType: subjectType as SubjectType,
         isNational,
         schoolId: resolvedSchoolId,
-      };
-      const courseSelect = {
-        id: true,
-        code: true,
-        title: true,
-        description: true,
-        level: true,
-        subjectType: true,
-        isNational: true,
-        schoolId: true,
-        specialInstructions: true,
-        createdAt: true,
-        updatedAt: true,
-        school: { select: { id: true, shortName: true, fullName: true } },
-      } as const;
-
-      let course;
-      try {
-        course = await db.course.create({
-          data: {
-            ...baseCourseData,
-            ...(caps.hasCourseDepartmentColumn ? { department } : {}),
-          },
-          select: courseSelect,
-        });
-      } catch (createError) {
-        if (!isMissingSchemaError(createError)) throw createError;
-        invalidateSchemaCapabilitiesCache();
-        course = await db.course.create({
-          data: baseCourseData,
-          select: courseSelect,
-        });
-      }
+        department,
+      });
 
       if (department) {
         await db.systemSetting

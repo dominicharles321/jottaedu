@@ -73,6 +73,7 @@ import {
   extractPrismaErrorCode,
   mapAdminCourseError,
 } from './admin/courseErrors';
+import { isMissingCourseDepartmentError } from './admin/createCourseCompat';
 import { collectYardAuthorRefs } from './yard/authorAvatars';
 import { db } from './db';
 
@@ -788,6 +789,34 @@ test('mapAdminCourseError translates Prisma errors into actionable HTTP statuses
   const unknown = mapAdminCourseError({ code: 'P9999' }, 'Could not create the course.');
   assert.equal(unknown.status, 500);
   assert.ok(unknown.error.includes('P9999'));
+
+  // Raw SQL constraint errors (P2010 wrapping Postgres codes)
+  assert.deepEqual(
+    mapAdminCourseError({ code: 'P2010', meta: { code: '23505' } }, 'Could not create the course.'),
+    {
+      status: 409,
+      error: 'A course with that code already exists.',
+      code: 'P2002',
+    }
+  );
+  assert.equal(
+    mapAdminCourseError({ code: 'P2010', meta: { code: '23503' } }, 'Fallback').status,
+    400
+  );
+
+  // Missing Course.department detector
+  assert.equal(
+    isMissingCourseDepartmentError({ code: 'P2022', meta: { column: 'Course.department' } }),
+    true
+  );
+  assert.equal(
+    isMissingCourseDepartmentError({ code: 'P2022', meta: { column: 'Course.otherColumn' } }),
+    false
+  );
+  assert.equal(
+    isMissingCourseDepartmentError({ code: 'P2002', meta: { column: 'Course.department' } }),
+    false
+  );
 });
 
 test('collectYardAuthorRefs gathers top-level, reply, and nested reply authors', () => {

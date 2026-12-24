@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AcademicLevel, ContentStatus, SubjectType } from '@prisma/client';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
+import { createCourseCompat } from '@/lib/admin/createCourseCompat';
 import { db } from '@/lib/db';
 import { checkAndRecordRateLimit } from '@/lib/security';
 
@@ -472,18 +473,18 @@ export async function POST() {
       });
 
       if (!course) {
-        course = await db.course.create({
-          data: {
-            code: seedCourse.code,
-            title: seedCourse.title,
-            description: seedCourse.description,
-            level: seedCourse.level,
-            subjectType: seedCourse.subjectType,
-            isNational: true,
-            specialInstructions: seedCourse.specialInstructions,
-          },
-          select: { id: true, code: true },
+        const createdCourse = await createCourseCompat({
+          code: seedCourse.code,
+          title: seedCourse.title,
+          description: seedCourse.description,
+          level: seedCourse.level,
+          subjectType: seedCourse.subjectType,
+          isNational: true,
+          schoolId: null,
+          specialInstructions: seedCourse.specialInstructions,
+          department: '',
         });
+        course = { id: createdCourse.id, code: createdCourse.code };
         coursesCreated += 1;
         createdCourseCodes.push(course.code);
       }
