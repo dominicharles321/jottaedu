@@ -467,3 +467,122 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Could not update the topic.' }, { status: 500 });
   }
 }
+
+export async function DELETE(request: Request) {
+  const admin = await requireAdmin();
+  if (!admin.ok) {
+    return NextResponse.json({ error: admin.error }, { status: admin.status });
+  }
+
+  let input: unknown = null;
+  try {
+    input = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+  }
+  if (!isRecord(input)) {
+    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+  }
+
+  try {
+    if (input.mode === 'DELETE_ALL_COURSES') {
+      const summary = await db.$transaction(async (transaction) => {
+        const deletedScores = await transaction.quizScore.deleteMany({});
+        const deletedReports = await transaction.mistakeReport.deleteMany({});
+        const deletedVersions = await transaction.topicVersion.deleteMany({});
+        const deletedYardTopicNotes = await transaction.yardMessage.deleteMany({
+          where: { topicId: { not: null } },
+        });
+        const deletedTopics = await transaction.topic.deleteMany({});
+        const deletedCourses = await transaction.course.deleteMany({});
+        await transaction.systemSetting.deleteMany({
+          where: {
+            OR: [
+              { key: { startsWith: 'course_meta:' } },
+              { key: { startsWith: 'confusion:' } },
+            ],
+          },
+        });
+        return {
+          coursesDeleted: deletedCourses.count,
+          topicsDeleted: deletedTopics.count,
+          versionsDeleted: deletedVersions.count,
+          scoresDeleted: deletedScores.count,
+          reportsDeleted: deletedReports.count,
+          yardCommentsDeleted: deletedYardTopicNotes.count,
+        };
+      });
+
+      await logAdminAction(admin.email, 'ALL_COURSES_DELETED', undefined, summary);
+      return NextResponse.json({
+        ok: true,
+        ...summary,
+        summary: `Deleted ${summary.coursesDeleted} course${summary.coursesDeleted === 1 ? '' : 's'} and ${summary.topicsDeleted} topic${summary.topicsDeleted === 1 ? '' : 's'}.`,
+      });
+    }
+
+    const courseId = typeof input.courseId === 'string' ? input.courseId.trim() : '';
+    if (courseId) {
+      const existing = await db.course.findUnique({
+        where: { id: courseId },
+        select: { id: true, code: true, title: true, topics: { select: { id: true } } },
+      });
+      if (!existing) {
+        return NextResponse.json({ error: 'Course not found.' }, { status: 404 });
+      }
+      const topicIds = existing.topics.map((t) => t.id);
+      await db.$transaction(async (transaction) => {
+        if (topicIds.length > 0) {
+          await transaction.quizScore.deleteMany({ where: { topicId: { in: topicIds } } });
+          await transaction.mistakeReport.deleteMany({ where: { topicId: { in: topicIds } } });
+          await transaction.topicVersion.deleteMany({ where: { topicId: { in: topicIds } } });
+          await transaction.yardMessage.deleteMany({ where: { topicId: { in: topicIds } } });
+          await transaction.topic.deleteMany({ where: { courseId } });
+          await transaction.systemSetting.deleteMany({
+            where: { key: { in: topicIds.map((id) => `confusion:${id}`) } },
+          });
+        }
+        await transaction.course.delete({ where: { id: courseId } });
+        await transaction.systemSetting.deleteMany({
+          where: { key: `course_meta:${courseId}` },
+        });
+      });
+
+      await logAdminAction(admin.email, 'COURSE_DELETED', courseId, {
+        code: existing.code,
+        topicsDeleted: topicIds.length,
+      });
+      return NextResponse.json({ ok: true, coursesDeleted: 1, topicsDeleted: topicIds.length });
+    }
+
+    const topicId = typeof input.topicId === 'string' ? input.topicId.trim() : '';
+    if (topicId) {
+      const existing = await db.topic.findUnique({
+        where: { id: topicId },
+        select: { id: true, title: true, courseId: true },
+      });
+      if (!existing) {
+        return NextResponse.json({ error: 'Topic not found.' }, { status: 404 });
+      }
+      await db.$transaction(async (transaction) => {
+        await transaction.quizScore.deleteMany({ where: { topicId } });
+        await transaction.mistakeReport.deleteMany({ where: { topicId } });
+        await transaction.topicVersion.deleteMany({ where: { topicId } });
+        await transaction.yardMessage.deleteMany({ where: { topicId } });
+        await transaction.topic.delete({ where: { id: topicId } });
+        await transaction.systemSetting.deleteMany({ where: { key: `confusion:${topicId}` } });
+      });
+
+      await logAdminAction(admin.email, 'TOPIC_DELETED', topicId, {
+        title: existing.title,
+        courseId: existing.courseId,
+      });
+      return NextResponse.json({ ok: true, topicsDeleted: 1 });
+    }
+
+    return NextResponse.json({ error: 'Specify mode, courseId, or topicId to delete.' }, { status: 400 });
+  } catch (error) {
+    console.error('Admin content deletion failed:', error);
+    return NextResponse.json({ error: 'Could not delete course content.' }, { status: 500 });
+  }
+}

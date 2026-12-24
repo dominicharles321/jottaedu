@@ -25,6 +25,10 @@ function matchesCondition(value: unknown, condition: unknown): boolean {
       const hay = String(value ?? '').toLowerCase();
       if (!hay.includes(cond.contains.toLowerCase())) return false;
     }
+    if ('startsWith' in cond && typeof cond.startsWith === 'string') {
+      const hay = String(value ?? '');
+      if (!hay.startsWith(cond.startsWith)) return false;
+    }
     if ('gt' in cond) {
       const a = value instanceof Date ? value.getTime() : Number(value);
       const b = cond.gt instanceof Date ? cond.gt.getTime() : Number(cond.gt);
@@ -145,52 +149,8 @@ function createInitialMockStore(): Store {
     payment: [],
     foundingOfferSeat: [],
     referral: [],
-    course: [
-      {
-        id: 'course-gst101',
-        code: 'GST 101',
-        title: 'Use of English & Communication Skills',
-        description: 'Grammar, comprehension, essay structure, and CBT exam drills.',
-        level: 'L100',
-        subjectType: 'LANGUAGE',
-        isNational: true,
-        schoolId: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'course-mth101',
-        code: 'MTH 101',
-        title: 'Elementary Mathematics I',
-        description: 'Sets, indices, logarithms, sequences, and quadratics simplified.',
-        level: 'L100',
-        subjectType: 'MATHS',
-        isNational: true,
-        schoolId: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    topic: [
-      {
-        id: 'topic-gst101-1',
-        courseId: 'course-gst101',
-        chapter: 'Module 1: Foundations',
-        title: 'Sentence Structure & Concord Rules',
-        order: 1,
-        content: '# Sentence Structure & Concord\n\nSubject-verb agreement is tested heavily in GST 101 CBT exams.\n\n## Core Rule\nA singular subject takes a singular verb, while a plural subject takes a plural verb.\n\n## Quick Exam Trap\nWords like **everyone**, **each**, and **neither** take singular verbs.',
-        gistSummary: 'Singular subjects pair with singular verbs.\nIndefinite pronouns like everyone/each are singular.\nIgnore phrases between subject and verb.',
-        sources: [],
-        sizeBytes: 1420,
-        status: 'PUBLISHED',
-        isFreePreview: true,
-        verifiedBy: 'Jotta Editorial',
-        verifiedAt: now,
-        version: 1,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
+    course: [],
+    topic: [],
     campusPoll: [],
     pollVote: [],
     blitzCard: [],

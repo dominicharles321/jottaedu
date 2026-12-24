@@ -163,7 +163,7 @@ export function LessonBlocks({
           const raw = block.replace(/^```steps\s*/i, '').replace(/```$/g, '').trim();
           const parsed = parseWorkedSteps(raw);
           if (parsed) {
-            return <WorkedStepsCard key={idx} data={parsed} />;
+            return <WorkedStepsCard key={idx} data={parsed} previewOnly={previewOnly} />;
           }
         }
 

@@ -7,14 +7,20 @@ export interface CompressedImageResult {
 
 const MAX_DIMENSION = 1080;
 const JPEG_QUALITY = 0.78;
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_RAW_IMAGE_BYTES = 12 * 1024 * 1024;
 
-export async function compressYardImage(inputFile: File): Promise<CompressedImageResult> {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(inputFile.type)) {
+export function validateYardImageFile(inputFile: File): void {
+  if (!ALLOWED_IMAGE_TYPES.has(inputFile.type)) {
     throw new Error('Choose a JPEG, PNG, or WebP photo.');
   }
-  if (inputFile.size > 12 * 1024 * 1024) {
+  if (inputFile.size > MAX_RAW_IMAGE_BYTES) {
     throw new Error('Original image is too large (max 12 MB).');
   }
+}
+
+export async function compressYardImage(inputFile: File): Promise<CompressedImageResult> {
+  validateYardImageFile(inputFile);
 
   const objectUrl = URL.createObjectURL(inputFile);
   try {

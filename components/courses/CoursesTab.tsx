@@ -268,7 +268,26 @@ export function CoursesTab({
     }
   };
 
-  const activeReviewItem = weakSpots[reviewIdx] ?? weakSpots[0] ?? null;
+  const visibleWeakSpots = useMemo(() => {
+    if (courses.length === 0) return [];
+    const availableCodes = new Set(courses.map((course) => course.code));
+    return weakSpots.filter((item) => availableCodes.has(item.courseCode));
+  }, [courses, weakSpots]);
+
+  const visibleBookmarkCount = useMemo(() => {
+    if (courses.length === 0) return 0;
+    const availableCodes = new Set(courses.map((course) => course.code));
+    return bookmarkedIds.filter((code) => availableCodes.has(code)).length;
+  }, [bookmarkedIds, courses]);
+
+  const activeReviewItem = visibleWeakSpots[reviewIdx] ?? visibleWeakSpots[0] ?? null;
+
+  const hasValidLastRead = useMemo(() => {
+    if (!lastRead || courses.length === 0) return false;
+    return courses.some(
+      (course) => course.id === lastRead.courseId || course.code === lastRead.courseCode
+    );
+  }, [courses, lastRead]);
 
   const filtered = useMemo(() => {
     return courses.filter((course) => {
@@ -339,9 +358,9 @@ export function CoursesTab({
         </div>
 
         {/* Simple Filter Row */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {!levelLocked ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(['100', '200', '300', '400'] as const).map((lvl) => {
                 const active = level === lvl;
                 return (
@@ -401,7 +420,7 @@ export function CoursesTab({
               {(
                 [
                   { id: 'all', label: 'All' },
-                  { id: 'saved', label: `Saved${bookmarkedIds.length > 0 ? ` (${bookmarkedIds.length})` : ''}` },
+                  { id: 'saved', label: `Saved${visibleBookmarkCount > 0 ? ` (${visibleBookmarkCount})` : ''}` },
                 ] as const
               ).map((item) => {
                 const active = filter === item.id;
@@ -426,7 +445,7 @@ export function CoursesTab({
       </div>
 
       {/* Pick Up Where You Left Off Card */}
-      {lastRead && lastReadProgress && filter === 'all' && !searchQuery && (
+      {hasValidLastRead && lastRead && lastReadProgress && filter === 'all' && !searchQuery && (
         <Link
           href={continueHref}
           className="jotta-press jotta-sheen-surface block rounded-2xl border border-[var(--accent-cyan)]/35 bg-[var(--accent-cyan-tint)] px-4 py-3.5"
@@ -459,7 +478,7 @@ export function CoursesTab({
       )}
 
       {/* Weak-Spot Revision Queue Card */}
-      {weakSpots.length > 0 && filter === 'all' && !searchQuery && (
+      {visibleWeakSpots.length > 0 && filter === 'all' && !searchQuery && (
         <button
           type="button"
           onClick={() => {
@@ -478,7 +497,7 @@ export function CoursesTab({
                 Weak-Spot Review
               </p>
               <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
-                {weakSpots.length} missed {weakSpots.length === 1 ? 'question' : 'questions'} ready for a quick check
+                {visibleWeakSpots.length} missed {visibleWeakSpots.length === 1 ? 'question' : 'questions'} ready for a quick check
               </p>
             </div>
           </div>
@@ -493,12 +512,18 @@ export function CoursesTab({
         {filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-10 text-center">
             <p className="font-heading text-sm font-bold text-[var(--text-primary)]">
-              {filter === 'saved' ? 'No saved courses yet' : 'No matching courses'}
+              {filter === 'saved'
+                ? 'No saved courses yet'
+                : courses.length === 0
+                  ? 'No courses published yet'
+                  : 'No matching courses'}
             </p>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
               {filter === 'saved'
                 ? 'Tap the bookmark icon on any course to keep it handy here.'
-                : 'Try a shorter course code or clear your search.'}
+                : courses.length === 0
+                  ? 'New courses added in Admin Studio will appear here as soon as they are published.'
+                  : 'Try a shorter course code or clear your search.'}
             </p>
           </div>
         ) : (
@@ -624,7 +649,7 @@ export function CoursesTab({
                     {activeReviewItem.courseCode} · {activeReviewItem.topicTitle}
                   </span>
                   <span className="tabular-nums text-[var(--accent-violet)]">
-                    {weakSpots.length} left · Streak {activeReviewItem.streak}/3
+                    {visibleWeakSpots.length} left · Streak {activeReviewItem.streak}/3
                   </span>
                 </div>
 
@@ -687,12 +712,12 @@ export function CoursesTab({
                       onClick={() => {
                         setPickedOption(null);
                         setReviewIdx((prev) =>
-                          weakSpots.length > 0 ? (prev + 1) % weakSpots.length : 0
+                          visibleWeakSpots.length > 0 ? (prev + 1) % visibleWeakSpots.length : 0
                         );
                       }}
                       className="jotta-btn-cyan w-full rounded-xl py-2.5 text-xs font-extrabold"
                     >
-                      {weakSpots.length > 1 ? 'Next Weak Spot' : 'Close Review'}
+                      {visibleWeakSpots.length > 1 ? 'Next Weak Spot' : 'Close Review'}
                     </button>
                   </div>
                 )}

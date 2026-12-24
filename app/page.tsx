@@ -48,6 +48,15 @@ import { CgpaCalculator, readStoredCgpaLabel } from '@/components/cgpa/CgpaCalcu
 import { AssignmentScannerModal } from '@/components/home/AssignmentScannerModal';
 import { formatRelativeTime } from '@/lib/yardMedia';
 import { filterCoursesForStudent } from '@/lib/courseFilter';
+import {
+  appendOptimisticReply,
+  makeOptimisticId,
+  preloadImageUrl,
+  removeOptimisticPost,
+  removeOptimisticReply,
+  replaceOptimisticPost,
+  replaceOptimisticReply,
+} from '@/lib/yard/optimisticQueue';
 import { AppHeader } from '@/components/shell/AppHeader';
 import { BottomNav } from '@/components/shell/BottomNav';
 import { NotificationsDrawer, type NotificationItem } from '@/components/shell/NotificationsDrawer';
@@ -123,63 +132,7 @@ const DEFAULT_POLL: PollData = {
   userVote: null,
 };
 
-const COURSES: Course[] = [
-  {
-    id: '',
-    code: 'PUH 101',
-    title: 'Introduction to Public Health & Disease Surveillance',
-    description: 'Includes 60-Second Gist cheat sheets & full textbook notes.',
-    level: '100',
-    scope: 'All Schools',
-    meta: '8 Topics • Audio Listen',
-    isFree: true,
-    topicCount: 8,
-  },
-  {
-    id: '',
-    code: 'PUH 102',
-    title: 'Environmental Health & Sanitation Systems',
-    description: 'Water purification, waste disposal, and urban sanitation regulations.',
-    level: '100',
-    scope: 'All Schools',
-    meta: '6 Topics • Quizzes',
-    isFree: false,
-    topicCount: 6,
-  },
-  {
-    id: '',
-    code: 'GST 101',
-    title: 'Use of English & Communication Skills',
-    description: 'Required across all departments. Concord, tenses & essay tricks.',
-    level: '100',
-    scope: 'National Course',
-    meta: '12 Topics • Quizzes',
-    isFree: false,
-    topicCount: 12,
-  },
-  {
-    id: '',
-    code: 'PUH 201',
-    title: 'Principles of Epidemiology & Biostatistics',
-    description: 'Incidence vs prevalence, study designs, and rates with worked examples.',
-    level: '200',
-    scope: 'All Schools',
-    meta: '10 Topics • Worked Examples',
-    isFree: true,
-    topicCount: 10,
-  },
-  {
-    id: '',
-    code: 'PUH 202',
-    title: 'Health Education & Community Health Promotion',
-    description: 'Behaviour change models, campaign planning, and primary health care.',
-    level: '200',
-    scope: 'All Schools',
-    meta: '7 Topics • Quizzes',
-    isFree: false,
-    topicCount: 7,
-  },
-];
+const COURSES: Course[] = [];
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
@@ -411,10 +364,10 @@ export default function HomePage() {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [chatInput, setChatInput] = useState('');
   const [chatWarning, setChatWarning] = useState('');
-  const [chatSubmitting, setChatSubmitting] = useState(false);
+  const chatSubmitting = false;
   const [expandedReplyIds, setExpandedReplyIds] = useState<string[]>([]);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [replySubmittingIds, setReplySubmittingIds] = useState<string[]>([]);
+  const replySubmittingIds: string[] = [];
   const [poppedLikeId, setPoppedLikeId] = useState<string | null>(null);
   const [freeMsgsLeft, setFreeMsgsLeft] = useState(3);
 
@@ -719,7 +672,7 @@ export default function HomePage() {
         const match = cached.schools.find((s) => s.id === cached.selectedSchoolId);
         if (match) setSelectedSchool(match);
       }
-      if (Array.isArray(cached.courses) && cached.courses.length > 0) {
+      if (Array.isArray(cached.courses)) {
         setCourses(cached.courses);
       }
     } catch {
@@ -766,74 +719,78 @@ export default function HomePage() {
           setUserPoints(profile.totalPoints);
         }
 
-        if (data.courses.length > 0) {
-          setCourses(
-            data.courses.map((course) => ({
-              id: course.id,
-              code: course.code,
-              title: course.title,
-              description: course.description,
-              level: course.level.replace(/^L/, ''),
-              scope: course.isNational
-                ? 'All Schools'
-                : [course.schoolShort, course.department].filter(Boolean).join(' · ') || 'School Course',
-              meta: `${course.topicCount} ${course.topicCount === 1 ? 'Topic' : 'Topics'} • Quizzes`,
-              isFree: course.topics.some((topic) => topic.isFreePreview),
-              topicCount: course.topicCount,
-              isNational: course.isNational,
-              schoolShort: course.schoolShort ?? null,
-              department: course.department ?? '',
-            }))
-          );
-        }
+        setCourses(
+          Array.isArray(data.courses)
+            ? data.courses.map((course) => ({
+                id: course.id,
+                code: course.code,
+                title: course.title,
+                description: course.description,
+                level: course.level.replace(/^L/, ''),
+                scope: course.isNational
+                  ? 'All Schools'
+                  : [course.schoolShort, course.department].filter(Boolean).join(' · ') || 'School Course',
+                meta: `${course.topicCount} ${course.topicCount === 1 ? 'Topic' : 'Topics'} • Quizzes`,
+                isFree: course.topics.some((topic) => topic.isFreePreview),
+                topicCount: course.topicCount,
+                isNational: course.isNational,
+                schoolShort: course.schoolShort ?? null,
+                department: course.department ?? '',
+              }))
+            : []
+        );
         if (data.messages.length > 0) {
-          setMessages(
-            data.messages.map((message) => ({
-              id: message.id,
-              nickname: message.nickname,
-              school: message.schoolShort,
-              level: message.level,
-              isFounding: message.isFounding,
-              text: message.content,
-              imageUrl: message.imageUrl ?? null,
-              tag: message.tag ?? null,
-              time: formatRelativeTime(message.createdAt),
-              createdAt: message.createdAt,
-              scope: message.schoolShort,
-              likes: message.likes,
-              hasLiked: message.hasLiked,
-              reposts: typeof message.reposts === 'number' ? message.reposts : 0,
-              hasReposted: Boolean(message.hasReposted),
-              poll: message.poll ?? null,
-              replies: message.replies.map((reply) => ({
-                id: reply.id,
-                nickname: reply.nickname,
-                school: reply.schoolShort,
-                level: reply.level,
-                isFounding: reply.isFounding,
-                text: reply.content,
-                time: formatRelativeTime(reply.createdAt),
-                createdAt: reply.createdAt,
-                scope: reply.schoolShort,
-                likes: reply.likes,
-                hasLiked: reply.hasLiked,
-                replies: reply.replies.map((nestedReply) => ({
-                  id: nestedReply.id,
-                  nickname: nestedReply.nickname,
-                  school: nestedReply.schoolShort,
-                  level: nestedReply.level,
-                  isFounding: nestedReply.isFounding,
-                  text: nestedReply.content,
-                  time: formatRelativeTime(nestedReply.createdAt),
-                  createdAt: nestedReply.createdAt,
-                  scope: nestedReply.schoolShort,
-                  likes: nestedReply.likes,
-                  hasLiked: nestedReply.hasLiked,
-                  replies: [],
-                })),
+          const incomingMessages: ChatMessage[] = data.messages.map((message) => ({
+            id: message.id,
+            nickname: message.nickname,
+            school: message.schoolShort,
+            level: message.level,
+            isFounding: message.isFounding,
+            text: message.content,
+            imageUrl: message.imageUrl ?? null,
+            tag: message.tag ?? null,
+            time: formatRelativeTime(message.createdAt),
+            createdAt: message.createdAt,
+            scope: message.schoolShort,
+            likes: message.likes,
+            hasLiked: message.hasLiked,
+            reposts: typeof message.reposts === 'number' ? message.reposts : 0,
+            hasReposted: Boolean(message.hasReposted),
+            poll: message.poll ?? null,
+            replies: message.replies.map((reply) => ({
+              id: reply.id,
+              nickname: reply.nickname,
+              school: reply.schoolShort,
+              level: reply.level,
+              isFounding: reply.isFounding,
+              text: reply.content,
+              time: formatRelativeTime(reply.createdAt),
+              createdAt: reply.createdAt,
+              scope: reply.schoolShort,
+              likes: reply.likes,
+              hasLiked: reply.hasLiked,
+              replies: reply.replies.map((nestedReply) => ({
+                id: nestedReply.id,
+                nickname: nestedReply.nickname,
+                school: nestedReply.schoolShort,
+                level: nestedReply.level,
+                isFounding: nestedReply.isFounding,
+                text: nestedReply.content,
+                time: formatRelativeTime(nestedReply.createdAt),
+                createdAt: nestedReply.createdAt,
+                scope: nestedReply.schoolShort,
+                likes: nestedReply.likes,
+                hasLiked: nestedReply.hasLiked,
+                replies: [],
               })),
-            }))
-          );
+            })),
+          }));
+          setMessages((current) => {
+            const pendingTop = current.filter(
+              (m) => m.pending && !incomingMessages.some((inc) => inc.id === m.id)
+            );
+            return [...pendingTop, ...incomingMessages];
+          });
         }
         setYardMediaDbReady(data.yardMediaDbReady !== false);
         if (data.blitzCards.length > 0) {
@@ -1118,108 +1075,159 @@ export default function HomePage() {
       return false;
     }
 
+    const tempId = makeOptimisticId('temp-yard');
+    const localPreviewUrl = imageFile ? URL.createObjectURL(imageFile) : null;
+    const optimisticMsg: ChatMessage = {
+      id: tempId,
+      nickname: currentUser?.profile?.nickname ?? 'Student',
+      school: selectedSchool.short,
+      level: `${level}L`,
+      isFounding: Boolean(currentUser?.profile?.isFoundingMember),
+      isMine: true,
+      canDelete: true,
+      text: text || 'Shared a campus photo',
+      imageUrl: localPreviewUrl,
+      tag: postMode === 'question' ? 'question' : null,
+      time: 'Just now',
+      scope: selectedSchool.short,
+      likes: 0,
+      hasLiked: false,
+      reposts: 0,
+      hasReposted: false,
+      poll:
+        postMode === 'poll' && pollOptions
+          ? {
+              options: pollOptions.map((label) => ({ label, votes: 0 })),
+              totalVotes: 0,
+              userVote: null,
+            }
+          : null,
+      replies: [],
+      replyCount: 0,
+      pending: true,
+    };
+
     if (parentId) {
-      setReplySubmittingIds((current) => [...current, parentId]);
+      setChatWarning('');
+      setMessages((current) => appendOptimisticReply(current, parentId, optimisticMsg));
+      setReplyDrafts((current) => ({ ...current, [parentId]: '' }));
     } else {
       setChatWarning('');
-      setChatSubmitting(true);
+      setMessages((current) => [optimisticMsg, ...current]);
+      setChatInput('');
+      setFreeMsgsLeft((count) => Math.max(0, count - 1));
     }
-    try {
-      let mediaId: string | undefined;
-      if (imageFile && !parentId) {
-        const formData = new FormData();
-        formData.append('image', imageFile);
-        const uploadRes = await fetch('/api/yard/media', {
-          method: 'POST',
-          body: formData,
-        });
-        const uploadJson = (await uploadRes.json().catch(() => null)) as {
-          id?: string;
-          error?: string;
-        } | null;
-        if (!uploadRes.ok || !uploadJson?.id) {
-          throw new Error(uploadJson?.error ?? 'Could not upload photo.');
+
+    const schoolSnapshot = selectedSchool.short;
+    const levelSnapshot = `${level}L`;
+    const nicknameSnapshot = currentUser?.profile?.nickname;
+
+    void (async () => {
+      try {
+        let mediaId: string | undefined;
+        if (imageFile && !parentId) {
+          const formData = new FormData();
+          formData.append('image', imageFile);
+          const uploadRes = await fetch('/api/yard/media', {
+            method: 'POST',
+            body: formData,
+          });
+          const uploadJson = (await uploadRes.json().catch(() => null)) as {
+            id?: string;
+            error?: string;
+          } | null;
+          if (!uploadRes.ok || !uploadJson?.id) {
+            throw new Error(uploadJson?.error ?? 'Could not upload photo.');
+          }
+          mediaId = uploadJson.id;
         }
-        mediaId = uploadJson.id;
-      }
 
-      const response = await fetch('/api/yard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content: text,
-          schoolShort: selectedSchool.short,
-          level: `${level}L`,
-          ...(currentUser?.profile?.nickname ? { nickname: currentUser.profile.nickname } : {}),
-          ...(parentId ? { parentId } : { postMode }),
-          ...(pollOptions && postMode === 'poll' ? { pollOptions } : {}),
-          ...(mediaId ? { mediaId } : {}),
-        }),
-      });
-      const result = (await response.json()) as {
-        message?: {
-          id: string;
-          nickname: string;
-          schoolShort: string;
-          level: string;
-          isFounding: boolean;
-          content: string;
-          imageUrl?: string | null;
-          tag?: string | null;
-          likes: number;
-          reposts?: number;
-          hasReposted?: boolean;
-          poll?: ChatMessage['poll'];
+        const response = await fetch('/api/yard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: text,
+            schoolShort: schoolSnapshot,
+            level: levelSnapshot,
+            ...(nicknameSnapshot ? { nickname: nicknameSnapshot } : {}),
+            ...(parentId ? { parentId } : { postMode }),
+            ...(pollOptions && postMode === 'poll' ? { pollOptions } : {}),
+            ...(mediaId ? { mediaId } : {}),
+          }),
+        });
+        const result = (await response.json()) as {
+          message?: {
+            id: string;
+            nickname: string;
+            schoolShort: string;
+            level: string;
+            isFounding: boolean;
+            content: string;
+            imageUrl?: string | null;
+            tag?: string | null;
+            likes: number;
+            reposts?: number;
+            hasReposted?: boolean;
+            poll?: ChatMessage['poll'];
+          };
+          error?: string;
         };
-        error?: string;
-      };
-      if (!response.ok || !result.message) throw new Error(result.error ?? 'Could not send message.');
+        if (!response.ok || !result.message) {
+          throw new Error(result.error ?? 'Could not send message.');
+        }
 
-      const saved = result.message;
-      const newMsg: ChatMessage = {
-        id: saved.id,
-        nickname: saved.nickname,
-        school: saved.schoolShort,
-        level: saved.level,
-        isFounding: saved.isFounding,
-        text: saved.content,
-        imageUrl: saved.imageUrl ?? null,
-        tag: saved.tag ?? null,
-        time: 'Just now',
-        scope: saved.schoolShort,
-        likes: saved.likes,
-        hasLiked: false,
-        reposts: saved.reposts ?? 0,
-        hasReposted: saved.hasReposted ?? false,
-        poll: saved.poll ?? null,
-        replies: [],
-      };
-      if (parentId) {
-        setMessages((current) =>
-          updateMessageTree(current, parentId, (message) => ({
-            ...message,
-            replies: [...message.replies, newMsg],
-          }))
-        );
-        setReplyDrafts((current) => ({ ...current, [parentId]: '' }));
-        setChatWarning('');
-      } else {
-        setMessages((current) => [newMsg, ...current]);
-        setChatInput('');
-        setFreeMsgsLeft((count) => Math.max(0, count - 1));
+        const saved = result.message;
+        const confirmedMsg: ChatMessage = {
+          id: saved.id,
+          nickname: saved.nickname,
+          school: saved.schoolShort,
+          level: saved.level,
+          isFounding: saved.isFounding,
+          isMine: true,
+          canDelete: true,
+          text: saved.content,
+          imageUrl: saved.imageUrl ?? null,
+          tag: saved.tag ?? null,
+          time: 'Just now',
+          scope: saved.schoolShort,
+          likes: saved.likes,
+          hasLiked: false,
+          reposts: saved.reposts ?? 0,
+          hasReposted: saved.hasReposted ?? false,
+          poll: saved.poll ?? null,
+          replies: [],
+          replyCount: 0,
+        };
+
+        if (confirmedMsg.imageUrl) {
+          await preloadImageUrl(confirmedMsg.imageUrl);
+        }
+
+        if (parentId) {
+          setMessages((current) => replaceOptimisticReply(current, parentId, tempId, confirmedMsg));
+        } else {
+          setMessages((current) => replaceOptimisticPost(current, tempId, confirmedMsg));
+        }
+      } catch (error) {
+        console.error('Could not send yard message:', error);
+        if (parentId) {
+          setMessages((current) => removeOptimisticReply(current, parentId, tempId));
+          setReplyDrafts((current) => ({
+            ...current,
+            [parentId]: current[parentId] || text,
+          }));
+        } else {
+          setMessages((current) => removeOptimisticPost(current, tempId));
+          setFreeMsgsLeft((count) => count + 1);
+          if (text) setChatInput((current) => current || text);
+        }
+        setChatWarning(error instanceof Error ? error.message : 'Could not send message.');
+      } finally {
+        if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
       }
-      return true;
-    } catch (error) {
-      console.error('Could not send yard message:', error);
-      setChatWarning(error instanceof Error ? error.message : 'Could not send message.');
-      return false;
-    } finally {
-      if (parentId) {
-        setReplySubmittingIds((current) => current.filter((id) => id !== parentId));
-      } else {
-        setChatSubmitting(false);
-      }
-    }
+    })();
+
+    return true;
   };
 
   const toggleMessageLike = async (messageId: string) => {
@@ -1722,6 +1730,13 @@ export default function HomePage() {
               onPostCreated={(newPost) => {
                 setMessages((current) => [newPost, ...current]);
                 setFreeMsgsLeft((count) => Math.max(0, count - 1));
+              }}
+              onPostReplaced={(tempId, confirmed) => {
+                setMessages((current) => replaceOptimisticPost(current, tempId, confirmed));
+              }}
+              onPostFailed={(tempId) => {
+                setMessages((current) => removeOptimisticPost(current, tempId));
+                setFreeMsgsLeft((count) => count + 1);
               }}
               onMessagesSynced={(synced) => {
                 setMessages(synced);

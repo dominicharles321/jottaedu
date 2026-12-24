@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Compass,
   HelpCircle,
@@ -11,16 +13,24 @@ import {
   LoaderCircle,
   Mic,
   MicOff,
+  Pause,
+  Play,
+  Presentation,
   RotateCcw,
   Sparkles,
+  Volume2,
+  VolumeX,
+  X,
   XCircle,
 } from 'lucide-react';
 import { renderInlineText } from '@/lib/reader/inlineText';
-import type {
-  FadedPracticeData,
-  PauseWhyData,
-  WorkedStepsData,
+import {
+  buildChalkboardStepSpeech,
+  type FadedPracticeData,
+  type PauseWhyData,
+  type WorkedStepsData,
 } from '@/lib/reader/lectureBlocks';
+import { stripMarkdownForSpeech } from '@/lib/reader/speechPages';
 
 export interface MicroCheckData {
   question: string;
@@ -379,12 +389,488 @@ export function ExplainItBackCard({
   );
 }
 
-export function WorkedStepsCard({ data }: { data: WorkedStepsData }) {
+const BOARD_SPEEDS = [0.9, 1.0, 1.2] as const;
+
+export function WorkedStepsCard({
+  data,
+}: {
+  data: WorkedStepsData;
+  previewOnly?: boolean;
+}) {
   const [expanded, setExpanded] = useState(true);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [loadingAudio, setLoadingAudio] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [speed, setSpeed] = useState<(typeof BOARD_SPEEDS)[number]>(1.0);
+  const [voiceNote, setVoiceNote] = useState('');
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const clipCacheRef = useRef<Map<string, string>>(new Map());
+  const boardScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const totalSteps = data.steps.length;
+
+  const stopPlaybackMedia = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore browser synthesis quirks
+      }
+    }
+    setLoadingAudio(false);
+    setIsSpeaking(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopPlaybackMedia();
+    };
+  }, [stopPlaybackMedia]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = speed;
+    }
+  }, [speed]);
+
+  useEffect(() => {
+    if (!boardOpen) return;
+    const scroller = boardScrollRef.current;
+    if (!scroller) return;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+  }, [boardOpen, activeIndex]);
+
+  useEffect(() => {
+    if (!boardOpen || !isPlaying || totalSteps === 0) {
+      stopPlaybackMedia();
+      return;
+    }
+
+    let cancelled = false;
+    const step = data.steps[activeIndex];
+    if (!step) {
+      setIsPlaying(false);
+      return;
+    }
+
+    const advanceAfterStep = () => {
+      if (cancelled) return;
+      setIsSpeaking(false);
+      timerRef.current = window.setTimeout(() => {
+        if (cancelled) return;
+        if (activeIndex < totalSteps - 1) {
+          setActiveIndex((prev) => Math.min(totalSteps - 1, prev + 1));
+        } else {
+          setIsPlaying(false);
+        }
+      }, 480);
+    };
+
+    const spokenText = stripMarkdownForSpeech(
+      buildChalkboardStepSpeech(step, activeIndex, totalSteps, data.answer)
+    );
+    const wordCount = Math.max(4, spokenText.split(/\s+/).filter(Boolean).length);
+    const fallbackMs = Math.round(Math.max(2400, Math.min(7200, wordCount * 310)) / speed);
+
+    const runTimedOrBrowserSpeech = (noteText: string) => {
+      if (cancelled) return;
+      if (noteText) setVoiceNote(noteText);
+
+      if (
+        !muted &&
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        typeof SpeechSynthesisUtterance !== 'undefined'
+      ) {
+        try {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(spokenText);
+          utterance.lang = 'en-NG';
+          utterance.rate = speed;
+          let settled = false;
+          const finishUtterance = (delayMs?: number) => {
+            if (cancelled || settled) return;
+            settled = true;
+            if (typeof delayMs === 'number') {
+              setIsSpeaking(false);
+              timerRef.current = window.setTimeout(advanceAfterStep, delayMs);
+            } else {
+              advanceAfterStep();
+            }
+          };
+          // Safety watchdog in case headless/mobile browsers silently swallow speechSynthesis events
+          timerRef.current = window.setTimeout(() => {
+            finishUtterance();
+          }, fallbackMs + 2500);
+          utterance.onstart = () => {
+            if (!cancelled) setIsSpeaking(true);
+          };
+          utterance.onend = () => {
+            if (timerRef.current !== null) {
+              window.clearTimeout(timerRef.current);
+              timerRef.current = null;
+            }
+            finishUtterance();
+          };
+          utterance.onerror = () => {
+            if (timerRef.current !== null) {
+              window.clearTimeout(timerRef.current);
+              timerRef.current = null;
+            }
+            finishUtterance(Math.min(fallbackMs, 3600));
+          };
+          window.speechSynthesis.speak(utterance);
+          return;
+        } catch {
+          // fall through to reading timer
+        }
+      }
+
+      setIsSpeaking(false);
+      timerRef.current = window.setTimeout(advanceAfterStep, fallbackMs);
+    };
+
+    if (muted) {
+      setVoiceNote('');
+      timerRef.current = window.setTimeout(advanceAfterStep, fallbackMs);
+      return () => {
+        cancelled = true;
+        stopPlaybackMedia();
+      };
+    }
+
+    const playAudioUrl = async (dataUrl: string) => {
+      if (cancelled) return;
+      const audio = new Audio(dataUrl);
+      audio.playbackRate = speed;
+      audioRef.current = audio;
+      setIsSpeaking(true);
+      audio.onended = () => {
+        advanceAfterStep();
+      };
+      audio.onerror = () => {
+        runTimedOrBrowserSpeech('');
+      };
+      try {
+        await audio.play();
+      } catch {
+        runTimedOrBrowserSpeech('');
+      }
+    };
+
+    const cacheKey = `${activeIndex}:${spokenText}`;
+    const cachedUrl = clipCacheRef.current.get(cacheKey);
+    if (cachedUrl) {
+      setVoiceNote('');
+      void playAudioUrl(cachedUrl);
+      return () => {
+        cancelled = true;
+        stopPlaybackMedia();
+      };
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoadingAudio(true);
+    setVoiceNote('');
+
+    fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: spokenText }),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const payload = (await res.json().catch(() => ({}))) as {
+          audioBase64?: string;
+          mimeType?: string;
+          error?: string;
+        };
+        if (cancelled) return;
+        setLoadingAudio(false);
+        if (!res.ok || !payload.audioBase64) {
+          runTimedOrBrowserSpeech('');
+          return;
+        }
+        const url = `data:${payload.mimeType || 'audio/wav'};base64,${payload.audioBase64}`;
+        clipCacheRef.current.set(cacheKey, url);
+        await playAudioUrl(url);
+      })
+      .catch((err) => {
+        if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
+        setLoadingAudio(false);
+        runTimedOrBrowserSpeech('');
+      });
+
+    return () => {
+      cancelled = true;
+      stopPlaybackMedia();
+    };
+  }, [activeIndex, boardOpen, data.answer, data.steps, isPlaying, muted, speed, stopPlaybackMedia, totalSteps]);
+
+  const enterBoardMode = () => {
+    setBoardOpen(true);
+    setActiveIndex(0);
+    setVoiceNote('');
+    setIsPlaying(true);
+  };
+
+  const exitBoardMode = () => {
+    setIsPlaying(false);
+    stopPlaybackMedia();
+    setBoardOpen(false);
+  };
+
+  const cycleSpeed = () => {
+    const idx = BOARD_SPEEDS.indexOf(speed);
+    setSpeed(BOARD_SPEEDS[(idx + 1) % BOARD_SPEEDS.length]);
+  };
+
+  const jumpToStep = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(totalSteps - 1, nextIndex));
+    stopPlaybackMedia();
+    setActiveIndex(clamped);
+  };
+
+  if (boardOpen) {
+    const visibleSteps = data.steps.slice(0, activeIndex + 1);
+    const isFinishedOnLastStep = activeIndex === totalSteps - 1;
+
+    return (
+      <div
+        className="jotta-chalkboard-grid rounded-2xl border border-[#22D3EE]/45 p-4 text-[#F8FAFC]"
+        data-testid="worked-chalkboard"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(148,163,184,0.16)] pb-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[11px] font-bold text-[#22D3EE]">
+              <Presentation className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+              <span className="whitespace-nowrap">Chalkboard Mode</span>
+              <span aria-hidden="true" className="text-[#64748B]">·</span>
+              <span className="tabular-nums text-[#9AA7BA]">
+                Step {activeIndex + 1} / {totalSteps}
+              </span>
+            </div>
+            <h4 className="mt-1 font-heading text-[15px] font-bold leading-snug text-[#F8FAFC]">
+              {renderInlineText(data.title)}
+            </h4>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={cycleSpeed}
+              aria-label={`Lecture speed ${speed}x`}
+              className="min-h-[34px] whitespace-nowrap rounded-lg border border-[rgba(148,163,184,0.2)] bg-[#0F141E] px-2.5 py-1 text-[11px] font-bold tabular-nums text-[#F8FAFC] hover:border-[#22D3EE]/60"
+            >
+              {speed.toFixed(1)}x
+            </button>
+            <button
+              type="button"
+              onClick={() => setMuted((prev) => !prev)}
+              aria-label={muted ? 'Unmute chalkboard voice' : 'Mute chalkboard voice'}
+              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-[rgba(148,163,184,0.2)] bg-[#0F141E] text-[#F8FAFC] hover:border-[#22D3EE]/60"
+            >
+              {muted ? (
+                <VolumeX className="h-3.5 w-3.5 text-[#9AA7BA]" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 text-[#22D3EE]" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={exitBoardMode}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[rgba(148,163,184,0.2)] bg-[#0F141E] px-2.5 py-1 text-[11px] font-bold text-[#9AA7BA] hover:text-[#F8FAFC]"
+            >
+              <X className="h-3.5 w-3.5" />
+              Close
+            </button>
+          </div>
+        </div>
+
+        {data.problem && (
+          <div className="mt-3 rounded-xl border border-[rgba(148,163,184,0.16)] bg-[#0F141E] px-3 py-2.5 text-sm leading-relaxed text-[#F8FAFC]">
+            <span className="mr-1.5 text-[11px] font-bold text-[#9AA7BA]">Problem:</span>
+            {renderInlineText(data.problem)}
+          </div>
+        )}
+
+        <div
+          ref={boardScrollRef}
+          className="mt-3 max-h-[340px] space-y-2.5 overflow-y-auto pr-1"
+        >
+          {visibleSteps.map((step, idx) => {
+            const isCurrent = idx === activeIndex;
+            return (
+              <div
+                key={`board-${step.title}-${idx}`}
+                className={`jotta-chalk-in rounded-xl border px-3 py-2.5 transition-opacity ${
+                  isCurrent
+                    ? 'border-[#22D3EE]/70 bg-[#0F141E] text-[#F8FAFC]'
+                    : 'border-[rgba(148,163,184,0.14)] bg-[#0B0F17]/80 text-[#9AA7BA] opacity-80'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <span
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold tabular-nums ${
+                      isCurrent
+                        ? 'bg-[#22D3EE] text-[#01131A]'
+                        : 'bg-[rgba(176,140,255,0.16)] text-[#B08CFF]'
+                    }`}
+                  >
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p
+                        className={`font-heading text-xs font-bold ${
+                          isCurrent ? 'text-[#22D3EE]' : 'text-[#F8FAFC]'
+                        }`}
+                      >
+                        {renderInlineText(step.title)}
+                      </p>
+                      {isCurrent && (loadingAudio || isSpeaking) && (
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#B08CFF]">
+                          {loadingAudio ? (
+                            <LoaderCircle className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Volume2 className="h-3 w-3" />
+                          )}
+                          {loadingAudio ? 'Preparing voice…' : 'Explaining'}
+                        </span>
+                      )}
+                    </div>
+
+                    <p
+                      className={`text-sm leading-relaxed ${
+                        isCurrent ? 'text-[#F8FAFC]' : 'text-[#9AA7BA]'
+                      }`}
+                    >
+                      {renderInlineText(step.explanation)}
+                    </p>
+
+                    {step.work && (
+                      <div
+                        className={`rounded-lg border px-2.5 py-2 text-sm font-semibold ${
+                          isCurrent
+                            ? 'border-[#22D3EE]/45 bg-[#070A0F] text-[#67E8F9]'
+                            : 'border-[rgba(148,163,184,0.12)] bg-[#070A0F]/60 text-[#9AA7BA]'
+                        }`}
+                      >
+                        {renderInlineText(step.work)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {isFinishedOnLastStep && data.answer && (
+            <div className="jotta-chalk-in rounded-xl border border-[#10E898]/50 bg-[#10E898]/12 px-3 py-2.5 text-sm text-[#F8FAFC]">
+              <strong className="mr-1.5 text-xs uppercase tracking-wider text-[#10E898]">
+                Result:
+              </strong>
+              {renderInlineText(data.answer)}
+            </div>
+          )}
+        </div>
+
+        {voiceNote && (
+          <p className="mt-2 text-[11px] text-[#9AA7BA]">{voiceNote}</p>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(148,163,184,0.16)] pt-3">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={activeIndex === 0}
+              onClick={() => jumpToStep(activeIndex - 1)}
+              aria-label="Previous step"
+              className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-xl border border-[rgba(148,163,184,0.2)] bg-[#0F141E] px-2.5 py-1.5 text-xs font-bold text-[#F8FAFC] disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={activeIndex >= totalSteps - 1}
+              onClick={() => jumpToStep(activeIndex + 1)}
+              aria-label="Next step"
+              className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-xl border border-[rgba(148,163,184,0.2)] bg-[#0F141E] px-2.5 py-1.5 text-xs font-bold text-[#F8FAFC] disabled:opacity-40"
+            >
+              Next
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                stopPlaybackMedia();
+                setActiveIndex(0);
+                setIsPlaying(true);
+              }}
+              aria-label="Restart lecture from step 1"
+              className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-xl border border-[rgba(148,163,184,0.2)] bg-[#0F141E] px-2.5 py-1.5 text-xs font-bold text-[#9AA7BA] hover:text-[#F8FAFC]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Replay
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!isPlaying && activeIndex === totalSteps - 1) {
+                  setActiveIndex(0);
+                  setIsPlaying(true);
+                } else {
+                  setIsPlaying((prev) => !prev);
+                }
+              }}
+              className="jotta-btn-cyan inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-extrabold"
+            >
+              {isPlaying ? (
+                <>
+                  <Pause className="h-3.5 w-3.5 fill-current" />
+                  Pause
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  {activeIndex === totalSteps - 1 ? 'Play Again' : 'Play Lecture'}
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-2xl border border-[var(--accent-cyan)]/35 bg-[var(--bg-surface)] p-4">
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-cyan)]">
             <ListChecks className="h-3.5 w-3.5" strokeWidth={2.2} />
@@ -395,15 +881,25 @@ export function WorkedStepsCard({ data }: { data: WorkedStepsData }) {
           </h4>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-cyan)]"
-        >
-          {expanded ? 'Hide steps' : `Show ${data.steps.length} steps`}
-          {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={enterBoardMode}
+            className="jotta-btn-cyan inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-extrabold"
+          >
+            <Presentation className="h-3.5 w-3.5" strokeWidth={2.2} />
+            Board Mode
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--accent-cyan)]"
+          >
+            {expanded ? 'Hide steps' : `Show ${data.steps.length} steps`}
+            {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        </div>
       </div>
 
       {data.problem && (

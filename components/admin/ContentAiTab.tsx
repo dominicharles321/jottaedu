@@ -14,6 +14,7 @@ import {
   Save,
   Sparkles,
   Square,
+  Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -122,6 +123,8 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [saving, setSaving] = useState(false);
   const [uploadingDiagram, setUploadingDiagram] = useState(false);
   const [seedingCourses, setSeedingCourses] = useState(false);
+  const [deletingAllCourses, setDeletingAllCourses] = useState(false);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [discipline, setDiscipline] = useState<DisciplineChoice>('AUTO');
   const [providerPref, setProviderPref] = useState<ProviderChoice>('AUTO');
   const [questionCount, setQuestionCount] = useState<number>(5);
@@ -1024,6 +1027,45 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     }
   };
 
+  const deleteAllCourses = async () => {
+    setDeletingAllCourses(true);
+    setConfirmDeleteAll(false);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/content', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'DELETE_ALL_COURSES' }),
+      });
+      const result = (await response.json()) as {
+        summary?: string;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(result.error ?? 'Could not delete courses.');
+      }
+      setCourses([]);
+      setCourseId('');
+      setTopicId('');
+      setExtractedChapters([]);
+      setTitle('');
+      setChapter('');
+      setOrder(0);
+      setContent('');
+      setGistSummary('');
+      setIsFreePreview(false);
+      setVerifiedBy('');
+      setStatus('DRAFT');
+      await loadCourses();
+      setMessage(result.summary ?? 'All courses and written topics deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete courses.');
+    } finally {
+      setDeletingAllCourses(false);
+    }
+  };
+
   const uploadDiagramImage = async (file: File) => {
     setUploadingDiagram(true);
     setError('');
@@ -1245,10 +1287,45 @@ labels:
             <p className={`mt-1 text-xs ${palette.secondary}`}>Pick a course, assign it to a school &amp; department (or keep it open for all schools), then choose or add a topic.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {courses.length > 0 &&
+              (confirmDeleteAll ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={deletingAllCourses}
+                    onClick={() => void deleteAllCourses()}
+                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-500 disabled:opacity-60"
+                  >
+                    {deletingAllCourses ? (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {deletingAllCourses ? 'Deleting…' : `Confirm Wipe (${courses.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteAll(false)}
+                    className={`rounded-lg border px-2.5 py-2 text-xs font-bold ${palette.control} ${palette.secondary}`}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={deletingAllCourses}
+                  onClick={() => setConfirmDeleteAll(true)}
+                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-500/35 px-3 py-2 text-xs font-bold text-rose-500 hover:bg-rose-500/10 disabled:opacity-60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete All Courses
+                </button>
+              ))}
             <button
               type="button"
               onClick={() => void seedStarterCourses()}
-              disabled={seedingCourses}
+              disabled={seedingCourses || deletingAllCourses}
               className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-60 ${palette.control} ${palette.accent}`}
             >
               {seedingCourses ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -1832,6 +1909,23 @@ Why: Briefly explain why B is right and fix the common misconception.
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
                 >
                   + Quick Check
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setContent((prev) =>
+                      `${prev ? `${prev.trimEnd()}\n\n` : ''}\`\`\`steps
+title: Worked Example — Step-by-Step Solution
+problem: State the exact question clearly before solving.
+- Step 1: Set up what we know | Explain the first move in plain words. | $y = x^2$
+- Step 2: Apply the rule | Show why this step changes the expression. | $\\frac{dy}{dx} = 2x$
+answer: $2x$
+\`\`\``
+                    )
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${palette.control}`}
+                >
+                  + Worked Steps
                 </button>
                 <button
                   type="button"

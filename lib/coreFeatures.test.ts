@@ -43,11 +43,23 @@ import {
 } from './yard/chatState';
 import { mergeThreadMessages, type CacheableThreadBubble } from './yard/chatCache';
 import {
+  appendOptimisticReply,
+  removeOptimisticBubble,
+  removeOptimisticPost,
+  removeOptimisticReply,
+  replaceOptimisticBubble,
+  replaceOptimisticPost,
+  replaceOptimisticReply,
+} from './yard/optimisticQueue';
+import type { ChatMessage } from '../components/shell/types';
+import {
+  buildChalkboardStepSpeech,
   extractStepsSpeechText,
   parseFadedPractice,
   parsePauseWhy,
   parseWorkedSteps,
 } from './reader/lectureBlocks';
+import { db } from './db';
 
 test('objectStorage pointer encoding and decoding roundtrips safely', () => {
   const ptr = encodeStoragePointer({
@@ -510,5 +522,121 @@ test('lectureBlocks parse worked steps, faded guided practice, pause-why, and sp
   );
   assert.equal(pauseWhy.question, 'Why does a flat number have zero rate of change?');
   assert.equal(pauseWhy.reason, 'Because a constant never changes as x moves.');
+
+  const stepLine = buildChalkboardStepSpeech(steps.steps[1], 1, 2, steps.answer);
+  assert.ok(stepLine.startsWith('Step 2 of 2:'));
+  assert.ok(stepLine.includes('On the board:'));
+  assert.ok(stepLine.includes('Final result:'));
+});
+
+test('initial mock store starts with zero pre-written courses and supports startsWith cleanup', async () => {
+  const initialCount = await db.course.count();
+  assert.equal(initialCount, 0);
+
+  await db.systemSetting.upsert({
+    where: { key: 'course_meta:temp-1' },
+    create: { key: 'course_meta:temp-1', value: { department: 'Mathematics' } },
+    update: { value: { department: 'Mathematics' } },
+  });
+  await db.systemSetting.upsert({
+    where: { key: 'site_voice' },
+    create: { key: 'site_voice', value: { voice: 'Kore' } },
+    update: { value: { voice: 'Kore' } },
+  });
+
+  const deleted = await db.systemSetting.deleteMany({
+    where: { key: { startsWith: 'course_meta:' } },
+  });
+  assert.equal(deleted.count, 1);
+
+  const kept = await db.systemSetting.findUnique({ where: { key: 'site_voice' } });
+  assert.ok(kept);
+  await db.systemSetting.deleteMany({ where: { key: 'site_voice' } });
+});
+
+test('optimisticQueue replaces and rolls back DM bubbles, public posts, and replies cleanly', () => {
+  const pendingBubble: CacheableThreadBubble = {
+    id: 'temp-cm-1',
+    clientMessageId: 'cm-1',
+    sender: 'me',
+    author: 'You',
+    text: '[Image]',
+    isImage: true,
+    imageUrl: 'blob:local-1',
+    time: '10:00 AM',
+    createdAt: '2026-12-23T10:00:00.000Z',
+    reactions: [],
+    pending: true,
+  };
+  const confirmedBubble: CacheableThreadBubble = {
+    ...pendingBubble,
+    id: 'db-msg-99',
+    imageUrl: '/api/yard/media/img-99',
+    pending: false,
+  };
+
+  const swappedBubbles = replaceOptimisticBubble([pendingBubble], 'cm-1', confirmedBubble);
+  assert.equal(swappedBubbles.length, 1);
+  assert.equal(swappedBubbles[0].id, 'db-msg-99');
+  assert.equal(swappedBubbles[0].pending, false);
+
+  // Deduplicates when polling already delivered confirmed message before swap
+  const dedupedBubbles = replaceOptimisticBubble(
+    [pendingBubble, confirmedBubble],
+    'cm-1',
+    confirmedBubble
+  );
+  assert.deepEqual(
+    dedupedBubbles.map((m) => m.id),
+    ['db-msg-99']
+  );
+
+  // Clean rollback on failure
+  assert.deepEqual(removeOptimisticBubble([pendingBubble], 'cm-1'), []);
+
+  const makePost = (id: string, pending = false): ChatMessage => ({
+    id,
+    nickname: 'Tobi',
+    school: 'UNILAG',
+    level: '100L',
+    isFounding: false,
+    text: `Post ${id}`,
+    time: 'Just now',
+    scope: 'UNILAG',
+    likes: 0,
+    hasLiked: false,
+    replies: [],
+    replyCount: 0,
+    pending,
+  });
+
+  const pendingPost = makePost('temp-yard-1', true);
+  const confirmedPost = makePost('post-42', false);
+  const replacedPosts = replaceOptimisticPost([pendingPost, makePost('post-1')], 'temp-yard-1', confirmedPost);
+  assert.deepEqual(
+    replacedPosts.map((p) => p.id),
+    ['post-42', 'post-1']
+  );
+  assert.deepEqual(
+    removeOptimisticPost([pendingPost, makePost('post-1')], 'temp-yard-1').map((p) => p.id),
+    ['post-1']
+  );
+
+  // Reply optimistic append, replace, and rollback update both replies and replyCount
+  const baseParent = makePost('parent-1');
+  const pendingReply = makePost('temp-reply-1', true);
+  const confirmedReply = makePost('reply-77', false);
+
+  const withReply = appendOptimisticReply([baseParent], 'parent-1', pendingReply);
+  assert.equal(withReply[0].replyCount, 1);
+  assert.equal(withReply[0].replies[0].id, 'temp-reply-1');
+
+  const withConfirmedReply = replaceOptimisticReply(withReply, 'parent-1', 'temp-reply-1', confirmedReply);
+  assert.equal(withConfirmedReply[0].replyCount, 1);
+  assert.equal(withConfirmedReply[0].replies[0].id, 'reply-77');
+
+  const rolledBackReply = removeOptimisticReply(withReply, 'parent-1', 'temp-reply-1');
+  assert.equal(rolledBackReply[0].replyCount, 0);
+  assert.equal(rolledBackReply[0].replies.length, 0);
 });
 

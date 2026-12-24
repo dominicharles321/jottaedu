@@ -33,7 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatMessage, CurrentUser, School } from '@/components/shell/types';
-import { compressYardImage } from '@/components/yard/imageUtils';
+import { compressYardImage, validateYardImageFile } from '@/components/yard/imageUtils';
 import { VoiceNotePlayer } from '@/components/yard/VoiceNotePlayer';
 import {
   mergeThreadMessages,
@@ -41,6 +41,14 @@ import {
   type CacheableThreadBubble,
   type ReplyPreview,
 } from '@/lib/yard/chatCache';
+import {
+  makeOptimisticId,
+  preloadImageUrl,
+  removeOptimisticBubble,
+  removeOptimisticPost,
+  replaceOptimisticBubble,
+  replaceOptimisticPost,
+} from '@/lib/yard/optimisticQueue';
 import {
   ALLOWED_REACTIONS,
   computeNextDmPollDelayMs,
@@ -131,6 +139,8 @@ interface YardTabProps {
   onShare: (id: string, text: string) => void;
   onReport: (id: string) => Promise<void>;
   onPostCreated: (msg: ChatMessage) => void;
+  onPostReplaced?: (tempId: string, confirmed: ChatMessage) => void;
+  onPostFailed?: (tempId: string) => void;
   onMessagesSynced: (messages: ChatMessage[]) => void;
   onUnreadChange?: (count: number) => void;
 }
@@ -254,6 +264,8 @@ export function YardTab({
   onShare,
   onReport,
   onPostCreated,
+  onPostReplaced,
+  onPostFailed,
   onMessagesSynced,
   onUnreadChange,
 }: YardTabProps) {
@@ -289,7 +301,6 @@ export function YardTab({
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
-  const [uploadingChatPhoto, setUploadingChatPhoto] = useState(false);
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [confirmLeaveGroup, setConfirmLeaveGroup] = useState(false);
   const [updatingThreadSetting, setUpdatingThreadSetting] = useState(false);
@@ -303,7 +314,6 @@ export function YardTab({
   // Real voice note recording state
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [uploadingVoice, setUploadingVoice] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
@@ -331,12 +341,12 @@ export function YardTab({
 
   // Real DB-backed public Trending posts & media upload state
   const [posts, setPosts] = useState<ChatMessage[]>(initialMessages);
+  const postsRef = useRef<ChatMessage[]>(initialMessages);
   const [tagFilter, setTagFilter] = useState<string>('');
   const [composerText, setComposerText] = useState('');
   const [composerTag, setComposerTag] = useState<string>('gist');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editingPostText, setEditingPostText] = useState('');
@@ -361,6 +371,10 @@ export function YardTab({
     dx: number;
   } | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    postsRef.current = posts;
+  }, [posts]);
 
   useEffect(() => {
     setPosts(initialMessages);
@@ -662,8 +676,12 @@ export function YardTab({
       const data = (await response.json()) as { posts?: ChatMessage[]; messages?: ChatMessage[] };
       const incoming = Array.isArray(data.posts) ? data.posts : data.messages;
       if (Array.isArray(incoming)) {
-        setPosts(incoming);
-        onMessagesSynced(incoming);
+        const stillPending = postsRef.current.filter(
+          (p) => p.pending && !incoming.some((item) => item.id === p.id)
+        );
+        const mergedPosts = [...stillPending, ...incoming];
+        setPosts(mergedPosts);
+        onMessagesSynced(mergedPosts);
       }
     } catch {
       // keep existing posts
@@ -863,7 +881,8 @@ export function YardTab({
 
   const sendThreadMessage = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!activeThreadId || !threadDraft.trim() || sendingMessage) return;
+    if (!activeThreadId || !threadDraft.trim()) return;
+    if (editingMessage && sendingMessage) return;
     if (!onRequireAuth('Sign in with Google to send messages.')) return;
     dmPollDelayRef.current = DM_POLL_MIN_MS;
 
@@ -902,6 +921,7 @@ export function YardTab({
       return;
     }
 
+    const targetConvId = activeThreadId;
     const clientMessageId = makeClientMessageId();
     const replySnapshot = replyingTo;
     const nowIso = new Date().toISOString();
@@ -924,52 +944,51 @@ export function YardTab({
     setThreadDraft('');
     setReplyingTo(null);
     setThreadError('');
-    setSendingMessage(true);
 
-    try {
-      const res = await fetch(`/api/yard/conversations/${activeThreadId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content: text,
-          clientMessageId,
-          ...(replySnapshot ? { replyToId: replySnapshot.id } : {}),
-        }),
-      });
-      const data = (await res.json()) as { message?: ThreadBubble; error?: string };
-      if (!res.ok || !data.message) {
-        throw new Error(data.error ?? 'Could not send message.');
+    void (async () => {
+      try {
+        const res = await fetch(`/api/yard/conversations/${targetConvId}/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: text,
+            clientMessageId,
+            ...(replySnapshot ? { replyToId: replySnapshot.id } : {}),
+          }),
+        });
+        const data = (await res.json()) as { message?: ThreadBubble; error?: string };
+        if (!res.ok || !data.message) {
+          throw new Error(data.error ?? 'Could not send message.');
+        }
+        const confirmed = data.message;
+        lastMessageIsoRef.current = confirmed.createdAt;
+        setThreadMessages((prev) => {
+          const next = replaceOptimisticBubble(prev, clientMessageId, confirmed);
+          if (currentUser) writeCachedThread(currentUser.id, targetConvId, next);
+          return next;
+        });
+        setConversations((prev) => {
+          const next = prev
+            .map((item) =>
+              item.id === targetConvId
+                ? {
+                    ...item,
+                    preview: `You: ${confirmed.text}`,
+                    time: confirmed.time,
+                    updatedAt: confirmed.createdAt,
+                  }
+                : item
+            )
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+          if (currentUser) writeCachedInbox(currentUser.id, next);
+          return next;
+        });
+      } catch (err) {
+        setThreadError(err instanceof Error ? err.message : 'Message failed to send.');
+        setThreadMessages((prev) => removeOptimisticBubble(prev, clientMessageId));
+        setThreadDraft((current) => current || text);
       }
-      const confirmed = data.message;
-      lastMessageIsoRef.current = confirmed.createdAt;
-      setThreadMessages((prev) => {
-        const next = prev.map((m) => (m.clientMessageId === clientMessageId ? confirmed : m));
-        if (currentUser) writeCachedThread(currentUser.id, activeThreadId, next);
-        return next;
-      });
-      setConversations((prev) => {
-        const next = prev
-          .map((item) =>
-            item.id === activeThreadId
-              ? {
-                  ...item,
-                  preview: `You: ${confirmed.text}`,
-                  time: confirmed.time,
-                  updatedAt: confirmed.createdAt,
-                }
-              : item
-          )
-          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-        if (currentUser) writeCachedInbox(currentUser.id, next);
-        return next;
-      });
-    } catch (err) {
-      setThreadError(err instanceof Error ? err.message : 'Message failed to send.');
-      setThreadMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId));
-      setThreadDraft(text);
-    } finally {
-      setSendingMessage(false);
-    }
+    })();
   };
 
   const handleDeleteThreadMessage = async (
@@ -1002,61 +1021,119 @@ export function YardTab({
     }
   };
 
-  const handleSelectChatPhoto = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSelectChatPhoto = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file || !activeThreadId || uploadingChatPhoto) return;
+    if (!file || !activeThreadId) return;
     if (!onRequireAuth('Sign in with Google to share photos in chat.')) return;
 
-    setUploadingChatPhoto(true);
-    setThreadError('');
     try {
-      const compressed = await compressYardImage(file);
-      const formData = new FormData();
-      formData.append('image', compressed.file);
-      formData.append('clientMessageId', makeClientMessageId());
-      if (replyingTo) {
-        formData.append('replyToId', replyingTo.id);
-      }
-
-      const res = await fetch(`/api/yard/conversations/${activeThreadId}/image`, {
-        method: 'POST',
-        body: formData,
-      });
-      const data = (await res.json()) as { message?: ThreadBubble; error?: string };
-      if (!res.ok || !data.message) {
-        throw new Error(data.error ?? 'Could not send photo.');
-      }
-      const confirmed = data.message;
-      isNearBottomRef.current = true;
-      setReplyingTo(null);
-      lastMessageIsoRef.current = confirmed.createdAt;
-      setThreadMessages((prev) => {
-        const next = [...prev, confirmed];
-        if (currentUser) writeCachedThread(currentUser.id, activeThreadId, next);
-        return next;
-      });
-      setConversations((prev) => {
-        const next = prev
-          .map((item) =>
-            item.id === activeThreadId
-              ? {
-                  ...item,
-                  preview: 'You: Photo',
-                  time: confirmed.time,
-                  updatedAt: confirmed.createdAt,
-                }
-              : item
-          )
-          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-        if (currentUser) writeCachedInbox(currentUser.id, next);
-        return next;
-      });
+      validateYardImageFile(file);
     } catch (err) {
-      setThreadError(err instanceof Error ? err.message : 'Photo upload failed.');
-    } finally {
-      setUploadingChatPhoto(false);
+      setThreadError(err instanceof Error ? err.message : 'Could not prepare photo.');
+      return;
     }
+
+    const targetConvId = activeThreadId;
+    const replySnapshot = replyingTo;
+    const clientMessageId = makeClientMessageId();
+    const localPreviewUrl = URL.createObjectURL(file);
+    const nowIso = new Date().toISOString();
+    const optimistic: ThreadBubble = {
+      id: `temp-${clientMessageId}`,
+      clientMessageId,
+      sender: 'me',
+      author: 'You',
+      text: '[Image]',
+      isImage: true,
+      imageUrl: localPreviewUrl,
+      time: formatNowShort(),
+      createdAt: nowIso,
+      read: false,
+      replyTo: replySnapshot,
+      reactions: [],
+      pending: true,
+    };
+
+    dmPollDelayRef.current = DM_POLL_MIN_MS;
+    isNearBottomRef.current = true;
+    setThreadError('');
+    setReplyingTo(null);
+    setThreadMessages((prev) => [...prev, optimistic]);
+    setConversations((prev) => {
+      const next = prev
+        .map((item) =>
+          item.id === targetConvId
+            ? {
+                ...item,
+                preview: 'You: Photo',
+                time: optimistic.time,
+                updatedAt: nowIso,
+              }
+            : item
+        )
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+      if (currentUser) writeCachedInbox(currentUser.id, next);
+      return next;
+    });
+
+    void (async () => {
+      let compressedPreviewUrl: string | null = null;
+      try {
+        const compressed = await compressYardImage(file);
+        compressedPreviewUrl = compressed.previewUrl;
+        const formData = new FormData();
+        formData.append('image', compressed.file);
+        formData.append('clientMessageId', clientMessageId);
+        if (replySnapshot) {
+          formData.append('replyToId', replySnapshot.id);
+        }
+
+        const res = await fetch(`/api/yard/conversations/${targetConvId}/image`, {
+          method: 'POST',
+          body: formData,
+        });
+        const data = (await res.json()) as { message?: ThreadBubble; error?: string };
+        if (!res.ok || !data.message) {
+          throw new Error(data.error ?? 'Could not send photo.');
+        }
+        const confirmed = data.message;
+        if (confirmed.imageUrl) {
+          await preloadImageUrl(confirmed.imageUrl);
+        }
+        lastMessageIsoRef.current = confirmed.createdAt;
+        setThreadMessages((prev) => {
+          const next = replaceOptimisticBubble(prev, clientMessageId, confirmed);
+          if (currentUser) writeCachedThread(currentUser.id, targetConvId, next);
+          return next;
+        });
+        setConversations((prev) => {
+          const next = prev
+            .map((item) =>
+              item.id === targetConvId
+                ? {
+                    ...item,
+                    preview: 'You: Photo',
+                    time: confirmed.time,
+                    updatedAt: confirmed.createdAt,
+                  }
+                : item
+            )
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+          if (currentUser) writeCachedInbox(currentUser.id, next);
+          return next;
+        });
+      } catch (err) {
+        setThreadMessages((prev) => removeOptimisticBubble(prev, clientMessageId));
+        setThreadError(err instanceof Error ? err.message : 'Photo upload failed.');
+        void fetchConversations(true);
+      } finally {
+        URL.revokeObjectURL(localPreviewUrl);
+        if (compressedPreviewUrl) {
+          URL.revokeObjectURL(compressedPreviewUrl);
+        }
+      }
+    })();
   };
 
   const handleThreadSetting = async (action: 'mute' | 'unmute' | 'leave') => {
@@ -1149,71 +1226,121 @@ export function YardTab({
   };
 
   const uploadRecordedVoice = useCallback(
-    async (conversationId: string, blob: Blob, durationSecs: number) => {
+    (conversationId: string, blob: Blob, durationSecs: number) => {
       if (blob.size <= 0) return;
       if (blob.size > MAX_VOICE_BYTES) {
         setThreadError('Voice note was too large (max 750 KB). Keep it under 45 seconds.');
         return;
       }
 
-      setUploadingVoice(true);
-      setThreadError('');
-      try {
-        const mime = blob.type || 'audio/webm';
-        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
-        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mime });
-        const formData = new FormData();
-        formData.append('audio', file);
-        formData.append('durationSeconds', String(Math.max(1, Math.min(MAX_VOICE_SECONDS, durationSecs))));
-        formData.append('clientMessageId', makeClientMessageId());
-        if (replyingTo) {
-          formData.append('replyToId', replyingTo.id);
-        }
+      const clampedDuration = Math.max(1, Math.min(MAX_VOICE_SECONDS, durationSecs));
+      const clientMessageId = makeClientMessageId();
+      const replySnapshot = replyingTo;
+      const localAudioUrl = URL.createObjectURL(blob);
+      const nowIso = new Date().toISOString();
+      const optimistic: ThreadBubble = {
+        id: `temp-${clientMessageId}`,
+        clientMessageId,
+        sender: 'me',
+        author: 'You',
+        text: `Voice note (${formatDuration(clampedDuration)})`,
+        isVoice: true,
+        voiceSeconds: clampedDuration,
+        voiceUrl: localAudioUrl,
+        time: formatNowShort(),
+        createdAt: nowIso,
+        read: false,
+        replyTo: replySnapshot,
+        reactions: [],
+        pending: true,
+      };
 
-        const res = await fetch(`/api/yard/conversations/${conversationId}/voice`, {
-          method: 'POST',
-          body: formData,
-        });
-        const data = (await res.json()) as { message?: ThreadBubble; error?: string };
-        if (!res.ok || !data.message) {
-          throw new Error(data.error ?? 'Could not upload voice note.');
+      dmPollDelayRef.current = DM_POLL_MIN_MS;
+      isNearBottomRef.current = true;
+      setThreadError('');
+      setReplyingTo(null);
+      setThreadMessages((prev) => [...prev, optimistic]);
+      setConversations((prev) => {
+        const next = prev
+          .map((item) =>
+            item.id === conversationId
+              ? {
+                  ...item,
+                  preview: `You: Voice note (${formatDuration(clampedDuration)})`,
+                  time: optimistic.time,
+                  updatedAt: nowIso,
+                }
+              : item
+          )
+          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+        if (currentUser) writeCachedInbox(currentUser.id, next);
+        return next;
+      });
+
+      void (async () => {
+        let confirmedOk = false;
+        try {
+          const mime = blob.type || 'audio/webm';
+          const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+          const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mime });
+          const formData = new FormData();
+          formData.append('audio', file);
+          formData.append('durationSeconds', String(clampedDuration));
+          formData.append('clientMessageId', clientMessageId);
+          if (replySnapshot) {
+            formData.append('replyToId', replySnapshot.id);
+          }
+
+          const res = await fetch(`/api/yard/conversations/${conversationId}/voice`, {
+            method: 'POST',
+            body: formData,
+          });
+          const data = (await res.json()) as { message?: ThreadBubble; error?: string };
+          if (!res.ok || !data.message) {
+            throw new Error(data.error ?? 'Could not upload voice note.');
+          }
+          confirmedOk = true;
+          const confirmed = data.message;
+          lastMessageIsoRef.current = confirmed.createdAt;
+          setThreadMessages((prev) => {
+            const next = replaceOptimisticBubble(prev, clientMessageId, confirmed);
+            if (currentUser) writeCachedThread(currentUser.id, conversationId, next);
+            return next;
+          });
+          setConversations((prev) => {
+            const next = prev
+              .map((item) =>
+                item.id === conversationId
+                  ? {
+                      ...item,
+                      preview: `You: Voice note (${formatDuration(confirmed.voiceSeconds ?? clampedDuration)})`,
+                      time: confirmed.time,
+                      updatedAt: confirmed.createdAt,
+                    }
+                  : item
+              )
+              .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+            if (currentUser) writeCachedInbox(currentUser.id, next);
+            return next;
+          });
+        } catch (err) {
+          setThreadMessages((prev) => removeOptimisticBubble(prev, clientMessageId));
+          setThreadError(err instanceof Error ? err.message : 'Voice note upload failed.');
+          void fetchConversations(true);
+        } finally {
+          if (confirmedOk) {
+            window.setTimeout(() => URL.revokeObjectURL(localAudioUrl), 3000);
+          } else {
+            URL.revokeObjectURL(localAudioUrl);
+          }
         }
-        const confirmed = data.message;
-        isNearBottomRef.current = true;
-        setReplyingTo(null);
-        lastMessageIsoRef.current = confirmed.createdAt;
-        setThreadMessages((prev) => {
-          const next = [...prev, confirmed];
-          if (currentUser) writeCachedThread(currentUser.id, conversationId, next);
-          return next;
-        });
-        setConversations((prev) => {
-          const next = prev
-            .map((item) =>
-              item.id === conversationId
-                ? {
-                    ...item,
-                    preview: `You: Voice note (${formatDuration(confirmed.voiceSeconds ?? durationSecs)})`,
-                    time: confirmed.time,
-                    updatedAt: confirmed.createdAt,
-                  }
-                : item
-            )
-            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-          if (currentUser) writeCachedInbox(currentUser.id, next);
-          return next;
-        });
-      } catch (err) {
-        setThreadError(err instanceof Error ? err.message : 'Voice note upload failed.');
-      } finally {
-        setUploadingVoice(false);
-      }
+      })();
     },
-    [currentUser, replyingTo]
+    [currentUser, fetchConversations, replyingTo]
   );
 
   const startVoiceRecording = async () => {
-    if (!activeThreadId || isRecording || uploadingVoice) return;
+    if (!activeThreadId || isRecording) return;
     if (!onRequireAuth('Sign in with Google to send voice notes.')) return;
     if (
       typeof navigator === 'undefined' ||
@@ -1315,6 +1442,7 @@ export function YardTab({
     setError('');
     try {
       const compressed = await compressYardImage(file);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPendingFile(compressed.file);
       setPreviewUrl(compressed.previewUrl);
     } catch (err) {
@@ -1322,52 +1450,104 @@ export function YardTab({
     }
   };
 
-  const handlePublishPost = async (event: React.FormEvent) => {
+  const handlePublishPost = (event: React.FormEvent) => {
     event.preventDefault();
     if (!onRequireAuth('Sign in with Google to post in The Yard.')) return;
-    if (!composerText.trim() && !pendingFile) {
+    const text = composerText.trim();
+    if (!text && !pendingFile) {
       setError('Write a message or attach a photo first.');
       return;
     }
-    setSubmitting(true);
-    setError('');
-    try {
-      let mediaId: string | undefined;
-      if (pendingFile) {
-        const formData = new FormData();
-        formData.append('image', pendingFile);
-        const uploadRes = await fetch('/api/yard/media', { method: 'POST', body: formData });
-        const uploadData = (await uploadRes.json()) as { id?: string; error?: string };
-        if (!uploadRes.ok || !uploadData.id) {
-          throw new Error(uploadData.error ?? 'Could not upload image.');
-        }
-        mediaId = uploadData.id;
-      }
-
-      const res = await fetch('/api/yard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content: composerText.trim() || 'Shared a campus photo',
-          tag: composerTag,
-          mediaId,
-        }),
-      });
-      const data = (await res.json()) as { message?: ChatMessage; error?: string };
-      if (!res.ok || !data.message) {
-        throw new Error(data.error ?? 'Could not publish post.');
-      }
-      setPosts((prev) => [data.message!, ...prev]);
-      onPostCreated(data.message);
-      setComposerText('');
-      setPendingFile(null);
-      setPreviewUrl(null);
-      if (fileRef.current) fileRef.current.value = '';
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send post.');
-    } finally {
-      setSubmitting(false);
+    if (text && /(http|https|\.com|\.ng|wa\.me|\d{10,11})/i.test(text)) {
+      setError('Links and phone numbers are blocked to keep scammers out of The Yard.');
+      return;
     }
+    if (freeMsgsLeft <= 0) {
+      setError('Daily free chat limit reached (3/3). Unlock a Pass for unlimited campus banter!');
+      return;
+    }
+
+    const fileToUpload = pendingFile;
+    const tagToSend = composerTag;
+    const oldPreviewUrl = previewUrl;
+    const tempId = makeOptimisticId('temp-yard');
+    const localPostPreviewUrl = fileToUpload ? URL.createObjectURL(fileToUpload) : null;
+    const userLevel = currentUser?.profile?.level
+      ? `${currentUser.profile.level.replace(/^L/, '')}L`
+      : '100L';
+    const optimisticPost: ChatMessage = {
+      id: tempId,
+      nickname: currentUser?.profile?.nickname ?? 'Student',
+      school: currentUser?.profile?.schoolShort ?? selectedSchool.short,
+      level: userLevel,
+      isFounding: Boolean(currentUser?.profile?.isFoundingMember),
+      isMine: true,
+      canDelete: true,
+      text: text || 'Shared a campus photo',
+      imageUrl: localPostPreviewUrl,
+      tag: tagToSend,
+      time: 'Just now',
+      scope: currentUser?.profile?.schoolShort ?? selectedSchool.short,
+      likes: 0,
+      hasLiked: false,
+      reposts: 0,
+      hasReposted: false,
+      replies: [],
+      replyCount: 0,
+      pending: true,
+    };
+
+    setError('');
+    setComposerText('');
+    setPendingFile(null);
+    setPreviewUrl(null);
+    if (oldPreviewUrl) URL.revokeObjectURL(oldPreviewUrl);
+    if (fileRef.current) fileRef.current.value = '';
+    setPosts((prev) => [optimisticPost, ...prev]);
+    onPostCreated(optimisticPost);
+
+    void (async () => {
+      try {
+        let mediaId: string | undefined;
+        if (fileToUpload) {
+          const formData = new FormData();
+          formData.append('image', fileToUpload);
+          const uploadRes = await fetch('/api/yard/media', { method: 'POST', body: formData });
+          const uploadData = (await uploadRes.json()) as { id?: string; error?: string };
+          if (!uploadRes.ok || !uploadData.id) {
+            throw new Error(uploadData.error ?? 'Could not upload image.');
+          }
+          mediaId = uploadData.id;
+        }
+
+        const res = await fetch('/api/yard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: text || 'Shared a campus photo',
+            tag: tagToSend,
+            mediaId,
+          }),
+        });
+        const data = (await res.json()) as { message?: ChatMessage; error?: string };
+        if (!res.ok || !data.message) {
+          throw new Error(data.error ?? 'Could not publish post.');
+        }
+        const confirmed = data.message;
+        if (confirmed.imageUrl) {
+          await preloadImageUrl(confirmed.imageUrl);
+        }
+        setPosts((prev) => replaceOptimisticPost(prev, tempId, confirmed));
+        onPostReplaced?.(tempId, confirmed);
+      } catch (err) {
+        setPosts((prev) => removeOptimisticPost(prev, tempId));
+        onPostFailed?.(tempId);
+        setComposerText((prev) => prev || text);
+        setError(err instanceof Error ? err.message : 'Failed to send post.');
+      } finally {
+        if (localPostPreviewUrl) URL.revokeObjectURL(localPostPreviewUrl);
+      }
+    })();
   };
 
   const activeThread = useMemo(
@@ -1912,7 +2092,8 @@ export function YardTab({
 
                       {bubble.isVoice && bubble.voiceUrl ? (
                         <VoiceNotePlayer
-                          id={bubble.id}
+                          key={bubble.clientMessageId || bubble.id}
+                          id={bubble.clientMessageId || bubble.id}
                           url={bubble.voiceUrl}
                           durationSeconds={bubble.voiceSeconds ?? 1}
                           isMe={isMe}
@@ -1923,8 +2104,14 @@ export function YardTab({
                       ) : bubble.isImage && bubble.imageUrl ? (
                         <button
                           type="button"
-                          onClick={() => setLightboxUrl(bubble.imageUrl!)}
-                          className="block overflow-hidden rounded-xl border border-white/15"
+                          onClick={() => {
+                            if (!bubble.pending && bubble.imageUrl) {
+                              setLightboxUrl(bubble.imageUrl);
+                            }
+                          }}
+                          className={`block overflow-hidden rounded-xl border border-white/15 ${
+                            bubble.pending ? 'cursor-default opacity-90' : ''
+                          }`}
                         >
                           <img
                             src={bubble.imageUrl}
@@ -2258,29 +2445,19 @@ export function YardTab({
                 <>
                   <button
                     type="button"
-                    disabled={uploadingVoice || uploadingChatPhoto}
                     aria-label="Send photo"
                     onClick={() => chatPhotoInputRef.current?.click()}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95 disabled:opacity-50"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
                   >
-                    {uploadingChatPhoto ? (
-                      <LoaderCircle className="h-[18px] w-[18px] animate-spin text-[var(--accent-cyan)]" />
-                    ) : (
-                      <ImageIcon className="h-[18px] w-[18px]" strokeWidth={2} />
-                    )}
+                    <ImageIcon className="h-[18px] w-[18px]" strokeWidth={2} />
                   </button>
                   <button
                     type="button"
-                    disabled={uploadingVoice || uploadingChatPhoto}
                     aria-label="Record voice note"
                     onClick={() => void startVoiceRecording()}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95 disabled:opacity-50"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
                   >
-                    {uploadingVoice ? (
-                      <LoaderCircle className="h-[18px] w-[18px] animate-spin text-[var(--accent-cyan)]" />
-                    ) : (
-                      <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
-                    )}
+                    <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
                   </button>
                 </>
               )}
@@ -2296,22 +2473,18 @@ export function YardTab({
                   }
                 }}
                 placeholder={
-                  uploadingChatPhoto
-                    ? 'Uploading photo…'
-                    : uploadingVoice
-                      ? 'Sending voice note…'
-                      : editingMessage
-                        ? 'Edit your message…'
-                        : replyingTo
-                          ? 'Write a reply…'
-                          : 'Message The Yard...'
+                  editingMessage
+                    ? 'Edit your message…'
+                    : replyingTo
+                      ? 'Write a reply…'
+                      : 'Message The Yard...'
                 }
                 className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[16px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none sm:text-[14px]"
               />
 
               <button
                 type="submit"
-                disabled={sendingMessage || uploadingVoice || uploadingChatPhoto || !threadDraft.trim()}
+                disabled={(Boolean(editingMessage) && sendingMessage) || !threadDraft.trim()}
                 aria-label={editingMessage ? 'Save edit' : 'Send message'}
                 className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-55 ${
                   threadDraft.trim()
@@ -2321,7 +2494,7 @@ export function YardTab({
                     : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                 }`}
               >
-                {sendingMessage ? (
+                {Boolean(editingMessage) && sendingMessage ? (
                   <LoaderCircle className="h-[18px] w-[18px] animate-spin" />
                 ) : editingMessage ? (
                   <Check className="h-[18px] w-[18px]" strokeWidth={2.5} />
@@ -2876,10 +3049,9 @@ export function YardTab({
                 )}
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="jotta-btn-cyan inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 font-heading text-xs font-bold disabled:opacity-50"
+                  className="jotta-btn-cyan inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 font-heading text-xs font-bold"
                 >
-                  {submitting ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                  <Send className="h-3.5 w-3.5" />
                   Post
                 </button>
               </div>
@@ -2930,10 +3102,13 @@ export function YardTab({
                 );
               const canDeletePost = Boolean(post.canDelete) || isPostAuthor || currentUser?.role === 'ADMIN';
               const isEditingThis = editingPostId === post.id;
+              const isPendingPost = Boolean(post.pending);
               return (
               <article
                 key={post.id}
-                className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
+                className={`rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 ${
+                  isPendingPost ? 'opacity-85' : ''
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -2945,12 +3120,12 @@ export function YardTab({
                         @{post.nickname}
                       </p>
                       <p className="text-[11px] tabular-nums text-[var(--text-secondary)]">
-                        {post.school} · {post.level} · {post.time}
+                        {post.school} · {post.level} · {isPendingPost ? 'Sending…' : post.time}
                       </p>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {!isPostAuthor && (
+                    {!isPostAuthor && !isPendingPost && (
                       <button
                         type="button"
                         onClick={() =>
@@ -3014,8 +3189,12 @@ export function YardTab({
                 {post.imageUrl && (
                   <button
                     type="button"
-                    onClick={() => setLightboxUrl(post.imageUrl!)}
-                    className="mt-2.5 block w-full overflow-hidden rounded-xl border border-[var(--border-hairline)]"
+                    onClick={() => {
+                      if (!isPendingPost && post.imageUrl) setLightboxUrl(post.imageUrl);
+                    }}
+                    className={`mt-2.5 block w-full overflow-hidden rounded-xl border border-[var(--border-hairline)] ${
+                      isPendingPost ? 'cursor-default' : ''
+                    }`}
                   >
                     <img
                       src={post.imageUrl}
@@ -3031,8 +3210,9 @@ export function YardTab({
                 <div className="mt-3 flex items-center gap-4 border-t border-[var(--border-hairline)] pt-2 text-xs">
                   <button
                     type="button"
+                    disabled={isPendingPost}
                     onClick={() => onLike(post.id)}
-                    className={`inline-flex min-h-[36px] items-center gap-1 font-semibold tabular-nums ${
+                    className={`inline-flex min-h-[36px] items-center gap-1 font-semibold tabular-nums disabled:opacity-50 ${
                       post.hasLiked ? 'text-[var(--accent-cyan)]' : 'text-[var(--text-secondary)]'
                     }`}
                   >
@@ -3041,16 +3221,18 @@ export function YardTab({
                   </button>
                   <button
                     type="button"
+                    disabled={isPendingPost}
                     onClick={() => onOpenReply(post.id)}
-                    className="inline-flex min-h-[36px] items-center gap-1 font-semibold tabular-nums text-[var(--text-secondary)]"
+                    className="inline-flex min-h-[36px] items-center gap-1 font-semibold tabular-nums text-[var(--text-secondary)] disabled:opacity-50"
                   >
                     <MessageCircle className="h-4 w-4" />
                     {post.replyCount ?? post.replies.length}
                   </button>
                   <button
                     type="button"
+                    disabled={isPendingPost}
                     onClick={() => onShare(post.id, `@${post.nickname}: ${post.text}`)}
-                    className="inline-flex min-h-[36px] items-center gap-1 text-[var(--text-secondary)]"
+                    className="inline-flex min-h-[36px] items-center gap-1 text-[var(--text-secondary)] disabled:opacity-50"
                   >
                     {copiedMessageId === post.id ? (
                       <Check className="h-4 w-4 text-[var(--accent-cyan)]" />
@@ -3058,62 +3240,64 @@ export function YardTab({
                       <Share2 className="h-4 w-4" />
                     )}
                   </button>
-                  <div className="ml-auto flex items-center gap-1">
-                    {isPostAuthor && !isEditingThis && (
-                      <button
-                        type="button"
-                        aria-label="Edit post"
-                        onClick={() => {
-                          setConfirmDeletePostId(null);
-                          setPostActionError('');
-                          setEditingPostId(post.id);
-                          setEditingPostText(post.text);
-                        }}
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--accent-cyan)]"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                    {canDeletePost && (
-                      confirmDeletePostId === post.id ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-1 text-[10.5px] font-bold">
-                          <button
-                            type="button"
-                            onClick={() => void handleDeletePost(post.id)}
-                            className="text-rose-500"
-                          >
-                            Delete?
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeletePostId(null)}
-                            className="text-[var(--text-muted)]"
-                          >
-                            No
-                          </button>
-                        </span>
-                      ) : (
+                  {!isPendingPost && (
+                    <div className="ml-auto flex items-center gap-1">
+                      {isPostAuthor && !isEditingThis && (
                         <button
                           type="button"
-                          aria-label="Delete post"
-                          onClick={() => setConfirmDeletePostId(post.id)}
-                          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-rose-500"
+                          aria-label="Edit post"
+                          onClick={() => {
+                            setConfirmDeletePostId(null);
+                            setPostActionError('');
+                            setEditingPostId(post.id);
+                            setEditingPostText(post.text);
+                          }}
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--accent-cyan)]"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Pencil className="h-3.5 w-3.5" />
                         </button>
-                      )
-                    )}
-                    {!isPostAuthor && (
-                      <button
-                        type="button"
-                        onClick={() => void onReport(post.id)}
-                        aria-label="Report post"
-                        className="flex h-8 w-8 items-center justify-center text-[var(--text-muted)]"
-                      >
-                        <Flag className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+                      )}
+                      {canDeletePost && (
+                        confirmDeletePostId === post.id ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-1 text-[10.5px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => void handleDeletePost(post.id)}
+                              className="text-rose-500"
+                            >
+                              Delete?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePostId(null)}
+                              className="text-[var(--text-muted)]"
+                            >
+                              No
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label="Delete post"
+                            onClick={() => setConfirmDeletePostId(post.id)}
+                            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-rose-500"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )
+                      )}
+                      {!isPostAuthor && (
+                        <button
+                          type="button"
+                          onClick={() => void onReport(post.id)}
+                          aria-label="Report post"
+                          className="flex h-8 w-8 items-center justify-center text-[var(--text-muted)]"
+                        >
+                          <Flag className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </article>
               );

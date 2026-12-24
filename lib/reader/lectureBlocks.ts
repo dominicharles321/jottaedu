@@ -157,6 +157,23 @@ export function extractStepsSpeechText(raw: string): string {
   return parts.join('. ');
 }
 
+export function buildChalkboardStepSpeech(
+  step: WorkedStepItem,
+  index: number,
+  total: number,
+  answer?: string
+): string {
+  const stepLead = `Step ${index + 1} of ${total}: ${step.title}.`;
+  const parts = [stepLead, step.explanation];
+  if (step.work) {
+    parts.push(`On the board: ${step.work}`);
+  }
+  if (index === total - 1 && answer) {
+    parts.push(`Final result: ${answer}`);
+  }
+  return parts.join(' ');
+}
+
 export function extractFadedSpeechText(raw: string): string {
   const parsed = parseFadedPractice(raw);
   if (!parsed) return '';

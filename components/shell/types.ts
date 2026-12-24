@@ -33,6 +33,7 @@ export interface ChatMessage {
   createdAt?: string;
   isMine?: boolean;
   canDelete?: boolean;
+  pending?: boolean;
   replies: ChatMessage[];
 }
 

@@ -246,7 +246,7 @@ export function HomeFeed({
   const pqCountLabel =
     homeQuickCourses.length > 0
       ? `${homeQuickCourses.reduce((sum, c) => sum + c.topicCount, 0)} Notes`
-      : '1.4k';
+      : '0 Notes';
 
   const currentFeedLabel =
     feedTab === 'updates'
@@ -270,7 +270,7 @@ export function HomeFeed({
       pollOptions: cleanedPollOptions,
       imageFile: composerMode === 'poll' ? null : pendingImageFile,
     });
-    if (ok !== false && currentUser?.profile) {
+    if (ok !== false) {
       setComposerOpen(false);
       setComposerMode('post');
       setPollOptions(['', '']);
@@ -287,10 +287,14 @@ export function HomeFeed({
     const displayName = msg.nickname.replace(/_/g, ' ');
     const isLast = idx === total - 1;
 
+    const isPending = Boolean(msg.pending);
+
     return (
       <article
         key={msg.id}
-        className="jotta-feed-item flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4"
+        className={`jotta-feed-item flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4 ${
+          isPending ? 'opacity-85' : ''
+        }`}
       >
         {/* Left Avatar + Vertical Thread Line */}
         <div className="flex w-[44px] shrink-0 flex-col items-center">
@@ -319,7 +323,7 @@ export function HomeFeed({
               />
             )}
             <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
-              @{msg.nickname.toLowerCase()} · {msg.time}
+              @{msg.nickname.toLowerCase()} · {isPending ? 'Sending…' : msg.time}
             </span>
           </div>
 
@@ -343,8 +347,12 @@ export function HomeFeed({
           {msg.imageUrl && (
             <button
               type="button"
-              onClick={() => onGoToTab('yard')}
-              className="mt-3 block w-full overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]"
+              onClick={() => {
+                if (!isPending) onGoToTab('yard');
+              }}
+              className={`mt-3 block w-full overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] ${
+                isPending ? 'cursor-default' : ''
+              }`}
             >
               <img
                 src={msg.imageUrl}
@@ -370,9 +378,10 @@ export function HomeFeed({
                     <button
                       key={optIdx}
                       type="button"
+                      disabled={isPending}
                       onClick={() => onVotePostPoll(msg.id, optIdx)}
                       aria-pressed={picked}
-                      className={`relative min-h-[42px] w-full overflow-hidden rounded-full border px-3.5 py-2 text-left font-heading text-[13px] font-semibold transition-colors ${
+                      className={`relative min-h-[42px] w-full overflow-hidden rounded-full border px-3.5 py-2 text-left font-heading text-[13px] font-semibold transition-colors disabled:opacity-60 ${
                         picked
                           ? 'border-[var(--accent-violet)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
                           : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
@@ -408,10 +417,11 @@ export function HomeFeed({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => onToggleMessageLike(msg.id)}
                 aria-pressed={msg.hasLiked}
                 aria-label={`Upvote post (${msg.likes})`}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-bold tabular-nums transition-colors ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-bold tabular-nums transition-colors disabled:opacity-50 ${
                   msg.hasLiked
                     ? 'jotta-pill-cyan-glow bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-sub)] hover:text-[var(--text-primary)]'
@@ -426,10 +436,11 @@ export function HomeFeed({
 
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => onToggleRepost(msg.id)}
                 aria-pressed={isReposted}
                 aria-label={`Repost (${repostCount})`}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-bold tabular-nums transition-colors ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-bold tabular-nums transition-colors disabled:opacity-50 ${
                   isReposted
                     ? 'bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-sub)] hover:text-[var(--text-primary)]'
@@ -441,9 +452,10 @@ export function HomeFeed({
 
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => onOpenReply(msg.id)}
                 aria-label={`Reply (${replyCount})`}
-                className="jotta-reply-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-semibold tabular-nums transition-opacity hover:opacity-90"
+                className="jotta-reply-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 font-heading text-[12.5px] font-semibold tabular-nums transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 <MessageCircle className="h-[14px] w-[14px]" strokeWidth={2} />
                 <span>{replyCount}</span>
@@ -452,6 +464,7 @@ export function HomeFeed({
 
             <div className="flex shrink-0 items-center gap-1.5">
               {onMessageAuthor &&
+                !isPending &&
                 !(
                   currentUser?.profile?.nickname &&
                   currentUser.profile.nickname.toLowerCase() === msg.nickname.toLowerCase()

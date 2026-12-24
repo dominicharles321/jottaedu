@@ -15,6 +15,7 @@ export interface ReplySheetMessage {
   time: string;
   likes: number;
   hasLiked: boolean;
+  pending?: boolean;
   replies: ReplySheetMessage[];
 }
 
@@ -181,7 +182,10 @@ export function ReplySheet({
           <div className="divide-y divide-[var(--border-hairline)]">
             {message.replies.length > 0 ? (
               message.replies.map((reply) => (
-                <article key={reply.id} className="flex gap-3 py-3.5">
+                <article
+                  key={reply.id}
+                  className={`flex gap-3 py-3.5 ${reply.pending ? 'opacity-85' : ''}`}
+                >
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] font-heading text-[11px] font-bold text-[var(--text-secondary)]">
                     {getInitials(reply.nickname)}
                   </div>
@@ -195,7 +199,9 @@ export function ReplySheet({
                           {reply.school} · {reply.level}
                         </span>
                       </div>
-                      <span className="shrink-0 text-xs text-[var(--text-muted)]">{reply.time}</span>
+                      <span className="shrink-0 text-xs text-[var(--text-muted)]">
+                        {reply.pending ? 'Sending…' : reply.time}
+                      </span>
                     </div>
                     <p className="mt-1 break-words text-sm leading-relaxed text-[var(--text-primary)]">
                       {reply.text}
@@ -203,10 +209,11 @@ export function ReplySheet({
                     <div className="mt-1.5 flex items-center gap-4">
                       <button
                         type="button"
+                        disabled={Boolean(reply.pending)}
                         onClick={() => onLike(reply.id)}
                         aria-label={reply.hasLiked ? 'Unlike reply' : 'Like reply'}
                         aria-pressed={reply.hasLiked}
-                        className={`inline-flex items-center gap-1 text-xs tabular-nums ${
+                        className={`inline-flex items-center gap-1 text-xs tabular-nums disabled:opacity-50 ${
                           reply.hasLiked ? 'text-rose-500' : 'text-[var(--text-secondary)] hover:text-rose-500'
                         }`}
                       >
@@ -218,7 +225,7 @@ export function ReplySheet({
                         />
                         {reply.likes}
                       </button>
-                      {onMessageAuthor && !isOwn(reply.nickname) && (
+                      {onMessageAuthor && !reply.pending && !isOwn(reply.nickname) && (
                         <button
                           type="button"
                           onClick={() => {
