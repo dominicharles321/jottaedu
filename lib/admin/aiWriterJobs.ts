@@ -112,6 +112,63 @@ export async function readJsonSafe<T>(response: Response, fallbackMessage: strin
   }
 }
 
+export function isRetryableAiStatus(status: number): boolean {
+  return status === 429 || status === 502 || status === 503 || status === 504;
+}
+
+async function fetchAiStepWithRetry<T extends { error?: string }>(params: {
+  payload: Record<string, unknown>;
+  fallbackMessage: string;
+  label: string;
+  onStatus?: (msg: string) => void;
+  shouldStop?: () => boolean;
+}): Promise<T> {
+  const maxAttempts = 2;
+  let lastError: Error | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (params.shouldStop?.()) {
+      throw new Error('Generation stopped.');
+    }
+    const fastMode = attempt > 1;
+    if (attempt > 1) {
+      params.onStatus?.(`Retrying ${params.label} (fast mode, attempt ${attempt}/${maxAttempts})…`);
+      await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+      if (params.shouldStop?.()) {
+        throw new Error('Generation stopped.');
+      }
+    }
+
+    try {
+      const response = await fetch('/api/admin/ai-generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...params.payload, ...(fastMode ? { fastMode: true } : {}) }),
+      });
+      const data = await readJsonSafe<T>(response, params.fallbackMessage);
+      if (response.ok) return data;
+
+      const msg = data.error ?? params.fallbackMessage;
+      lastError = new Error(msg);
+      if (attempt < maxAttempts && isRetryableAiStatus(response.status)) {
+        continue;
+      }
+      throw lastError;
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Generation stopped.') throw err;
+      const msg = err instanceof Error ? err.message : params.fallbackMessage;
+      lastError = err instanceof Error ? err : new Error(msg);
+      const looksTransient = /took too long|timeout|timed out|network|fetch/i.test(msg);
+      if (attempt < maxAttempts && looksTransient) {
+        continue;
+      }
+      throw lastError;
+    }
+  }
+
+  throw lastError ?? new Error(params.fallbackMessage);
+}
+
 export async function runDeepTopicDraft(
   params: DeepDraftParams,
   callbacks?: {
@@ -121,12 +178,7 @@ export async function runDeepTopicDraft(
   }
 ): Promise<DeepDraftResult> {
   callbacks?.onStatus?.('Pass 1: Planning beginner lecture blueprint & analogy…');
-  const bpRes = await fetch('/api/admin/ai-generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode: 'GENERATE_BLUEPRINT', ...params }),
-  });
-  const bp = await readJsonSafe<{
+  const bp = await fetchAiStepWithRetry<{
     openingMarkdown?: string;
     sections?: Array<{
       title: string;
@@ -141,9 +193,15 @@ export async function runDeepTopicDraft(
     provider?: string;
     discipline?: string;
     error?: string;
-  }>(bpRes, 'Could not plan the lecture blueprint.');
+  }>({
+    payload: { mode: 'GENERATE_BLUEPRINT', ...params },
+    fallbackMessage: 'Could not plan the lecture blueprint.',
+    label: 'blueprint',
+    onStatus: callbacks?.onStatus,
+    shouldStop: callbacks?.shouldStop,
+  });
 
-  if (!bpRes.ok || !bp.openingMarkdown || !Array.isArray(bp.sections) || bp.sections.length === 0) {
+  if (!bp.openingMarkdown || !Array.isArray(bp.sections) || bp.sections.length === 0) {
     throw new Error(bp.error ?? 'Could not plan the lecture blueprint.');
   }
 
@@ -163,25 +221,26 @@ export async function runDeepTopicDraft(
     callbacks?.onStatus?.(
       `Pass 2 (${idx + 1}/${totalSections}): Lecturing "${sec.title.slice(0, 36)}"…`
     );
-    const secRes = await fetch('/api/admin/ai-generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const secData = await fetchAiStepWithRetry<{
+      markdown?: string;
+      sectionSummary?: string;
+      provider?: string;
+      error?: string;
+    }>({
+      payload: {
         mode: 'GENERATE_SECTION',
         ...params,
         section: sec,
         sectionIndex: idx,
         totalSections,
         priorSummary: summaries.join(' '),
-      }),
+      },
+      fallbackMessage: `Could not generate section ${idx + 1}.`,
+      label: `section ${idx + 1}`,
+      onStatus: callbacks?.onStatus,
+      shouldStop: callbacks?.shouldStop,
     });
-    const secData = await readJsonSafe<{
-      markdown?: string;
-      sectionSummary?: string;
-      provider?: string;
-      error?: string;
-    }>(secRes, `Could not generate section ${idx + 1}.`);
-    if (!secRes.ok || !secData.markdown) {
+    if (!secData.markdown) {
       throw new Error(secData.error ?? `Could not generate section ${idx + 1}.`);
     }
     parts.push(secData.markdown.trim());
@@ -195,21 +254,22 @@ export async function runDeepTopicDraft(
   }
 
   callbacks?.onStatus?.('Pass 3: Writing Explain It Back & practice quiz…');
-  const quizRes = await fetch('/api/admin/ai-generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      mode: 'GENERATE_QUIZ',
-      ...params,
-      sectionSummaries: summaries,
-    }),
-  });
-  const quizData = await readJsonSafe<{
+  const quizData = await fetchAiStepWithRetry<{
     markdown?: string;
     provider?: string;
     error?: string;
-  }>(quizRes, 'Could not write practice questions.');
-  if (!quizRes.ok || !quizData.markdown) {
+  }>({
+    payload: {
+      mode: 'GENERATE_QUIZ',
+      ...params,
+      sectionSummaries: summaries,
+    },
+    fallbackMessage: 'Could not write practice questions.',
+    label: 'practice quiz',
+    onStatus: callbacks?.onStatus,
+    shouldStop: callbacks?.shouldStop,
+  });
+  if (!quizData.markdown) {
     throw new Error(quizData.error ?? 'Could not write practice questions.');
   }
   parts.push(quizData.markdown.trim());
@@ -221,3 +281,4 @@ export async function runDeepTopicDraft(
     discipline: bp.discipline ?? params.discipline,
   };
 }
+

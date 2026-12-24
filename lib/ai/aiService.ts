@@ -188,6 +188,7 @@ export async function generateAiAnswer(
         createPromise,
         new Promise<never>((_, reject) => {
           timeoutHandle = setTimeout(() => {
+            recordAiCallOutcome({ keyName: name, feature, outcome: 'error' });
             reject(
               new AiServiceError(
                 'UPSTREAM_ERROR',

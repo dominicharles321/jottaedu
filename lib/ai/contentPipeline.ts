@@ -29,6 +29,7 @@ export interface TopicDraftInput {
   discipline?: AcademicDiscipline;
   providerPreference?: AiProviderPreference;
   questionCount?: number;
+  fastMode?: boolean;
 }
 
 export interface TopicDraft {
@@ -279,9 +280,18 @@ async function callStructuredAiJson(
   prompt: string,
   responseFormat: Interactions.TextResponseFormat,
   preference: AiProviderPreference,
-  groqTimeoutMs = 9_000
+  options?: {
+    groqTimeoutMs?: number;
+    geminiTimeoutMs?: number;
+    fastMode?: boolean;
+  }
 ): Promise<{ data: unknown; provider: 'GROQ' | 'GEMINI' }> {
   const hasGroq = Boolean(getValidGroqKey());
+  const groqTimeoutMs = options?.groqTimeoutMs ?? 15_000;
+  const geminiThinkingLevel: 'minimal' | 'low' = options?.fastMode ? 'minimal' : 'low';
+  // Keep worst-case Groq + Gemini time safely under Vercel maxDuration=60s.
+  const directGeminiTimeoutMs = options?.geminiTimeoutMs ?? 42_000;
+  const fallbackGeminiTimeoutMs = Math.min(options?.geminiTimeoutMs ?? 35_000, 35_000);
 
   if (preference === 'GROQ') {
     if (!hasGroq) {
@@ -292,8 +302,10 @@ async function callStructuredAiJson(
 
   if (preference === 'GEMINI') {
     const raw = await generateAiAnswer(prompt, undefined, {
-      thinkingLevel: 'low',
+      thinkingLevel: geminiThinkingLevel,
       responseFormat,
+      timeoutMs: directGeminiTimeoutMs,
+      feature: 'admin_ai',
     });
     return { data: extractJsonValue(raw), provider: 'GEMINI' };
   }
@@ -301,18 +313,26 @@ async function callStructuredAiJson(
   if (hasGroq) {
     try {
       return { data: await callGroqJson(prompt, groqTimeoutMs), provider: 'GROQ' };
-    } catch {
+    } catch (groqErr) {
+      console.warn(
+        'Groq admin AI generation fell back to Gemini:',
+        groqErr instanceof Error ? groqErr.message.slice(0, 180) : groqErr
+      );
       const raw = await generateAiAnswer(prompt, undefined, {
-        thinkingLevel: 'low',
+        thinkingLevel: geminiThinkingLevel,
         responseFormat,
+        timeoutMs: fallbackGeminiTimeoutMs,
+        feature: 'admin_ai',
       });
       return { data: extractJsonValue(raw), provider: 'GEMINI' };
     }
   }
 
   const raw = await generateAiAnswer(prompt, undefined, {
-    thinkingLevel: 'low',
+    thinkingLevel: geminiThinkingLevel,
     responseFormat,
+    timeoutMs: directGeminiTimeoutMs,
+    feature: 'admin_ai',
   });
   return { data: extractJsonValue(raw), provider: 'GEMINI' };
 }
@@ -438,7 +458,11 @@ export async function generateLectureBlueprint(input: TopicDraftInput): Promise<
   const preference = input.providerPreference ?? 'AUTO';
   const prompt = buildBlueprintPrompt(input, discipline);
 
-  const { data, provider } = await callStructuredAiJson(prompt, BLUEPRINT_FORMAT, preference, 9_500);
+  const { data, provider } = await callStructuredAiJson(prompt, BLUEPRINT_FORMAT, preference, {
+    groqTimeoutMs: 14_000,
+    geminiTimeoutMs: 36_000,
+    fastMode: input.fastMode,
+  });
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error(`${provider} returned an invalid lecture blueprint.`);
   }
@@ -628,7 +652,11 @@ export async function generateLectureSection(params: {
     priorSummary: params.priorSummary,
   });
 
-  const { data, provider } = await callStructuredAiJson(prompt, SECTION_FORMAT, preference, 9_500);
+  const { data, provider } = await callStructuredAiJson(prompt, SECTION_FORMAT, preference, {
+    groqTimeoutMs: 15_000,
+    geminiTimeoutMs: 38_000,
+    fastMode: params.input.fastMode,
+  });
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error(`${provider} returned an invalid lecture section.`);
   }
@@ -701,7 +729,11 @@ export async function generateLectureClosing(params: {
     params.questionCount && [3, 5, 8].includes(params.questionCount) ? params.questionCount : 5;
   const prompt = buildClosingPrompt(params.input, discipline, params.sectionSummaries, count);
 
-  const { data, provider } = await callStructuredAiJson(prompt, CLOSING_FORMAT, preference, 9_500);
+  const { data, provider } = await callStructuredAiJson(prompt, CLOSING_FORMAT, preference, {
+    groqTimeoutMs: 15_000,
+    geminiTimeoutMs: 36_000,
+    fastMode: params.input.fastMode,
+  });
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error(`${provider} returned an invalid practice quiz.`);
   }
@@ -782,7 +814,11 @@ export async function generateTopicDraft(input: TopicDraftInput): Promise<TopicD
     prompt,
     DRAFT_RESPONSE_FORMAT,
     preference,
-    10_000
+    {
+      groqTimeoutMs: 16_000,
+      geminiTimeoutMs: 42_000,
+      fastMode: input.fastMode,
+    }
   );
   return parseDraft(JSON.stringify(data), provider, discipline);
 }
@@ -823,6 +859,8 @@ STRICT SVG DESIGN & VALIDITY RULES:
   const response = await generateAiAnswer(prompt, undefined, {
     thinkingLevel: 'low',
     responseFormat: DIAGRAM_RESPONSE_FORMAT,
+    timeoutMs: 40_000,
+    feature: 'admin_ai',
   });
 
   const parsed = extractJsonValue(response);

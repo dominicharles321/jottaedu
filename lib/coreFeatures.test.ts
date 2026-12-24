@@ -86,6 +86,7 @@ import {
   computeBatchJobProgressPercent,
   formatBatchCompletionMessage,
   formatJobPillHeadline,
+  isRetryableAiStatus,
   type AiWriterJob,
 } from './admin/aiWriterJobs';
 import { collectYardAuthorRefs } from './yard/authorAvatars';
@@ -957,6 +958,11 @@ test('aiWriterJobs formats floating pill headlines, completion summaries, and pr
   assert.equal(formatJobPillHeadline(runningSingle), 'Drafting MATH 102');
   const readySingle: AiWriterJob = { ...runningSingle, status: 'completed', done: 1 };
   assert.equal(formatJobPillHeadline(readySingle), 'Draft ready: Matrices');
+  assert.equal(isRetryableAiStatus(504), true);
+  assert.equal(isRetryableAiStatus(502), true);
+  assert.equal(isRetryableAiStatus(429), true);
+  assert.equal(isRetryableAiStatus(400), false);
+  assert.equal(isRetryableAiStatus(401), false);
 });
 
 test('webPush parses flat and wrapped subscriptions and encrypts RFC 8291 payloads cleanly', () => {

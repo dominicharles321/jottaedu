@@ -179,6 +179,7 @@ export async function POST(request: Request) {
       discipline,
       providerPreference,
       questionCount,
+      fastMode: Boolean(body.fastMode),
     };
 
     if (body.mode === 'GENERATE_BLUEPRINT') {

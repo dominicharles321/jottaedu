@@ -469,12 +469,15 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
           if (aiJob.gistSummary) setGistSummary(aiJob.gistSummary);
           setStatus('DRAFT');
         }
+        setError('');
         setMessage(
           `${aiJob.statusText || `Deep lecture draft ready (${aiJob.provider ?? 'AI'}).`} Switch to Live Preview to inspect it before publishing.`
         );
       } else if (aiJob.status === 'failed' && aiJob.error) {
+        setMessage('');
         setError(aiJob.error);
       } else if (aiJob.status === 'stopped') {
+        setError('');
         setMessage('AI draft stopped before finishing.');
       }
     }
