@@ -4,6 +4,7 @@ import { ConversationType } from '@prisma/client';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkTextModeration } from '@/lib/moderation';
+import { readAvatarUrlMap } from '@/lib/profileAvatar';
 import {
   checkAndRecordRateLimit,
   formatLevelLabel,
@@ -21,9 +22,21 @@ import {
 } from '@/lib/yard/chatFormat';
 import { decryptChatContent } from '@/lib/yard/chatCrypto';
 import {
+  consumeMonthlyDmQuota,
+  readBlockRelations,
+  readDmClearedByConversation,
+  readDmState,
+  readDmStatesByConversation,
   readHiddenMessagesByConversation,
+  readMonthlyDmQuota,
   readMutedConversationIds,
+  writeDmState,
 } from '@/lib/yard/chatState';
+import {
+  checkMonthlyDmQuota,
+  classifyDmScope,
+  summarizeDmQuota,
+} from '@/lib/yard/dmRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -228,111 +241,167 @@ export async function GET(request: Request) {
       unreadMap.set(row.conversationId, Number(row.unread ?? 0));
     }
 
-    const hiddenByConv = await readHiddenMessagesByConversation(
-      userId,
-      memberships.map((m) => m.conversation.id)
-    );
+    const convIds = memberships.map((m) => m.conversation.id);
+    const dmPeerIds = memberships
+      .filter((m) => m.conversation.type === 'DM' && m.conversation.members[0])
+      .map((m) => m.conversation.members[0].userId);
+
+    const [hiddenByConv, dmStates, dmClearedMap, blockRelations, avatarMap, monthlyQuota] =
+      await Promise.all([
+        readHiddenMessagesByConversation(userId, convIds),
+        readDmStatesByConversation(
+          memberships.filter((m) => m.conversation.type === 'DM').map((m) => m.conversation.id)
+        ),
+        readDmClearedByConversation(
+          userId,
+          memberships.filter((m) => m.conversation.type === 'DM').map((m) => m.conversation.id)
+        ),
+        readBlockRelations(userId),
+        readAvatarUrlMap(dmPeerIds),
+        readMonthlyDmQuota(userId),
+      ]);
 
     const onlineThreshold = Date.now() - ONLINE_WINDOW_MS;
 
-    const conversations = memberships.map((membership) => {
-      const conv = membership.conversation;
-      const hiddenSet = hiddenByConv.get(conv.id);
-      const latest =
-        (hiddenSet && hiddenSet.size > 0
-          ? conv.messages.find((msg) => !hiddenSet.has(msg.id))
-          : conv.messages[0]) ?? null;
-      const unreadCount = unreadMap.get(conv.id) ?? 0;
+    const conversations = memberships
+      .map((membership) => {
+        const conv = membership.conversation;
+        const isDm = conv.type === 'DM';
+        const peer = isDm ? conv.members[0] : null;
+        const peerProfile = peer?.user.profile ?? null;
 
-      const isDm = conv.type === 'DM';
-      const peer = isDm ? conv.members[0] : null;
-      const peerProfile = peer?.user.profile ?? null;
-      const peerOnline = Boolean(
-        peerProfile?.lastSeenAt && peerProfile.lastSeenAt.getTime() >= onlineThreshold
-      );
-
-      const displayName = isDm
-        ? peerProfile
-          ? `@${peerProfile.nickname}`
-          : 'Student'
-        : conv.title ?? 'Study Room';
-      const shortName = isDm
-        ? peerProfile?.nickname ?? 'Student'
-        : (conv.courseCode || conv.title || 'Room').slice(0, 16);
-      const initials = isDm
-        ? (peerProfile?.nickname ?? 'ST').slice(0, 2).toUpperCase()
-        : (conv.title ?? 'RM')
-            .split(/\s+/)
-            .map((w) => w[0])
-            .filter(Boolean)
-            .slice(0, 2)
-            .join('')
-            .toUpperCase();
-
-      const statusLocation = isDm
-        ? [
-            peerProfile?.school.shortName,
-            peerProfile ? formatLevelLabel(peerProfile.level) : null,
-            peerProfile?.department,
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : `${conv._count.members} ${conv._count.members === 1 ? 'member' : 'members'}`;
-
-      let preview = isDm
-        ? 'New conversation — say hi!'
-        : conv.description || 'Start the study chat!';
-      if (latest) {
-        const textPreview = formatMessagePreview(decryptChatContent(conv.id, latest.content));
-        if (isDm) {
-          preview = latest.senderId === userId ? `You: ${textPreview}` : textPreview;
-        } else {
-          const author =
-            latest.senderId === userId
-              ? 'You'
-              : latest.sender.profile?.nickname ?? 'Student';
-          preview = `${author}: ${textPreview}`;
+        // Hide blocked peers from inbox
+        if (isDm && peer && blockRelations.anyBlocked.has(peer.userId)) {
+          return null;
         }
-      }
 
-      const timeIso = (latest?.createdAt ?? conv.updatedAt).toISOString();
+        const dmState = isDm ? dmStates.get(conv.id) ?? null : null;
+        // Hide rejected DM requests
+        if (isDm && dmState?.status === 'REJECTED') {
+          return null;
+        }
 
-      const toneSeed = peer?.userId ?? shortName;
-      let toneHash = 0;
-      for (let i = 0; i < toneSeed.length; i++) {
-        toneHash = (toneHash * 31 + toneSeed.charCodeAt(i)) | 0;
-      }
-      const dmTone: 'cyan' | 'violet' = Math.abs(toneHash) % 2 === 0 ? 'cyan' : 'violet';
-      const threadTone: 'cyan' | 'violet' = isDm ? dmTone : 'violet';
+        const clearedAt = isDm ? dmClearedMap.get(conv.id) ?? null : null;
+        const hiddenSet = hiddenByConv.get(conv.id);
+        const visibleRecent = conv.messages.filter((msg) => {
+          if (hiddenSet && hiddenSet.has(msg.id)) return false;
+          if (clearedAt && msg.createdAt <= clearedAt) return false;
+          return true;
+        });
 
-      return {
-        id: conv.id,
-        kind: isDm ? ('dm' as const) : ('group' as const),
-        type: conv.type,
-        name: displayName,
-        shortName,
-        initials,
-        statusLocation,
-        peerUserId: peer?.userId ?? null,
-        ringTone: threadTone,
-        unreadTone: threadTone,
-        online: isDm ? peerOnline : conv._count.members > 0,
-        preview,
-        time: formatChatTimestamp(timeIso),
-        updatedAt: timeIso,
-        unread: unreadCount,
-        muted: mutedIds.has(conv.id),
-        pinned: !isDm ? conv.description ?? undefined : undefined,
-        memberCount: !isDm ? conv._count.members : undefined,
-        liveLabel: !isDm ? shortName : undefined,
-      };
-    });
+        // If user deleted/cleared this DM and no newer message has arrived, keep it hidden
+        if (isDm && clearedAt && visibleRecent.length === 0) {
+          return null;
+        }
 
-    const totalUnread = conversations.reduce((sum, item) => sum + item.unread, 0);
+        const latest = visibleRecent[0] ?? null;
+        const unreadCount = isDm && clearedAt && !latest ? 0 : unreadMap.get(conv.id) ?? 0;
+
+        const peerOnline = Boolean(
+          peerProfile?.lastSeenAt && peerProfile.lastSeenAt.getTime() >= onlineThreshold
+        );
+
+        const dmStatus: 'accepted' | 'pending_incoming' | 'pending_outgoing' =
+          isDm && dmState?.status === 'PENDING'
+            ? dmState.recipientId === userId
+              ? 'pending_incoming'
+              : 'pending_outgoing'
+            : 'accepted';
+
+        const displayName = isDm
+          ? peerProfile
+            ? `@${peerProfile.nickname}`
+            : 'Student'
+          : conv.title ?? 'Study Room';
+        const shortName = isDm
+          ? peerProfile?.nickname ?? 'Student'
+          : (conv.courseCode || conv.title || 'Room').slice(0, 16);
+        const initials = isDm
+          ? (peerProfile?.nickname ?? 'ST').slice(0, 2).toUpperCase()
+          : (conv.title ?? 'RM')
+              .split(/\s+/)
+              .map((w) => w[0])
+              .filter(Boolean)
+              .slice(0, 2)
+              .join('')
+              .toUpperCase();
+
+        const statusLocation = isDm
+          ? [
+              peerProfile?.school.shortName,
+              peerProfile ? formatLevelLabel(peerProfile.level) : null,
+              peerProfile?.department,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : `${conv._count.members} ${conv._count.members === 1 ? 'member' : 'members'}`;
+
+        let preview = isDm
+          ? 'New conversation — say hi!'
+          : conv.description || 'Start the study chat!';
+        if (latest) {
+          const textPreview = formatMessagePreview(decryptChatContent(conv.id, latest.content));
+          if (isDm) {
+            preview = latest.senderId === userId ? `You: ${textPreview}` : textPreview;
+          } else {
+            const author =
+              latest.senderId === userId
+                ? 'You'
+                : latest.sender.profile?.nickname ?? 'Student';
+            preview = `${author}: ${textPreview}`;
+          }
+        } else if (dmStatus === 'pending_outgoing') {
+          preview = 'Request sent — waiting to accept';
+        }
+
+        const timeIso = (latest?.createdAt ?? conv.updatedAt).toISOString();
+
+        const toneSeed = peer?.userId ?? shortName;
+        let toneHash = 0;
+        for (let i = 0; i < toneSeed.length; i++) {
+          toneHash = (toneHash * 31 + toneSeed.charCodeAt(i)) | 0;
+        }
+        const dmTone: 'cyan' | 'violet' = Math.abs(toneHash) % 2 === 0 ? 'cyan' : 'violet';
+        const threadTone: 'cyan' | 'violet' = isDm ? dmTone : 'violet';
+
+        return {
+          id: conv.id,
+          kind: isDm ? ('dm' as const) : ('group' as const),
+          type: conv.type,
+          name: displayName,
+          shortName,
+          initials,
+          avatarUrl: isDm && peer ? avatarMap.get(peer.userId) ?? null : null,
+          statusLocation,
+          peerUserId: peer?.userId ?? null,
+          dmStatus: isDm ? dmStatus : undefined,
+          ringTone: threadTone,
+          unreadTone: threadTone,
+          online: isDm ? peerOnline : conv._count.members > 0,
+          preview,
+          time: formatChatTimestamp(timeIso),
+          updatedAt: timeIso,
+          unread: dmStatus === 'pending_incoming' ? Math.max(1, unreadCount) : unreadCount,
+          muted: mutedIds.has(conv.id),
+          pinned: !isDm ? conv.description ?? undefined : undefined,
+          memberCount: !isDm ? conv._count.members : undefined,
+          liveLabel: !isDm ? shortName : undefined,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    const pendingRequestCount = conversations.filter(
+      (item) => item.kind === 'dm' && item.dmStatus === 'pending_incoming'
+    ).length;
+    const totalUnread = conversations
+      .filter((item) => item.dmStatus !== 'pending_incoming')
+      .reduce((sum, item) => sum + item.unread, 0);
 
     return NextResponse.json({
       conversations,
       totalUnread,
+      pendingRequestCount,
+      dmQuota: summarizeDmQuota(monthlyQuota),
     });
   } catch (error) {
     console.error('Yard conversations GET error:', error);
@@ -449,16 +518,21 @@ export async function POST(request: Request) {
         ? body.targetNickname.replace(/^@/, '').trim().toLowerCase()
         : '';
 
-    let targetProfile: { userId: string; nickname: string } | null = null;
+    let targetProfile: {
+      userId: string;
+      nickname: string;
+      schoolId: string;
+      department: string;
+    } | null = null;
     if (targetUserIdRaw) {
       targetProfile = await db.profile.findUnique({
         where: { userId: targetUserIdRaw },
-        select: { userId: true, nickname: true },
+        select: { userId: true, nickname: true, schoolId: true, department: true },
       });
     } else if (targetNicknameRaw) {
       targetProfile = await db.profile.findUnique({
         where: { nicknameLower: targetNicknameRaw },
-        select: { userId: true, nickname: true },
+        select: { userId: true, nickname: true, schoolId: true, department: true },
       });
     }
 
@@ -472,15 +546,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'You cannot start a DM with yourself.' }, { status: 400 });
     }
 
-    const block = await db.userBlock.findFirst({
-      where: {
-        OR: [
-          { blockerId: userId, blockedId: targetProfile.userId },
-          { blockerId: targetProfile.userId, blockedId: userId },
-        ],
-      },
-      select: { id: true },
-    });
+    const [viewerProfile, block] = await Promise.all([
+      db.profile.findUnique({
+        where: { userId },
+        select: { schoolId: true, department: true },
+      }),
+      db.userBlock.findFirst({
+        where: {
+          OR: [
+            { blockerId: userId, blockedId: targetProfile.userId },
+            { blockerId: targetProfile.userId, blockedId: userId },
+          ],
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!viewerProfile) {
+      return NextResponse.json(
+        { error: 'Finish setting up your student profile first.' },
+        { status: 403 }
+      );
+    }
     if (block) {
       return NextResponse.json(
         { error: 'You cannot message this student.' },
@@ -489,6 +576,64 @@ export async function POST(request: Request) {
     }
 
     const dmSlug = makeDmSlug(userId, targetProfile.userId);
+    const existingConversation = await db.conversation.findUnique({
+      where: { slug: dmSlug },
+      select: { id: true },
+    });
+
+    if (existingConversation) {
+      const existingState = await readDmState(existingConversation.id);
+      if (existingState?.status === 'REJECTED') {
+        return NextResponse.json(
+          { error: 'This student declined your message request.' },
+          { status: 403 }
+        );
+      }
+
+      await Promise.all([
+        db.conversationMember.upsert({
+          where: { conversationId_userId: { conversationId: existingConversation.id, userId } },
+          create: { conversationId: existingConversation.id, userId, role: 'MEMBER' },
+          update: {},
+        }),
+        db.conversationMember.upsert({
+          where: {
+            conversationId_userId: {
+              conversationId: existingConversation.id,
+              userId: targetProfile.userId,
+            },
+          },
+          create: {
+            conversationId: existingConversation.id,
+            userId: targetProfile.userId,
+            role: 'MEMBER',
+          },
+          update: {},
+        }),
+      ]);
+
+      return NextResponse.json({
+        conversationId: existingConversation.id,
+        targetNickname: targetProfile.nickname,
+        dmStatus: existingState?.status ?? 'ACCEPTED',
+      });
+    }
+
+    // Enforce monthly new DM initiation quotas on brand-new conversations
+    const scope = classifyDmScope(viewerProfile, targetProfile);
+    const currentQuota = await readMonthlyDmQuota(userId);
+    const quotaCheck = checkMonthlyDmQuota(scope, currentQuota, targetProfile.userId);
+    if (!quotaCheck.allowed) {
+      return NextResponse.json(
+        {
+          error: quotaCheck.reason || 'Monthly new DM limit reached.',
+          quotaExceeded: true,
+          quota: summarizeDmQuota(currentQuota),
+        },
+        { status: 429 }
+      );
+    }
+
     const conversation = await db.conversation.upsert({
       where: { slug: dmSlug },
       create: {
@@ -518,11 +663,21 @@ export async function POST(request: Request) {
         create: { conversationId: conversation.id, userId: targetProfile.userId, role: 'MEMBER' },
         update: {},
       }),
+      writeDmState(conversation.id, {
+        status: 'PENDING',
+        requestedById: userId,
+        recipientId: targetProfile.userId,
+      }),
     ]);
+
+    const updatedQuota = await consumeMonthlyDmQuota(userId, scope, targetProfile.userId);
 
     return NextResponse.json({
       conversationId: conversation.id,
       targetNickname: targetProfile.nickname,
+      dmStatus: 'PENDING',
+      scope,
+      quota: summarizeDmQuota(updatedQuota),
     });
   } catch (error) {
     console.error('Yard conversations POST error:', error);

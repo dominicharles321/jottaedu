@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import Link from 'next/link';
 import { signOut } from 'next-auth/react';
 import {
   AlertCircle,
   Calculator,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -17,11 +18,13 @@ import {
   Shield,
   Sun,
   Ticket,
+  Trash2,
   Trophy,
   X,
   Zap,
 } from 'lucide-react';
 import type { CurrentUser } from '@/components/shell/types';
+import { compressYardImage, validateYardImageFile } from '@/components/yard/imageUtils';
 
 interface ProfileSheetProps {
   open: boolean;
@@ -48,12 +51,22 @@ export function ProfileSheet({
   const [error, setError] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
   const [copiedRef, setCopiedRef] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(profile?.avatarUrl ?? null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+  const [avatarNote, setAvatarNote] = useState('');
+  const [avatarImgBroken, setAvatarImgBroken] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open || !profile) return;
     setBio(profile.bio ?? '');
+    setAvatarUrl(profile.avatarUrl ?? null);
+    setAvatarImgBroken(false);
     setError('');
     setSavedMsg('');
+    setAvatarError('');
+    setAvatarNote('');
     setCopiedRef(false);
   }, [open, profile]);
 
@@ -91,6 +104,69 @@ export function ProfileSheet({
     }
   };
 
+  const handleAvatarPick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || avatarBusy) return;
+
+    setAvatarBusy(true);
+    setAvatarError('');
+    setAvatarNote('');
+    let tempPreviewUrl: string | null = null;
+    try {
+      validateYardImageFile(file);
+      const compressed = await compressYardImage(file);
+      tempPreviewUrl = compressed.previewUrl;
+      const formData = new FormData();
+      formData.append('image', compressed.file);
+      formData.append('width', String(compressed.width));
+      formData.append('height', String(compressed.height));
+
+      const response = await fetch('/api/profile/avatar', {
+        method: 'POST',
+        body: formData,
+      });
+      const result = (await response.json()) as {
+        ok?: boolean;
+        avatarUrl?: string;
+        error?: string;
+      };
+      if (!response.ok || !result.avatarUrl) {
+        throw new Error(result.error ?? 'Could not upload profile photo.');
+      }
+      setAvatarUrl(result.avatarUrl);
+      setAvatarImgBroken(false);
+      setAvatarNote('Profile photo updated.');
+      onProfileUpdated();
+    } catch (cause) {
+      setAvatarError(cause instanceof Error ? cause.message : 'Could not upload profile photo.');
+    } finally {
+      if (tempPreviewUrl) URL.revokeObjectURL(tempPreviewUrl);
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleAvatarRemove = async () => {
+    if (avatarBusy || !avatarUrl) return;
+    setAvatarBusy(true);
+    setAvatarError('');
+    setAvatarNote('');
+    try {
+      const response = await fetch('/api/profile/avatar', { method: 'DELETE' });
+      const result = (await response.json()) as { ok?: boolean; error?: string };
+      if (!response.ok) {
+        throw new Error(result.error ?? 'Could not remove profile photo.');
+      }
+      setAvatarUrl(null);
+      setAvatarNote('Profile photo removed.');
+      onProfileUpdated();
+    } catch (cause) {
+      setAvatarError(cause instanceof Error ? cause.message : 'Could not remove profile photo.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
@@ -118,24 +194,98 @@ export function ProfileSheet({
         </div>
 
         <div className="space-y-4 p-4 pb-6">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan)] font-heading text-lg font-extrabold text-[var(--accent-cyan-fg)]">
-                {initials}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label="Upload profile photo"
+                    className="relative flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--accent-cyan)] font-heading text-lg font-extrabold text-[var(--accent-cyan-fg)] transition-opacity hover:opacity-90 disabled:opacity-65"
+                  >
+                    {avatarUrl && !avatarImgBroken ? (
+                      <img
+                        src={avatarUrl}
+                        alt={`@${profile.nickname}`}
+                        onError={() => setAvatarImgBroken(true)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      initials
+                    )}
+                    {avatarBusy && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                        <LoaderCircle className="h-5 w-5 animate-spin" />
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label="Change photo"
+                    className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]"
+                  >
+                    <Camera className="h-3 w-3" strokeWidth={2.4} />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleAvatarPick(e)}
+                    className="hidden"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <h2 id="profile-sheet-title" className="truncate font-heading text-lg font-extrabold">
+                    @{profile.nickname}
+                  </h2>
+                  <p className="truncate text-xs text-[var(--text-secondary)]">
+                    {profile.department} · {profile.level.replace(/^L/, '')}L
+                  </p>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={avatarBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-[11px] font-bold text-[var(--accent-cyan)] hover:underline disabled:opacity-50"
+                    >
+                      {avatarBusy ? 'Uploading…' : avatarUrl ? 'Change photo' : 'Add photo'}
+                    </button>
+                    {avatarUrl && (
+                      <button
+                        type="button"
+                        disabled={avatarBusy}
+                        onClick={() => void handleAvatarRemove()}
+                        className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--text-muted)] hover:text-rose-500 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h2 id="profile-sheet-title" className="truncate font-heading text-lg font-extrabold">
-                  @{profile.nickname}
-                </h2>
-                <p className="truncate text-xs text-[var(--text-secondary)]">
-                  {profile.department} · {profile.level.replace(/^L/, '')}L
-                </p>
-              </div>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-violet)]">
+                <Lock className="h-3 w-3" strokeWidth={2.2} />
+                {profile.schoolShort}
+              </span>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-violet)]">
-              <Lock className="h-3 w-3" strokeWidth={2.2} />
-              {profile.schoolShort}
-            </span>
+
+            {avatarError && (
+              <p className="flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-500">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                {avatarError}
+              </p>
+            )}
+            {avatarNote && (
+              <p className="flex items-center gap-1.5 rounded-xl bg-[var(--accent-cyan-tint)] px-3 py-2 text-xs font-bold text-[var(--accent-cyan)]">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                {avatarNote}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-2">

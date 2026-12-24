@@ -14,7 +14,15 @@ import {
   parseVoiceContent,
 } from '@/lib/yard/chatFormat';
 import { decryptChatContent, encryptChatContent } from '@/lib/yard/chatCrypto';
-import { clearUserTyping, getActiveTypers, readHiddenMessageIds } from '@/lib/yard/chatState';
+import { readAvatarUrl } from '@/lib/profileAvatar';
+import {
+  clearUserTyping,
+  getActiveTypers,
+  readDmClearedAt,
+  readDmState,
+  readHiddenMessageIds,
+} from '@/lib/yard/chatState';
+import { canSendInDmState } from '@/lib/yard/dmRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -181,12 +189,18 @@ export async function GET(
       if (Number.isFinite(parsed.getTime())) beforeDate = parsed;
     }
 
-    const hiddenIds = await readHiddenMessageIds(userId, conversationId);
+    const isDmConversation = existingMember?.conversation.type === 'DM';
+    const [hiddenIds, clearedAt, dmState] = await Promise.all([
+      readHiddenMessageIds(userId, conversationId),
+      isDmConversation ? readDmClearedAt(userId, conversationId) : Promise.resolve(null),
+      isDmConversation ? readDmState(conversationId) : Promise.resolve(null),
+    ]);
 
     const [peerMembers, rawMessages, editedSetting, deletedRows] = await Promise.all([
       db.conversationMember.findMany({
         where: { conversationId, userId: { not: userId } },
         select: {
+          userId: true,
           lastReadAt: true,
           user: {
             select: {
@@ -227,8 +241,11 @@ export async function GET(
         : Promise.resolve([] as Array<{ id: string }>),
     ]);
 
-    const visibleMessages =
-      hiddenIds.size > 0 ? rawMessages.filter((msg) => !hiddenIds.has(msg.id)) : rawMessages;
+    const visibleMessages = rawMessages.filter((msg) => {
+      if (hiddenIds.size > 0 && hiddenIds.has(msg.id)) return false;
+      if (clearedAt && msg.createdAt <= clearedAt) return false;
+      return true;
+    });
     const hasMore = !afterDate && visibleMessages.length > PAGE_SIZE;
     const sliced = hasMore ? visibleMessages.slice(0, PAGE_SIZE) : visibleMessages;
     const ordered = afterDate ? sliced : [...sliced].reverse();
@@ -264,11 +281,54 @@ export async function GET(
 
     const typingUsers = getActiveTypers(conversationId, userId);
 
+    let dmMeta: {
+      status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+      isRequester: boolean;
+      isRecipient: boolean;
+      blockedByMe: boolean;
+      blockedByPeer: boolean;
+      peerUserId: string | null;
+      peerAvatarUrl: string | null;
+      myMessageCount: number;
+    } | null = null;
+
+    if (isDmConversation && peerMembers[0]) {
+      const peerUserId = peerMembers[0].userId;
+      const [blockRow, peerAvatarUrl, myMessageCount] = await Promise.all([
+        db.userBlock.findFirst({
+          where: {
+            OR: [
+              { blockerId: userId, blockedId: peerUserId },
+              { blockerId: peerUserId, blockedId: userId },
+            ],
+          },
+          select: { blockerId: true },
+        }),
+        readAvatarUrl(peerUserId),
+        dmState?.status === 'PENDING'
+          ? db.chatMessage.count({
+              where: { conversationId, senderId: userId, isDeleted: false },
+            })
+          : Promise.resolve(0),
+      ]);
+      dmMeta = {
+        status: dmState?.status ?? 'ACCEPTED',
+        isRequester: dmState ? dmState.requestedById === userId : false,
+        isRecipient: dmState ? dmState.recipientId === userId : false,
+        blockedByMe: Boolean(blockRow && blockRow.blockerId === userId),
+        blockedByPeer: Boolean(blockRow && blockRow.blockerId !== userId),
+        peerUserId,
+        peerAvatarUrl,
+        myMessageCount,
+      };
+    }
+
     return NextResponse.json({
       messages: ordered.map((msg) => serializeMessage(msg, userId, peerMaxLastReadAt, editedIds)),
       peerReadAt: peerMaxLastReadAt?.toISOString() ?? null,
       peerReaders,
       typingUsers,
+      ...(dmMeta ? { dmMeta } : {}),
       ...(afterDate ? { deletedIds: deletedRows.map((row) => row.id) } : { hasMore, oldestCursor }),
     });
   } catch (error) {
@@ -325,17 +385,38 @@ export async function POST(
 
     if (member.conversation.type === 'DM' && member.conversation.members[0]) {
       const peerId = member.conversation.members[0].userId;
-      const blocked = await db.userBlock.findFirst({
-        where: {
-          OR: [
-            { blockerId: userId, blockedId: peerId },
-            { blockerId: peerId, blockedId: userId },
-          ],
-        },
-        select: { id: true },
-      });
+      const [blocked, dmState] = await Promise.all([
+        db.userBlock.findFirst({
+          where: {
+            OR: [
+              { blockerId: userId, blockedId: peerId },
+              { blockerId: peerId, blockedId: userId },
+            ],
+          },
+          select: { id: true },
+        }),
+        readDmState(conversationId),
+      ]);
       if (blocked) {
         return NextResponse.json({ error: 'You cannot message this student.' }, { status: 403 });
+      }
+      const myMsgCount =
+        dmState?.status === 'PENDING'
+          ? await db.chatMessage.count({
+              where: { conversationId, senderId: userId, isDeleted: false },
+            })
+          : 0;
+      const sendCheck = canSendInDmState({
+        state: dmState,
+        senderId: userId,
+        senderMessageCount: myMsgCount,
+        kind: 'text',
+      });
+      if (!sendCheck.allowed) {
+        return NextResponse.json(
+          { error: sendCheck.reason || 'Cannot send message right now.' },
+          { status: 403 }
+        );
       }
     }
 

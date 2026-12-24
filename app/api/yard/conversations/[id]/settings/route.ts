@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { setConversationMuted } from '@/lib/yard/chatState';
+import { setConversationMuted, setDmClearedNow } from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +34,7 @@ export async function POST(
     }
 
     const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
-    if (action !== 'mute' && action !== 'unmute' && action !== 'leave') {
+    if (action !== 'mute' && action !== 'unmute' && action !== 'leave' && action !== 'delete_dm') {
       return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 });
     }
 
@@ -55,9 +55,29 @@ export async function POST(
       return NextResponse.json({ ok: true, muted });
     }
 
+    if (action === 'delete_dm') {
+      if (member.conversation.type !== 'DM') {
+        return NextResponse.json(
+          { error: 'Use Leave room for group study rooms.' },
+          { status: 400 }
+        );
+      }
+      await Promise.all([
+        setDmClearedNow(userId, conversationId),
+        setConversationMuted(userId, conversationId, false).catch(() => null),
+        db.conversationMember
+          .update({
+            where: { conversationId_userId: { conversationId, userId } },
+            data: { lastReadAt: new Date() },
+          })
+          .catch(() => null),
+      ]);
+      return NextResponse.json({ ok: true, deleted: true });
+    }
+
     if (member.conversation.type === 'DM') {
       return NextResponse.json(
-        { error: 'Direct messages cannot be left — mute or block the student instead.' },
+        { error: 'Direct messages cannot be left — mute, delete chat, or block instead.' },
         { status: 400 }
       );
     }

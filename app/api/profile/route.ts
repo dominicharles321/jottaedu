@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, resolveIsAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { readAvatarUrl } from '@/lib/profileAvatar';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 import {
   checkAndRecordRateLimit,
@@ -49,6 +50,7 @@ export async function GET() {
         profile: {
           nickname: user.profile.nickname,
           bio: '',
+          avatarUrl: await readAvatarUrl(userId),
           department: user.profile.department,
           level: user.profile.level,
           schoolId: user.profile.schoolId,
@@ -107,6 +109,7 @@ export async function GET() {
       profile: {
         nickname: user.profile.nickname,
         bio: user.profile.bio ?? '',
+        avatarUrl: await readAvatarUrl(userId),
         department: user.profile.department,
         level: user.profile.level,
         schoolId: user.profile.schoolId,
@@ -212,6 +215,7 @@ export async function PATCH(request: Request) {
         profile: {
           nickname: existing.nickname,
           bio: cleanBio,
+          avatarUrl: await readAvatarUrl(userId),
           department: existing.department,
           level: existing.level,
           schoolId: existing.schoolId,
@@ -254,6 +258,7 @@ export async function PATCH(request: Request) {
       profile: {
         nickname: updated.nickname,
         bio: updated.bio ?? '',
+        avatarUrl: await readAvatarUrl(userId),
         department: updated.department,
         level: updated.level,
         schoolId: updated.schoolId,

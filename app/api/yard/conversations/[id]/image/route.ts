@@ -12,7 +12,8 @@ import {
   formatReplyPreview,
 } from '@/lib/yard/chatFormat';
 import { decryptChatContent } from '@/lib/yard/chatCrypto';
-import { CHAT_IMAGE_MARKER_PREFIX, clearUserTyping } from '@/lib/yard/chatState';
+import { CHAT_IMAGE_MARKER_PREFIX, clearUserTyping, readDmState } from '@/lib/yard/chatState';
+import { canSendInDmState } from '@/lib/yard/dmRules';
 import {
   ALLOWED_YARD_IMAGE_TYPES,
   detectImageMimeFromBytes,
@@ -72,17 +73,32 @@ export async function POST(
 
     if (member.conversation.type === 'DM' && member.conversation.members[0]) {
       const peerId = member.conversation.members[0].userId;
-      const blocked = await db.userBlock.findFirst({
-        where: {
-          OR: [
-            { blockerId: userId, blockedId: peerId },
-            { blockerId: peerId, blockedId: userId },
-          ],
-        },
-        select: { id: true },
-      });
+      const [blocked, dmState] = await Promise.all([
+        db.userBlock.findFirst({
+          where: {
+            OR: [
+              { blockerId: userId, blockedId: peerId },
+              { blockerId: peerId, blockedId: userId },
+            ],
+          },
+          select: { id: true },
+        }),
+        readDmState(conversationId),
+      ]);
       if (blocked) {
         return NextResponse.json({ error: 'You cannot message this student.' }, { status: 403 });
+      }
+      const sendCheck = canSendInDmState({
+        state: dmState,
+        senderId: userId,
+        senderMessageCount: 0,
+        kind: 'image',
+      });
+      if (!sendCheck.allowed) {
+        return NextResponse.json(
+          { error: sendCheck.reason || 'Wait until this request is accepted before sending photos.' },
+          { status: 403 }
+        );
       }
     }
 

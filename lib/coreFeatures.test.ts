@@ -16,7 +16,16 @@ import {
 } from './ttsCache';
 import { evaluateBlitzEligibility } from './blitzRules';
 import { checkTextModeration, shouldAutoHideByReports } from './moderation';
-import { parseImageModerationVerdict } from './imageModeration';
+import { parseImageModerationVerdict, parseProfilePhotoModerationVerdict } from './imageModeration';
+import {
+  canSendInDmState,
+  checkMonthlyDmQuota,
+  classifyDmScope,
+  MONTHLY_INTER_SCHOOL_DM_LIMIT,
+  MONTHLY_SAME_SCHOOL_DM_LIMIT,
+  recordTargetInQuota,
+  sortPeopleByProximity,
+} from './yard/dmRules';
 import { hasDisallowedLinkOrPhone, isAllowedPushEndpoint } from './security';
 import { buildCourseAssessments } from './reader/assessments';
 import { buildTopicSpeechChunks, stripMarkdownForSpeech } from './reader/speechPages';
@@ -639,4 +648,106 @@ test('optimisticQueue replaces and rolls back DM bubbles, public posts, and repl
   assert.equal(rolledBackReply[0].replyCount, 0);
   assert.equal(rolledBackReply[0].replies.length, 0);
 });
+
+test('dmRules classifies scopes, enforces monthly quotas, and sorts students by proximity', () => {
+  const viewer = { schoolId: 'unilag', department: 'Computer Science' };
+
+  assert.equal(
+    classifyDmScope(viewer, { schoolId: 'unilag', department: '  computer   science ' }),
+    'same_department'
+  );
+  assert.equal(
+    classifyDmScope(viewer, { schoolId: 'unilag', department: 'Economics' }),
+    'same_school'
+  );
+  assert.equal(
+    classifyDmScope(viewer, { schoolId: 'unilag', department: '' }),
+    'same_school'
+  );
+  assert.equal(
+    classifyDmScope(viewer, { schoolId: 'ui', department: 'Computer Science' }),
+    'inter_school'
+  );
+
+  // Same department is unlimited
+  const fullQuota = {
+    sameSchoolTargetIds: Array.from({ length: MONTHLY_SAME_SCHOOL_DM_LIMIT }, (_, i) => `s${i}`),
+    interSchoolTargetIds: Array.from({ length: MONTHLY_INTER_SCHOOL_DM_LIMIT }, (_, i) => `o${i}`),
+  };
+  assert.equal(checkMonthlyDmQuota('same_department', fullQuota, 'dept-peer').allowed, true);
+  assert.equal(checkMonthlyDmQuota('same_school', fullQuota, 'new-school-peer').allowed, false);
+  // Already-counted target does not get double-blocked
+  assert.equal(checkMonthlyDmQuota('same_school', fullQuota, 's0').allowed, true);
+  assert.equal(checkMonthlyDmQuota('inter_school', fullQuota, 'new-other-peer').allowed, false);
+  assert.equal(checkMonthlyDmQuota('inter_school', fullQuota, 'o1').allowed, true);
+
+  // Recording deduplicates and ignores same-department peers
+  const fresh = { sameSchoolTargetIds: [] as string[], interSchoolTargetIds: [] as string[] };
+  const afterDept = recordTargetInQuota('same_department', fresh, 'd1');
+  assert.deepEqual(afterDept, fresh);
+  const afterSchool = recordTargetInQuota(
+    'same_school',
+    recordTargetInQuota('same_school', fresh, 's1'),
+    's1'
+  );
+  assert.deepEqual(afterSchool.sameSchoolTargetIds, ['s1']);
+
+  const sorted = sortPeopleByProximity(
+    [
+      { schoolId: 'ui', department: 'Computer Science', nickname: 'Zara' },
+      { schoolId: 'unilag', department: 'Law', nickname: 'Bola' },
+      { schoolId: 'unilag', department: 'computer science', nickname: 'Ada' },
+    ],
+    viewer
+  );
+  assert.deepEqual(
+    sorted.map((p) => p.nickname),
+    ['Ada', 'Bola', 'Zara']
+  );
+  assert.deepEqual(
+    sorted.map((p) => p.dmScope),
+    ['same_department', 'same_school', 'inter_school']
+  );
+});
+
+test('canSendInDmState enforces 1 intro text on pending requests and blocks media/rejected threads', () => {
+  const pending = {
+    status: 'PENDING' as const,
+    requestedById: 'alice',
+    recipientId: 'bob',
+    updatedAt: '2026-12-24T00:00:00.000Z',
+  };
+  assert.equal(canSendInDmState({ state: pending, senderId: 'alice', senderMessageCount: 0, kind: 'text' }).allowed, true);
+  assert.equal(canSendInDmState({ state: pending, senderId: 'alice', senderMessageCount: 1, kind: 'text' }).allowed, false);
+  assert.equal(canSendInDmState({ state: pending, senderId: 'alice', senderMessageCount: 0, kind: 'image' }).allowed, false);
+  assert.equal(canSendInDmState({ state: pending, senderId: 'alice', senderMessageCount: 0, kind: 'voice' }).allowed, false);
+  assert.equal(canSendInDmState({ state: pending, senderId: 'bob', senderMessageCount: 0, kind: 'text' }).allowed, false);
+
+  const accepted = { ...pending, status: 'ACCEPTED' as const };
+  assert.equal(canSendInDmState({ state: accepted, senderId: 'alice', senderMessageCount: 5, kind: 'image' }).allowed, true);
+  assert.equal(canSendInDmState({ state: accepted, senderId: 'bob', senderMessageCount: 0, kind: 'voice' }).allowed, true);
+  assert.equal(canSendInDmState({ state: null, senderId: 'bob', senderMessageCount: 0, kind: 'text' }).allowed, true);
+
+  const rejected = { ...pending, status: 'REJECTED' as const };
+  assert.equal(canSendInDmState({ state: rejected, senderId: 'alice', senderMessageCount: 0, kind: 'text' }).allowed, false);
+  assert.equal(canSendInDmState({ state: rejected, senderId: 'bob', senderMessageCount: 0, kind: 'text' }).allowed, false);
+});
+
+test('parseProfilePhotoModerationVerdict blocks gore/NSFW and fails closed on unparseable output', () => {
+  assert.deepEqual(
+    parseProfilePhotoModerationVerdict('{"blocked": true, "reason": "Graphic gore detected"}'),
+    { allowed: false, reason: 'Graphic gore detected' }
+  );
+  assert.deepEqual(
+    parseProfilePhotoModerationVerdict('```json\n{"blocked": true, "reason": "Explicit sexual content"}\n```'),
+    { allowed: false, reason: 'Explicit sexual content' }
+  );
+  assert.deepEqual(
+    parseProfilePhotoModerationVerdict('{"blocked": false, "reason": ""}'),
+    { allowed: true }
+  );
+  // Malformed response fails closed for profile photos
+  assert.equal(parseProfilePhotoModerationVerdict('unexpected error prose').allowed, false);
+});
+
 

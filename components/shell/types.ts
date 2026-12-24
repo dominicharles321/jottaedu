@@ -76,6 +76,7 @@ export interface PollData {
 export interface CurrentUserProfile {
   nickname: string;
   bio?: string;
+  avatarUrl?: string | null;
   schoolId: string;
   schoolShort: string;
   department: string;

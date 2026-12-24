@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { readAvatarUrl } from '@/lib/profileAvatar';
 import { checkAndRecordRateLimit, formatLevelLabel } from '@/lib/security';
+import { classifyDmScope } from '@/lib/yard/dmRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,27 +31,46 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid user ID.' }, { status: 400 });
     }
 
-    const profile = await db.profile.findUnique({
-      where: { userId: targetUserId },
-      select: {
-        userId: true,
-        nickname: true,
-        bio: true,
-        department: true,
-        level: true,
-        isFoundingMember: true,
-        streakDays: true,
-        totalPoints: true,
-        lastSeenAt: true,
-        createdAt: true,
-        school: {
-          select: {
-            shortName: true,
-            fullName: true,
+    const [profile, viewerProfile, avatarUrl, blockRow] = await Promise.all([
+      db.profile.findUnique({
+        where: { userId: targetUserId },
+        select: {
+          userId: true,
+          nickname: true,
+          bio: true,
+          department: true,
+          level: true,
+          schoolId: true,
+          isFoundingMember: true,
+          streakDays: true,
+          totalPoints: true,
+          lastSeenAt: true,
+          createdAt: true,
+          school: {
+            select: {
+              shortName: true,
+              fullName: true,
+            },
           },
         },
-      },
-    });
+      }),
+      db.profile.findUnique({
+        where: { userId: viewerId },
+        select: { schoolId: true, department: true },
+      }),
+      readAvatarUrl(targetUserId),
+      viewerId !== targetUserId
+        ? db.userBlock.findFirst({
+            where: {
+              OR: [
+                { blockerId: viewerId, blockedId: targetUserId },
+                { blockerId: targetUserId, blockedId: viewerId },
+              ],
+            },
+            select: { blockerId: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
     if (!profile) {
       return NextResponse.json({ error: 'Student profile not found.' }, { status: 404 });
@@ -58,11 +79,14 @@ export async function GET(
     const online = Boolean(
       profile.lastSeenAt && profile.lastSeenAt.getTime() >= Date.now() - ONLINE_WINDOW_MS
     );
+    const blockedByMe = Boolean(blockRow && blockRow.blockerId === viewerId);
+    const blockedByPeer = Boolean(blockRow && blockRow.blockerId !== viewerId);
 
     return NextResponse.json({
       profile: {
         userId: profile.userId,
         nickname: profile.nickname,
+        avatarUrl,
         bio: profile.bio || '',
         department: profile.department,
         level: formatLevelLabel(profile.level),
@@ -74,6 +98,9 @@ export async function GET(
         online,
         lastSeenAt: profile.lastSeenAt?.toISOString() ?? null,
         joinedAt: profile.createdAt.toISOString(),
+        blockedByMe,
+        blockedByPeer,
+        dmScope: viewerProfile ? classifyDmScope(viewerProfile, profile) : null,
       },
     });
   } catch (error) {

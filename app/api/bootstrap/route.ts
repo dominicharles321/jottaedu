@@ -5,6 +5,7 @@ import { authOptions, resolveIsAdminEmail } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { checkUserAccessAndDevice, setDeviceCookie } from '@/lib/deviceLock';
 import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
+import { readAvatarUrl } from '@/lib/profileAvatar';
 import { isMissingSchemaError } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 import { loadPostMetaMap } from '@/lib/yard/postMeta';
@@ -390,6 +391,8 @@ export async function GET() {
         ? db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
         : Promise.resolve([]),
     ]);
+    const currentUserAvatarUrl =
+      signedInUser?.profile ? await readAvatarUrl(signedInUser.id) : null;
 
     let pollWithVotes = null;
     if (poll && pollVoteResult) {
@@ -530,6 +533,7 @@ export async function GET() {
               ? {
                   nickname: signedInUser.profile.nickname,
                   bio: signedInUser.profile.bio ?? '',
+                  avatarUrl: currentUserAvatarUrl,
                   schoolId: signedInUser.profile.schoolId,
                   schoolShort: signedInUser.profile.school.shortName,
                   department: signedInUser.profile.department,

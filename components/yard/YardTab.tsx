@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowLeft,
   Award,
+  Ban,
   Bell,
   BellOff,
   Check,
@@ -26,10 +27,13 @@ import {
   Search,
   Send,
   Share2,
+  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
+  UserCheck,
   UserPlus,
+  UserX,
   X,
 } from 'lucide-react';
 import type { ChatMessage, CurrentUser, School } from '@/components/shell/types';
@@ -60,7 +64,28 @@ import {
 } from '@/lib/yard/chatFormat';
 import { getYardTagLabel, YARD_TAGS } from '@/lib/yardMedia';
 
-type YardFilterTab = 'all' | 'dms' | 'groups' | 'trending';
+type YardFilterTab = 'all' | 'dms' | 'requests' | 'groups' | 'trending';
+type PeopleScopeTab = 'dept' | 'school' | 'other';
+
+interface DmQuotaSummary {
+  sameSchoolUsed: number;
+  sameSchoolLimit: number;
+  sameSchoolRemaining: number;
+  interSchoolUsed: number;
+  interSchoolLimit: number;
+  interSchoolRemaining: number;
+}
+
+interface ThreadDmMeta {
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  isRequester: boolean;
+  isRecipient: boolean;
+  blockedByMe: boolean;
+  blockedByPeer: boolean;
+  peerUserId: string | null;
+  peerAvatarUrl: string | null;
+  myMessageCount: number;
+}
 
 type ThreadBubble = CacheableThreadBubble;
 
@@ -71,8 +96,10 @@ interface ConversationSummary {
   name: string;
   shortName: string;
   initials: string;
+  avatarUrl?: string | null;
   statusLocation: string;
   peerUserId?: string | null;
+  dmStatus?: 'accepted' | 'pending_incoming' | 'pending_outgoing';
   ringTone: 'cyan' | 'violet';
   unreadTone: 'cyan' | 'violet';
   online: boolean;
@@ -98,17 +125,20 @@ interface DirectoryPerson {
   id: string;
   userId?: string;
   nickname: string;
+  avatarUrl?: string | null;
   department: string;
   level: string;
   schoolShort: string;
   schoolName: string;
   isFoundingMember: boolean;
   online?: boolean;
+  dmScope?: 'same_department' | 'same_school' | 'inter_school';
 }
 
 interface PublicStudentProfile {
   userId: string;
   nickname: string;
+  avatarUrl?: string | null;
   bio: string;
   department: string;
   level: string;
@@ -120,6 +150,9 @@ interface PublicStudentProfile {
   online: boolean;
   lastSeenAt: string | null;
   joinedAt: string;
+  blockedByMe?: boolean;
+  blockedByPeer?: boolean;
+  dmScope?: 'same_department' | 'same_school' | 'inter_school' | null;
 }
 
 interface YardTabProps {
@@ -303,7 +336,14 @@ export function YardTab({
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [confirmLeaveGroup, setConfirmLeaveGroup] = useState(false);
+  const [confirmDeleteDm, setConfirmDeleteDm] = useState(false);
+  const [confirmBlockPeer, setConfirmBlockPeer] = useState(false);
   const [updatingThreadSetting, setUpdatingThreadSetting] = useState(false);
+  const [threadDmMeta, setThreadDmMeta] = useState<ThreadDmMeta | null>(null);
+  const [handlingRequest, setHandlingRequest] = useState(false);
+  const [handlingBlock, setHandlingBlock] = useState(false);
+  const [dmQuota, setDmQuota] = useState<DmQuotaSummary | null>(null);
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const threadMenuRef = useRef<HTMLDivElement | null>(null);
   const chatPhotoInputRef = useRef<HTMLInputElement | null>(null);
@@ -324,6 +364,7 @@ export function YardTab({
   // Find classmates / New DM / New Group modal state
   const [findPeopleOpen, setFindPeopleOpen] = useState(false);
   const [sheetMode, setSheetMode] = useState<'dm' | 'group'>('dm');
+  const [peopleScope, setPeopleScope] = useState<PeopleScopeTab>('dept');
   const [peopleQuery, setPeopleQuery] = useState('');
   const [peopleResults, setPeopleResults] = useState<DirectoryPerson[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(false);
@@ -393,6 +434,8 @@ export function YardTab({
         const data = (await res.json()) as {
           conversations?: ConversationSummary[];
           totalUnread?: number;
+          pendingRequestCount?: number;
+          dmQuota?: DmQuotaSummary;
           error?: string;
         };
         if (!res.ok) throw new Error(data.error ?? 'Could not load conversations.');
@@ -400,10 +443,20 @@ export function YardTab({
         setConversations(list);
         writeCachedInbox(currentUser.id, list);
         setInboxError('');
+        if (typeof data.pendingRequestCount === 'number') {
+          setPendingRequestCount(data.pendingRequestCount);
+        } else {
+          setPendingRequestCount(
+            list.filter((item) => item.kind === 'dm' && item.dmStatus === 'pending_incoming').length
+          );
+        }
+        if (data.dmQuota) setDmQuota(data.dmQuota);
         const total =
           typeof data.totalUnread === 'number'
             ? data.totalUnread
-            : list.reduce((sum, item) => sum + item.unread, 0);
+            : list
+                .filter((item) => item.dmStatus !== 'pending_incoming')
+                .reduce((sum, item) => sum + item.unread, 0);
         onUnreadChange?.(total);
       } catch (err) {
         if (!silent) {
@@ -463,6 +516,7 @@ export function YardTab({
           peerReadAt?: string | null;
           peerReaders?: Array<{ nickname: string; initial: string; lastReadAt: string }>;
           typingUsers?: string[];
+          dmMeta?: ThreadDmMeta;
           hasMore?: boolean;
           oldestCursor?: string | null;
           error?: string;
@@ -478,6 +532,11 @@ export function YardTab({
         }
         if (Array.isArray(data.typingUsers)) {
           setTypingUsers(data.typingUsers);
+        }
+        if (data.dmMeta) {
+          setThreadDmMeta(data.dmMeta);
+        } else if (!delta) {
+          setThreadDmMeta(null);
         }
         if (!delta) {
           setHasMoreHistory(Boolean(data.hasMore));
@@ -580,6 +639,9 @@ export function YardTab({
     setConfirmDeleteMsgId(null);
     setThreadMenuOpen(false);
     setConfirmLeaveGroup(false);
+    setConfirmDeleteDm(false);
+    setConfirmBlockPeer(false);
+    setThreadDmMeta(null);
     setThreadError('');
     setReactionPickerFor(null);
 
@@ -753,7 +815,12 @@ export function YardTab({
             targetNickname: cleanHandle,
           }),
         });
-        const data = (await res.json()) as { conversationId?: string; error?: string };
+        const data = (await res.json()) as {
+          conversationId?: string;
+          quota?: DmQuotaSummary;
+          error?: string;
+        };
+        if (data.quota) setDmQuota(data.quota);
         if (!res.ok || !data.conversationId) {
           throw new Error(data.error ?? 'Could not open that DM.');
         }
@@ -830,12 +897,20 @@ export function YardTab({
       setPeopleLoading(true);
       setPeopleError('');
       const params = new URLSearchParams();
+      params.set('scope', peopleScope);
       if (peopleQuery.trim()) params.set('q', peopleQuery.trim());
       fetch(`/api/yard/people?${params.toString()}`, { cache: 'no-store' })
         .then(async (res) => {
-          const data = (await res.json()) as { people?: DirectoryPerson[]; error?: string };
+          const data = (await res.json()) as {
+            people?: DirectoryPerson[];
+            quota?: DmQuotaSummary;
+            error?: string;
+          };
           if (!res.ok) throw new Error(data.error ?? 'Could not search classmates.');
-          if (active) setPeopleResults(Array.isArray(data.people) ? data.people : []);
+          if (active) {
+            setPeopleResults(Array.isArray(data.people) ? data.people : []);
+            if (data.quota) setDmQuota(data.quota);
+          }
         })
         .catch((err) => {
           if (active) setPeopleError(err instanceof Error ? err.message : 'Search failed.');
@@ -843,13 +918,13 @@ export function YardTab({
         .finally(() => {
           if (active) setPeopleLoading(false);
         });
-    }, 220);
+    }, 180);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [currentUser, findPeopleOpen, peopleQuery, sheetMode]);
+  }, [currentUser, findPeopleOpen, peopleQuery, peopleScope, sheetMode]);
 
   const recentPosters = useMemo(() => {
     const seen = new Set<string>();
@@ -1136,7 +1211,7 @@ export function YardTab({
     })();
   };
 
-  const handleThreadSetting = async (action: 'mute' | 'unmute' | 'leave') => {
+  const handleThreadSetting = async (action: 'mute' | 'unmute' | 'leave' | 'delete_dm') => {
     if (!activeThreadId || !currentUser || updatingThreadSetting) return;
     setUpdatingThreadSetting(true);
     setThreadError('');
@@ -1146,20 +1221,31 @@ export function YardTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action }),
       });
-      const data = (await res.json()) as { ok?: boolean; muted?: boolean; left?: boolean; error?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        muted?: boolean;
+        left?: boolean;
+        deleted?: boolean;
+        error?: string;
+      };
       if (!res.ok) throw new Error(data.error ?? 'Could not update chat settings.');
 
       setThreadMenuOpen(false);
       setConfirmLeaveGroup(false);
+      setConfirmDeleteDm(false);
 
-      if (action === 'leave') {
+      if (action === 'leave' || action === 'delete_dm') {
         const removedId = activeThreadId;
         setActiveThreadId(null);
         setThreadMessages([]);
         setConversations((prev) => {
           const next = prev.filter((item) => item.id !== removedId);
           writeCachedInbox(currentUser.id, next);
-          onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
+          onUnreadChange?.(
+            next
+              .filter((item) => item.dmStatus !== 'pending_incoming')
+              .reduce((sum, item) => sum + item.unread, 0)
+          );
           return next;
         });
         return;
@@ -1177,6 +1263,104 @@ export function YardTab({
       setThreadError(err instanceof Error ? err.message : 'Could not update chat settings.');
     } finally {
       setUpdatingThreadSetting(false);
+    }
+  };
+
+  const handleDmRequestDecision = async (action: 'accept' | 'reject') => {
+    if (!activeThreadId || !currentUser || handlingRequest) return;
+    setHandlingRequest(true);
+    setThreadError('');
+    try {
+      const res = await fetch(`/api/yard/conversations/${activeThreadId}/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not update request.');
+
+      if (action === 'reject') {
+        const removedId = activeThreadId;
+        setActiveThreadId(null);
+        setThreadMessages([]);
+        setThreadDmMeta(null);
+        setConversations((prev) => {
+          const next = prev.filter((item) => item.id !== removedId);
+          writeCachedInbox(currentUser.id, next);
+          setPendingRequestCount(
+            next.filter((item) => item.kind === 'dm' && item.dmStatus === 'pending_incoming').length
+          );
+          return next;
+        });
+        return;
+      }
+
+      setThreadDmMeta((prev) => (prev ? { ...prev, status: 'ACCEPTED' } : prev));
+      setConversations((prev) => {
+        const next = prev.map((item) =>
+          item.id === activeThreadId ? { ...item, dmStatus: 'accepted' as const, unread: 0 } : item
+        );
+        writeCachedInbox(currentUser.id, next);
+        setPendingRequestCount(
+          next.filter((item) => item.kind === 'dm' && item.dmStatus === 'pending_incoming').length
+        );
+        return next;
+      });
+      void fetchThreadMessages(activeThreadId, false, true);
+    } catch (err) {
+      setThreadError(err instanceof Error ? err.message : 'Could not update request.');
+    } finally {
+      setHandlingRequest(false);
+    }
+  };
+
+  const handleToggleBlock = async (targetUserId: string, block: boolean) => {
+    if (!currentUser || handlingBlock) return;
+    setHandlingBlock(true);
+    setThreadError('');
+    setProfileError('');
+    try {
+      const res = await fetch('/api/yard/blocks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetUserId,
+          action: block ? 'block' : 'unblock',
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; blocked?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not update block status.');
+
+      setThreadMenuOpen(false);
+      setConfirmBlockPeer(false);
+
+      setProfileData((prev) =>
+        prev && prev.userId === targetUserId ? { ...prev, blockedByMe: block } : prev
+      );
+      setThreadDmMeta((prev) =>
+        prev && prev.peerUserId === targetUserId ? { ...prev, blockedByMe: block } : prev
+      );
+
+      if (block) {
+        const blockedConvId = activeThreadId;
+        setProfileSheetOpen(false);
+        setActiveThreadId(null);
+        setThreadMessages([]);
+        if (blockedConvId) {
+          setConversations((prev) => {
+            const next = prev.filter((item) => item.id !== blockedConvId);
+            writeCachedInbox(currentUser.id, next);
+            return next;
+          });
+        }
+      }
+      void fetchConversations(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not update block status.';
+      setThreadError(message);
+      setProfileError(message);
+    } finally {
+      setHandlingBlock(false);
     }
   };
 
@@ -1706,6 +1890,12 @@ export function YardTab({
 
   const visibleConversations = useMemo(() => {
     return conversations.filter((item) => {
+      if (filterTab === 'requests') {
+        if (item.kind !== 'dm' || item.dmStatus !== 'pending_incoming') return false;
+      } else {
+        // Hide incoming unaccepted requests from normal All/Direct lists so Requests stays clean
+        if (item.kind === 'dm' && item.dmStatus === 'pending_incoming') return false;
+      }
       if (filterTab === 'dms' && item.kind !== 'dm') return false;
       if (filterTab === 'groups' && item.kind !== 'group') return false;
       if (!normalizedSearch) return true;
@@ -1722,17 +1912,23 @@ export function YardTab({
     );
   }, [posts, normalizedSearch]);
 
-  const radarPeople = conversations.filter((c) => c.kind === 'dm');
+  const radarPeople = conversations.filter(
+    (c) => c.kind === 'dm' && c.dmStatus !== 'pending_incoming'
+  );
   const liveRooms = conversations.filter((c) => c.kind === 'group');
 
   const filterLabel =
     filterTab === 'dms'
       ? 'Direct'
-      : filterTab === 'groups'
-        ? 'Groups'
-        : filterTab === 'trending'
-          ? 'Trending'
-          : 'All';
+      : filterTab === 'requests'
+        ? pendingRequestCount > 0
+          ? `Requests (${pendingRequestCount})`
+          : 'Requests'
+        : filterTab === 'groups'
+          ? 'Groups'
+          : filterTab === 'trending'
+            ? 'Trending'
+            : 'All';
 
   // === ACTIVE REAL DM / GROUP THREAD VIEW ===
   if (activeThread) {
@@ -1779,13 +1975,21 @@ export function YardTab({
               className="jotta-press flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-0.5 pr-1 text-left transition-colors hover:bg-[var(--bg-surface-sub)] focus:outline-none"
             >
               <div
-                className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[1.5px] font-heading text-xs font-bold ${
+                className={`relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-[1.5px] font-heading text-xs font-bold ${
                   isVioletThread
                     ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
                     : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                 }`}
               >
-                {activeThread.initials}
+                {threadDmMeta?.peerAvatarUrl || activeThread.avatarUrl ? (
+                  <img
+                    src={(threadDmMeta?.peerAvatarUrl || activeThread.avatarUrl) as string}
+                    alt={activeThread.name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  activeThread.initials
+                )}
                 {activeThread.online && (
                   <span
                     className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-surface)] ${
@@ -1855,6 +2059,8 @@ export function YardTab({
               aria-expanded={threadMenuOpen}
               onClick={() => {
                 setConfirmLeaveGroup(false);
+                setConfirmDeleteDm(false);
+                setConfirmBlockPeer(false);
                 setThreadMenuOpen((open) => !open);
               }}
               className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-primary)] hover:opacity-90"
@@ -1865,7 +2071,7 @@ export function YardTab({
             {threadMenuOpen && (
               <div
                 role="menu"
-                className="jotta-dropdown-in absolute right-0 top-[calc(100%+6px)] z-40 w-48 overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 shadow-xl"
+                className="jotta-dropdown-in absolute right-0 top-[calc(100%+6px)] z-40 w-52 overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 shadow-xl"
               >
                 <button
                   type="button"
@@ -1886,6 +2092,97 @@ export function YardTab({
                     </>
                   )}
                 </button>
+
+                {activeThread.kind === 'dm' && (
+                  <>
+                    <div className="my-1 border-t border-[var(--border-hairline)]" />
+                    {confirmDeleteDm ? (
+                      <div className="space-y-1.5 px-3 py-1.5">
+                        <p className="text-[11px] font-semibold text-rose-500">
+                          Delete this chat for you?
+                        </p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={updatingThreadSetting}
+                            onClick={() => void handleThreadSetting('delete_dm')}
+                            className="flex-1 rounded-lg bg-rose-500 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteDm(false)}
+                            className="flex-1 rounded-lg bg-[var(--bg-surface-sub)] py-1.5 text-[11px] font-semibold text-[var(--text-secondary)]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setConfirmBlockPeer(false);
+                          setConfirmDeleteDm(true);
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-sub)]"
+                      >
+                        <Trash2 className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={2.2} />
+                        <span>Delete chat</span>
+                      </button>
+                    )}
+
+                    {activeThread.peerUserId &&
+                      (confirmBlockPeer ? (
+                        <div className="space-y-1.5 px-3 py-1.5">
+                          <p className="text-[11px] font-semibold text-rose-500">
+                            {threadDmMeta?.blockedByMe
+                              ? 'Unblock this student?'
+                              : 'Block this student?'}
+                          </p>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              disabled={handlingBlock}
+                              onClick={() =>
+                                void handleToggleBlock(
+                                  activeThread.peerUserId as string,
+                                  !threadDmMeta?.blockedByMe
+                                )
+                              }
+                              className="flex-1 rounded-lg bg-rose-500 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+                            >
+                              {threadDmMeta?.blockedByMe ? 'Unblock' : 'Block'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmBlockPeer(false)}
+                              className="flex-1 rounded-lg bg-[var(--bg-surface-sub)] py-1.5 text-[11px] font-semibold text-[var(--text-secondary)]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setConfirmDeleteDm(false);
+                            setConfirmBlockPeer(true);
+                          }}
+                          className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-semibold text-rose-500 hover:bg-rose-500/10"
+                        >
+                          <Ban className="h-4 w-4" strokeWidth={2.2} />
+                          <span>
+                            {threadDmMeta?.blockedByMe ? 'Unblock student' : 'Block student'}
+                          </span>
+                        </button>
+                      ))}
+                  </>
+                )}
 
                 {activeThread.kind === 'group' && (
                   <>
@@ -2411,99 +2708,195 @@ export function YardTab({
             </div>
           )}
 
-          {isRecording ? (
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                aria-label="Cancel recording"
-                onClick={() => stopAndReleaseMic(true)}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rose-500/15 text-rose-500"
-              >
-                <Trash2 className="h-[18px] w-[18px]" strokeWidth={2.2} />
-              </button>
-              <div className="flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-4">
-                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
-                <span className="font-heading text-xs font-bold tabular-nums text-[var(--text-primary)]">
-                  Recording {formatDuration(recordingSeconds)}
-                </span>
-                <span className="ml-auto text-[10.5px] tabular-nums text-[var(--text-secondary)]">
-                  / 1:00
-                </span>
-              </div>
-              <button
-                type="button"
-                aria-label="Stop and send voice note"
-                onClick={() => stopAndReleaseMic(false)}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]"
-              >
-                <Square className="h-4 w-4 fill-current" />
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={(e) => void sendThreadMessage(e)} className="flex items-center gap-2">
-              {!editingMessage && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Send photo"
-                    onClick={() => chatPhotoInputRef.current?.click()}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
-                  >
-                    <ImageIcon className="h-[18px] w-[18px]" strokeWidth={2} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Record voice note"
-                    onClick={() => void startVoiceRecording()}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
-                  >
-                    <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
-                  </button>
-                </>
-              )}
-
-              <input
-                ref={composerInputRef}
-                type="text"
-                value={threadDraft}
-                onChange={(e) => {
-                  setThreadDraft(e.target.value);
-                  if (!editingMessage && e.target.value.trim()) {
-                    pingTyping(activeThread.id);
+          {activeThread.kind === 'dm' && threadDmMeta && (threadDmMeta.blockedByMe || threadDmMeta.blockedByPeer) ? (
+            <div className="flex flex-col items-center gap-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-4 py-3 text-center">
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
+                <Ban className="h-4 w-4 text-rose-500" />
+                {threadDmMeta.blockedByMe
+                  ? `You blocked ${activeThread.name}.`
+                  : 'You cannot send messages in this chat.'}
+              </p>
+              {threadDmMeta.blockedByMe && threadDmMeta.peerUserId && (
+                <button
+                  type="button"
+                  disabled={handlingBlock}
+                  onClick={() =>
+                    void handleToggleBlock(threadDmMeta.peerUserId as string, false)
                   }
-                }}
-                placeholder={
-                  editingMessage
-                    ? 'Edit your message…'
-                    : replyingTo
-                      ? 'Write a reply…'
-                      : 'Message The Yard...'
-                }
-                className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[16px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none sm:text-[14px]"
-              />
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--accent-cyan-tint)] px-4 text-xs font-bold text-[var(--accent-cyan)] disabled:opacity-50"
+                >
+                  Unblock
+                </button>
+              )}
+            </div>
+          ) : activeThread.kind === 'dm' &&
+            ((threadDmMeta?.status === 'PENDING' && threadDmMeta.isRecipient) ||
+              activeThread.dmStatus === 'pending_incoming') ? (
+            <div className="space-y-2.5 rounded-2xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] px-3.5 py-3">
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-violet)]" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[var(--text-primary)]">
+                    Message request from {activeThread.name}
+                  </p>
+                  <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
+                    Accept to reply and unlock photos &amp; voice notes, or reject to remove it.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={handlingRequest}
+                  onClick={() => void handleDmRequestDecision('accept')}
+                  className="jotta-btn-cyan inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl text-xs font-extrabold disabled:opacity-50"
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  disabled={handlingRequest}
+                  onClick={() => void handleDmRequestDecision('reject')}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--text-primary)] disabled:opacity-50"
+                >
+                  <UserX className="h-3.5 w-3.5" />
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  disabled={handlingBlock || !activeThread.peerUserId}
+                  onClick={() => {
+                    if (activeThread.peerUserId) {
+                      void handleToggleBlock(activeThread.peerUserId, true);
+                    }
+                  }}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 text-xs font-bold text-rose-500 disabled:opacity-50"
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  Block
+                </button>
+              </div>
+            </div>
+          ) : (() => {
+            const isOutgoingPending =
+              activeThread.kind === 'dm' &&
+              ((threadDmMeta?.status === 'PENDING' && threadDmMeta.isRequester) ||
+                activeThread.dmStatus === 'pending_outgoing');
+            const mySentCount = Math.max(
+              threadDmMeta?.myMessageCount ?? 0,
+              threadMessages.filter((m) => m.sender === 'me').length
+            );
+            const introSentLocked = isOutgoingPending && mySentCount >= 1;
 
-              <button
-                type="submit"
-                disabled={(Boolean(editingMessage) && sendingMessage) || !threadDraft.trim()}
-                aria-label={editingMessage ? 'Save edit' : 'Send message'}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-55 ${
-                  threadDraft.trim()
-                    ? editingMessage
-                      ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
-                      : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                    : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-                }`}
-              >
-                {Boolean(editingMessage) && sendingMessage ? (
-                  <LoaderCircle className="h-[18px] w-[18px] animate-spin" />
-                ) : editingMessage ? (
-                  <Check className="h-[18px] w-[18px]" strokeWidth={2.5} />
-                ) : (
-                  <Send className="h-[18px] w-[18px]" strokeWidth={2.2} />
+            return (
+              <>
+                {isOutgoingPending && (
+                  <p className="mb-2 rounded-xl bg-[var(--accent-violet-tint)] px-3 py-1.5 text-center text-[11px] font-semibold text-[var(--accent-violet)]">
+                    {introSentLocked
+                      ? `Request sent — waiting for ${activeThread.name} to accept.`
+                      : `First message goes as a request to ${activeThread.name}.`}
+                  </p>
                 )}
-              </button>
-            </form>
-          )}
+
+                {introSentLocked ? null : isRecording ? (
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      aria-label="Cancel recording"
+                      onClick={() => stopAndReleaseMic(true)}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rose-500/15 text-rose-500"
+                    >
+                      <Trash2 className="h-[18px] w-[18px]" strokeWidth={2.2} />
+                    </button>
+                    <div className="flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-4">
+                      <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
+                      <span className="font-heading text-xs font-bold tabular-nums text-[var(--text-primary)]">
+                        Recording {formatDuration(recordingSeconds)}
+                      </span>
+                      <span className="ml-auto text-[10.5px] tabular-nums text-[var(--text-secondary)]">
+                        / 1:00
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Stop and send voice note"
+                      onClick={() => stopAndReleaseMic(false)}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]"
+                    >
+                      <Square className="h-4 w-4 fill-current" />
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={(e) => void sendThreadMessage(e)} className="flex items-center gap-2">
+                    {!editingMessage && !isOutgoingPending && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Send photo"
+                          onClick={() => chatPhotoInputRef.current?.click()}
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
+                        >
+                          <ImageIcon className="h-[18px] w-[18px]" strokeWidth={2} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Record voice note"
+                          onClick={() => void startVoiceRecording()}
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--dropdown-bar-bg)] text-[var(--dropdown-bar-fg)] transition-transform active:scale-95"
+                        >
+                          <Mic className="h-[18px] w-[18px]" strokeWidth={2} />
+                        </button>
+                      </>
+                    )}
+
+                    <input
+                      ref={composerInputRef}
+                      type="text"
+                      value={threadDraft}
+                      onChange={(e) => {
+                        setThreadDraft(e.target.value);
+                        if (!editingMessage && e.target.value.trim()) {
+                          pingTyping(activeThread.id);
+                        }
+                      }}
+                      placeholder={
+                        editingMessage
+                          ? 'Edit your message…'
+                          : isOutgoingPending
+                            ? 'Send a short intro message…'
+                            : replyingTo
+                              ? 'Write a reply…'
+                              : 'Message The Yard...'
+                      }
+                      className="h-11 min-w-0 flex-1 rounded-full border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[16px] text-[var(--dropdown-bar-fg)] placeholder:text-[#94A3B8] focus:outline-none sm:text-[14px]"
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={(Boolean(editingMessage) && sendingMessage) || !threadDraft.trim()}
+                      aria-label={editingMessage ? 'Save edit' : 'Send message'}
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-55 ${
+                        threadDraft.trim()
+                          ? editingMessage
+                            ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
+                            : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                          : 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                      }`}
+                    >
+                      {Boolean(editingMessage) && sendingMessage ? (
+                        <LoaderCircle className="h-[18px] w-[18px] animate-spin" />
+                      ) : editingMessage ? (
+                        <Check className="h-[18px] w-[18px]" strokeWidth={2.5} />
+                      ) : (
+                        <Send className="h-[18px] w-[18px]" strokeWidth={2.2} />
+                      )}
+                    </button>
+                  </form>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* Public Student Profile Sheet (opened from DM header) */}
@@ -2565,13 +2958,21 @@ export function YardTab({
                 <div className="mt-3 space-y-4">
                   <div className="flex flex-col items-center text-center">
                     <div
-                      className={`relative flex h-[72px] w-[72px] items-center justify-center rounded-full border-2 font-heading text-xl font-extrabold ${
+                      className={`relative flex h-[72px] w-[72px] items-center justify-center overflow-hidden rounded-full border-2 font-heading text-xl font-extrabold ${
                         isVioletThread
                           ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
                           : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                       }`}
                     >
-                      {activeThread.initials}
+                      {profileData.avatarUrl ? (
+                        <img
+                          src={profileData.avatarUrl}
+                          alt={`@${profileData.nickname}`}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        activeThread.initials
+                      )}
                       {profileData.online && (
                         <span
                           className={`absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] ${
@@ -2669,17 +3070,32 @@ export function YardTab({
                 </div>
               ) : null}
 
-              <button
-                type="button"
-                onClick={() => setProfileSheetOpen(false)}
-                className={`mt-4 flex h-11 w-full items-center justify-center rounded-full font-heading text-xs font-extrabold transition-transform active:scale-[0.99] ${
-                  isVioletThread
-                    ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
-                    : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                }`}
-              >
-                Back to Chat
-              </button>
+              <div className="mt-4 flex items-center gap-2">
+                {profileData && profileData.userId !== currentUser?.id && (
+                  <button
+                    type="button"
+                    disabled={handlingBlock}
+                    onClick={() =>
+                      void handleToggleBlock(profileData.userId, !profileData.blockedByMe)
+                    }
+                    className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/10 px-4 font-heading text-xs font-extrabold text-rose-500 disabled:opacity-50"
+                  >
+                    <Ban className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    {profileData.blockedByMe ? 'Unblock' : 'Block'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setProfileSheetOpen(false)}
+                  className={`flex h-11 flex-1 items-center justify-center rounded-full font-heading text-xs font-extrabold transition-transform active:scale-[0.99] ${
+                    isVioletThread
+                      ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
+                      : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                  }`}
+                >
+                  Back to Chat
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -2728,13 +3144,21 @@ export function YardTab({
                 className="flex w-[64px] shrink-0 flex-col items-center gap-1.5 text-center"
               >
                 <span
-                  className={`relative flex h-[54px] w-[54px] items-center justify-center rounded-full border-2 font-heading text-[14px] font-bold ${
+                  className={`relative flex h-[54px] w-[54px] items-center justify-center overflow-hidden rounded-full border-2 font-heading text-[14px] font-bold ${
                     isVioletPerson
                       ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
                       : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                   }`}
                 >
-                  {person.initials}
+                  {person.avatarUrl ? (
+                    <img
+                      src={person.avatarUrl}
+                      alt={person.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    person.initials
+                  )}
                   {person.online && (
                     <span
                       className={`absolute -bottom-0.5 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
@@ -2789,7 +3213,14 @@ export function YardTab({
             aria-haspopup="menu"
             className="flex h-11 w-full items-center justify-between rounded-[14px] border border-[var(--border-hairline)] bg-[var(--dropdown-bar-bg)] px-4 text-[14px] font-semibold text-[var(--dropdown-bar-fg)]"
           >
-            <span>{filterLabel}</span>
+            <span className="inline-flex items-center gap-2">
+              {filterLabel}
+              {pendingRequestCount > 0 && filterTab !== 'requests' && (
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--accent-violet)] px-1.5 text-[10px] font-extrabold text-[var(--accent-violet-fg)]">
+                  {pendingRequestCount}
+                </span>
+              )}
+            </span>
             <ChevronDown
               className={`h-4 w-4 opacity-80 transition-transform duration-150 ${
                 filterMenuOpen ? 'rotate-180' : ''
@@ -2807,6 +3238,13 @@ export function YardTab({
                 [
                   { id: 'all', label: 'All' },
                   { id: 'dms', label: 'Direct' },
+                  {
+                    id: 'requests',
+                    label:
+                      pendingRequestCount > 0
+                        ? `Requests (${pendingRequestCount})`
+                        : 'Requests',
+                  },
                   { id: 'groups', label: 'Groups' },
                   { id: 'trending', label: 'Trending' },
                 ] as const
@@ -2901,13 +3339,21 @@ export function YardTab({
                   className="jotta-press flex min-h-[72px] w-full items-center gap-3 px-3.5 py-3 text-left hover:bg-[var(--bg-surface-sub)] active:bg-[var(--bg-surface-sub)]"
                 >
                   <div
-                    className={`relative flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full border-[1.5px] font-heading text-[14px] font-bold ${
+                    className={`relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-full border-[1.5px] font-heading text-[14px] font-bold ${
                       isVioletRing
                         ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
                         : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
                     }`}
                   >
-                    {item.initials}
+                    {item.kind === 'dm' && item.avatarUrl ? (
+                      <img
+                        src={item.avatarUrl}
+                        alt={item.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      item.initials
+                    )}
                     {item.kind === 'dm' && item.online && (
                       <span
                         className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
@@ -3442,7 +3888,7 @@ export function YardTab({
               </form>
             ) : (
               <>
-                <div className="border-b border-[var(--border-hairline)] p-3.5">
+                <div className="space-y-2.5 border-b border-[var(--border-hairline)] p-3.5">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
                     <input
@@ -3453,6 +3899,52 @@ export function YardTab({
                       className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                     />
                   </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'dept', label: 'My Dept' },
+                        { id: 'school', label: 'My School' },
+                        { id: 'other', label: 'Other Schools' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setPeopleScope(tab.id);
+                          setPeopleError('');
+                        }}
+                        className={`min-h-[34px] rounded-xl text-[11.5px] font-bold transition-colors ${
+                          peopleScope === tab.id
+                            ? 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)] border border-[var(--accent-cyan)]/45'
+                            : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)] border border-transparent'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {currentUser && dmQuota && (
+                    <div className="flex flex-wrap items-center justify-between gap-1 rounded-xl bg-[var(--bg-surface-sub)] px-3 py-2 text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                      <span>
+                        Dept: <strong className="text-[var(--accent-cyan)]">Unlimited</strong>
+                      </span>
+                      <span className="tabular-nums">
+                        School:{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {dmQuota.sameSchoolRemaining}/{dmQuota.sameSchoolLimit}
+                        </strong>
+                      </span>
+                      <span className="tabular-nums">
+                        Inter-school:{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {dmQuota.interSchoolRemaining}/{dmQuota.interSchoolLimit}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex-1 space-y-4 overflow-y-auto p-4">
@@ -3468,17 +3960,34 @@ export function YardTab({
                   {currentUser && (
                     <div className="space-y-2">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                        Registered Students
+                        {peopleScope === 'dept'
+                          ? 'In Your Department'
+                          : peopleScope === 'school'
+                            ? 'Same School · Other Depts'
+                            : 'Other Universities'}
                       </p>
                       {peopleLoading ? (
                         <div className="flex items-center gap-2 py-3 text-xs text-[var(--text-secondary)]">
                           <LoaderCircle className="h-4 w-4 animate-spin text-[var(--accent-cyan)]" />
-                          Searching students…
+                          Loading students…
                         </div>
                       ) : peopleResults.length === 0 ? (
-                        <p className="text-xs text-[var(--text-muted)]">
-                          No matching students found yet. Try another nickname or department.
-                        </p>
+                        <div className="space-y-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-4 text-center">
+                          <p className="text-xs text-[var(--text-muted)]">
+                            {peopleScope === 'dept'
+                              ? 'No other students in your department yet.'
+                              : 'No matching students found here yet.'}
+                          </p>
+                          {peopleScope === 'dept' && (
+                            <button
+                              type="button"
+                              onClick={() => setPeopleScope('school')}
+                              className="text-xs font-bold text-[var(--accent-cyan)] hover:underline"
+                            >
+                              Browse My School instead
+                            </button>
+                          )}
+                        </div>
                       ) : (
                         <div className="space-y-2">
                           {peopleResults.map((person) => (
@@ -3487,8 +3996,16 @@ export function YardTab({
                               className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
                             >
                               <div className="flex min-w-0 items-center gap-2.5">
-                                <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
-                                  {person.nickname.slice(0, 2).toUpperCase()}
+                                <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
+                                  {person.avatarUrl ? (
+                                    <img
+                                      src={person.avatarUrl}
+                                      alt={`@${person.nickname}`}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    person.nickname.slice(0, 2).toUpperCase()
+                                  )}
                                   {person.online && (
                                     <span className="absolute -bottom-0.5 right-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-surface-sub)] bg-[var(--accent-cyan)]" />
                                   )}
@@ -3525,7 +4042,7 @@ export function YardTab({
                     </div>
                   )}
 
-                  {recentPosters.length > 0 && (
+                  {recentPosters.length > 0 && peopleScope !== 'dept' && (
                     <div className="space-y-2">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                         Active in Feed
