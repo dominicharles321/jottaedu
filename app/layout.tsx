@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Inter, Plus_Jakarta_Sans, Poppins } from 'next/font/google';
 import { AuthProvider } from '@/components/AuthProvider';
 import { ThemeProvider } from '@/components/ThemeProvider';
+import { AdminAiJobProvider } from '@/components/admin/AdminAiJobProvider';
 import 'katex/dist/katex.min.css';
 import './globals.css';
 
@@ -59,7 +60,9 @@ export default function RootLayout({
     >
       <body className="flex min-h-screen flex-col bg-[var(--bg-canvas)] font-sans text-[var(--text-primary)] antialiased">
         <AuthProvider>
-          <ThemeProvider>{children}</ThemeProvider>
+          <ThemeProvider>
+            <AdminAiJobProvider>{children}</AdminAiJobProvider>
+          </ThemeProvider>
         </AuthProvider>
       </body>
     </html>

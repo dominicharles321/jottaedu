@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createECDH, randomBytes } from 'node:crypto';
+import { buildWebPushRequest, parsePushSubscriptionInput } from './webPush';
 import {
   decodeStoragePointer,
   encodeStoragePointer,
@@ -80,6 +82,12 @@ import {
   orderKeysWithCooldown,
   type KeyCooldownState,
 } from './ai/quotaTracker';
+import {
+  computeBatchJobProgressPercent,
+  formatBatchCompletionMessage,
+  formatJobPillHeadline,
+  type AiWriterJob,
+} from './admin/aiWriterJobs';
 import { collectYardAuthorRefs } from './yard/authorAvatars';
 import { db } from './db';
 
@@ -907,5 +915,92 @@ test('quotaTracker rotates keys round-robin, skips cooled-down keys, and merges 
   assert.deepEqual(merged.byFeature.vision_mod, { requests: 5, quotaHits: 2 });
   assert.deepEqual(merged.byFeature.profile_photo, { requests: 2, quotaHits: 1 });
 });
+
+test('aiWriterJobs formats floating pill headlines, completion summaries, and progress percentages cleanly', () => {
+  const baseJob: AiWriterJob = {
+    id: 'job-1',
+    kind: 'batch',
+    status: 'running',
+    courseId: 'c1',
+    courseCode: 'MATH 102',
+    courseTitle: 'Further Maths',
+    chapter: 'Chapter 1',
+    topicTitle: 'Matrices',
+    statusText: 'Writing…',
+    done: 2,
+    total: 5,
+    skipped: 1,
+    failed: 0,
+    partialContent: '',
+    gistSummary: '',
+    finalContent: '',
+    savedTopicId: null,
+    provider: null,
+    discipline: null,
+    error: null,
+    createdAt: 1000,
+    updatedAt: 2000,
+  };
+
+  assert.equal(formatJobPillHeadline(baseJob), 'Writing MATH 102 (3/5)');
+  assert.equal(computeBatchJobProgressPercent(baseJob), 40);
+
+  const completedBatch: AiWriterJob = { ...baseJob, status: 'completed', done: 4, failed: 1 };
+  assert.equal(formatJobPillHeadline(completedBatch), 'Done: 4/5 drafts saved');
+  assert.equal(
+    formatBatchCompletionMessage(completedBatch),
+    'Batch finished: 4 drafts created, 1 skipped (already existed), 1 failed.'
+  );
+  assert.equal(computeBatchJobProgressPercent(completedBatch), 100);
+
+  const runningSingle: AiWriterJob = { ...baseJob, kind: 'single', done: 0, total: 1 };
+  assert.equal(formatJobPillHeadline(runningSingle), 'Drafting MATH 102');
+  const readySingle: AiWriterJob = { ...runningSingle, status: 'completed', done: 1 };
+  assert.equal(formatJobPillHeadline(readySingle), 'Draft ready: Matrices');
+});
+
+test('webPush parses flat and wrapped subscriptions and encrypts RFC 8291 payloads cleanly', () => {
+  const flat = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/sample-token',
+    keys: { p256dh: 'pub-key-sample', auth: 'auth-sample' },
+  };
+  assert.deepEqual(parsePushSubscriptionInput(flat), flat);
+  assert.deepEqual(parsePushSubscriptionInput({ subscription: flat }), flat);
+  assert.equal(parsePushSubscriptionInput({ endpoint: 'https://fcm.googleapis.com/fcm/send/x' }), null);
+  assert.equal(parsePushSubscriptionInput(null), null);
+
+  const toB64Url = (buf: Buffer) =>
+    buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+
+  const serverKeys = createECDH('prime256v1');
+  serverKeys.generateKeys();
+  const clientKeys = createECDH('prime256v1');
+  clientKeys.generateKeys();
+
+  const req = buildWebPushRequest({
+    sub: {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/test-123',
+      keys: {
+        p256dh: toB64Url(clientKeys.getPublicKey()),
+        auth: toB64Url(randomBytes(16)),
+      },
+    },
+    payload: { title: 'Test', body: 'Hello from Jotta', url: '/?tab=yard', tag: 'jotta-test' },
+    publicKey: toB64Url(serverKeys.getPublicKey()),
+    privateKey: toB64Url(serverKeys.getPrivateKey()),
+    subject: 'mailto:support@jotta.ng',
+  });
+
+  assert.equal(req.url, 'https://fcm.googleapis.com/fcm/send/test-123');
+  assert.equal(req.headers['Content-Encoding'], 'aes128gcm');
+  assert.ok(req.headers.Authorization.startsWith('vapid t='));
+  const parts = req.headers.Authorization.split(',')[0].replace('vapid t=', '').split('.');
+  assert.equal(parts.length, 3);
+  // RFC 8291 header: 16B salt + 4B rs + 1B idlen(65) + 65B pubkey = 86B, plus ciphertext + 16B tag
+  assert.equal(req.body.readUInt32BE(16), 4096);
+  assert.equal(req.body.readUInt8(20), 65);
+  assert.ok(req.body.length > 86 + 16);
+});
+
 
 

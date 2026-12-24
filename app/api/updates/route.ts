@@ -5,7 +5,7 @@ import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { db } from '@/lib/db';
 import { isMissingSchemaError, sanitizePlainText } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
-import { notifyPinnedAcademicNotice } from '@/lib/notify';
+import { awaitNotificationSafely, notifyPinnedAcademicNotice } from '@/lib/notify';
 
 export const dynamic = 'force-dynamic';
 
@@ -141,12 +141,15 @@ export async function POST(request: Request) {
     });
 
     if (isPinned && (category === 'EXAM' || category === 'DEADLINE')) {
-      void notifyPinnedAcademicNotice({
-        schoolShort: rawSchool,
-        category,
-        title,
-        summary,
-      });
+      await awaitNotificationSafely(
+        notifyPinnedAcademicNotice({
+          schoolShort: rawSchool,
+          category,
+          title,
+          summary,
+        }),
+        4000
+      );
     }
 
     return NextResponse.json({ update: created }, { status: 201 });
@@ -185,6 +188,10 @@ export async function PATCH(request: Request) {
   }
 
   try {
+    const previous = await db.campusUpdate.findUnique({
+      where: { id },
+      select: { isPinned: true },
+    });
     const updated = await db.campusUpdate.update({
       where: { id },
       data: {
@@ -196,6 +203,22 @@ export async function PATCH(request: Request) {
       isPinned: updated.isPinned,
       isPublished: updated.isPublished,
     });
+    if (
+      !previous?.isPinned &&
+      updated.isPinned &&
+      updated.isPublished &&
+      (updated.category === 'EXAM' || updated.category === 'DEADLINE')
+    ) {
+      await awaitNotificationSafely(
+        notifyPinnedAcademicNotice({
+          schoolShort: updated.schoolShort,
+          category: updated.category,
+          title: updated.title,
+          summary: updated.summary,
+        }),
+        4000
+      );
+    }
     return NextResponse.json({ update: updated });
   } catch (error) {
     if (isMissingSchemaError(error)) {

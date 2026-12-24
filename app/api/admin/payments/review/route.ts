@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from '@/lib/db';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { XP_REWARDS } from '@/lib/gamification';
-import { notifyPaymentReview } from '@/lib/notify';
+import { awaitNotificationSafely, notifyPaymentReview } from '@/lib/notify';
 
 export const dynamic = 'force-dynamic';
 
@@ -157,13 +157,16 @@ export async function POST(request: Request) {
       userId: result.payment.userId,
       rejectionReason: action === 'REJECT' ? rejectionReason : undefined,
     });
-    void notifyPaymentReview({
-      userId: result.payment.userId,
-      email: result.payment.email,
-      plan: result.payment.plan,
-      action: result.action as 'APPROVE' | 'REJECT',
-      rejectionReason: action === 'REJECT' ? rejectionReason : undefined,
-    });
+    await awaitNotificationSafely(
+      notifyPaymentReview({
+        userId: result.payment.userId,
+        email: result.payment.email,
+        plan: result.payment.plan,
+        action: result.action as 'APPROVE' | 'REJECT',
+        rejectionReason: action === 'REJECT' ? rejectionReason : undefined,
+      }),
+      4000
+    );
     return NextResponse.json({ success: true });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

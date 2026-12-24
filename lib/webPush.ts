@@ -93,6 +93,62 @@ function encryptAes128GcmPayload(
   return Buffer.concat([header, ciphertext, authTag]);
 }
 
+export function parsePushSubscriptionInput(rawBody: unknown): WebPushSubscriptionRecord | null {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return null;
+  }
+  const container = rawBody as Record<string, unknown>;
+  const candidate =
+    container.subscription &&
+    typeof container.subscription === 'object' &&
+    !Array.isArray(container.subscription)
+      ? (container.subscription as Record<string, unknown>)
+      : container;
+
+  const endpoint = typeof candidate.endpoint === 'string' ? candidate.endpoint.trim() : '';
+  const keys =
+    candidate.keys && typeof candidate.keys === 'object' && !Array.isArray(candidate.keys)
+      ? (candidate.keys as Record<string, unknown>)
+      : null;
+  const p256dh = keys && typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '';
+  const auth = keys && typeof keys.auth === 'string' ? keys.auth.trim() : '';
+
+  if (!endpoint || !p256dh || !auth) return null;
+  return { endpoint, keys: { p256dh, auth } };
+}
+
+export function buildWebPushRequest(params: {
+  sub: WebPushSubscriptionRecord;
+  payload: { title: string; body: string; url?: string; tag?: string };
+  publicKey: string;
+  privateKey: string;
+  subject?: string;
+}): {
+  url: string;
+  headers: Record<string, string>;
+  body: Buffer;
+} {
+  const subject = params.subject?.trim() || 'mailto:support@jotta.ng';
+  const endpointUrl = new URL(params.sub.endpoint);
+  const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
+  const jwt = createVapidJwt(audience, subject, params.publicKey, params.privateKey);
+  const body = encryptAes128GcmPayload(
+    params.sub,
+    Buffer.from(JSON.stringify(params.payload), 'utf8')
+  );
+
+  return {
+    url: params.sub.endpoint,
+    headers: {
+      Authorization: `vapid t=${jwt}, k=${params.publicKey}`,
+      'Content-Type': 'application/octet-stream',
+      'Content-Encoding': 'aes128gcm',
+      TTL: '86400',
+    },
+    body,
+  };
+}
+
 export function isWebPushConfigured(): boolean {
   return Boolean(process.env.VAPID_PUBLIC_KEY?.trim() && process.env.VAPID_PRIVATE_KEY?.trim());
 }
@@ -100,27 +156,40 @@ export function isWebPushConfigured(): boolean {
 export async function sendWebPushNotification(
   sub: WebPushSubscriptionRecord,
   payload: { title: string; body: string; url?: string; tag?: string }
-): Promise<{ ok: boolean; status: number }> {
+): Promise<{ ok: boolean; status: number; error?: string }> {
   const pub = process.env.VAPID_PUBLIC_KEY?.trim();
   const priv = process.env.VAPID_PRIVATE_KEY?.trim();
-  if (!pub || !priv) return { ok: false, status: 0 };
+  if (!pub || !priv) {
+    return { ok: false, status: 0, error: 'Missing VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY.' };
+  }
 
-  const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:support@jotta.ng';
-  const endpointUrl = new URL(sub.endpoint);
-  const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
-  const jwt = createVapidJwt(audience, subject, pub, priv);
-  const encrypted = encryptAes128GcmPayload(sub, Buffer.from(JSON.stringify(payload), 'utf8'));
+  let reqParams: ReturnType<typeof buildWebPushRequest>;
+  try {
+    reqParams = buildWebPushRequest({
+      sub,
+      payload,
+      publicKey: pub,
+      privateKey: priv,
+      subject: process.env.VAPID_SUBJECT,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Invalid VAPID key or subscription payload.';
+    console.warn('Web Push build failed:', msg);
+    return { ok: false, status: 0, error: msg };
+  }
 
-  const res = await fetch(sub.endpoint, {
+  const res = await fetch(reqParams.url, {
     method: 'POST',
-    headers: {
-      Authorization: `vapid t=${jwt}, k=${pub}`,
-      'Content-Type': 'application/octet-stream',
-      'Content-Encoding': 'aes128gcm',
-      TTL: '86400',
-    },
-    body: new Uint8Array(encrypted),
+    headers: reqParams.headers,
+    body: new Uint8Array(reqParams.body),
+    signal: AbortSignal.timeout(5000),
   });
 
-  return { ok: res.ok, status: res.status };
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).trim().slice(0, 200);
+    return { ok: false, status: res.status, error: text || `Push service returned HTTP ${res.status}.` };
+  }
+
+  return { ok: true, status: res.status };
 }
+

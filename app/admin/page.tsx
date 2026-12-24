@@ -1,14 +1,18 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession, signIn } from 'next-auth/react';
 import {
   AlertCircle,
+  BellRing,
   Check,
   CheckCircle2,
   CreditCard,
   FileImage,
+  Home,
   LoaderCircle,
+  Mail,
   Moon,
   RotateCcw,
   Save,
@@ -96,6 +100,17 @@ interface Insights {
     }>;
     updatedAt: string | null;
   };
+  notifications?: {
+    pushConfigured: boolean;
+    publicKeyPresent: boolean;
+    privateKeyPresent: boolean;
+    emailConfigured: boolean;
+    emailProvider: 'resend' | 'webhook' | 'none';
+    emailFrom: string;
+    usesResendSandbox: boolean;
+    subscribedUsers: number;
+    subscribedDevices: number;
+  };
   topSchools: Array<{
     id: string;
     shortName: string;
@@ -133,6 +148,19 @@ export default function AdminPage() {
   const { isDarkMode, setIsDarkMode } = useAppTheme();
   const { data: session, status: sessionStatus } = useSession();
   const [activeTab, setActiveTab] = useState<AdminTab>('payments');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (
+      requested === 'payments' ||
+      requested === 'content' ||
+      requested === 'insights' ||
+      requested === 'community'
+    ) {
+      setActiveTab(requested);
+    }
+  }, []);
   const [authorized, setAuthorized] = useState<boolean | null>(null);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [bankDetails, setBankDetails] = useState<BankDetails>({
@@ -216,6 +244,48 @@ export default function AdminPage() {
       setLoading(false);
     }
   }, [request]);
+
+  const [notifTestBusy, setNotifTestBusy] = useState<'push' | 'email' | null>(null);
+  const [notifTestResult, setNotifTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const runNotificationTest = async (channel: 'push' | 'email') => {
+    setNotifTestBusy(channel);
+    setNotifTestResult(null);
+    try {
+      const result = (await request('/api/admin/notifications/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel }),
+      })) as {
+        push?: { configured: boolean; devicesFound: number; sent: number; failed: number; lastError?: string };
+        email?: { ok: boolean; status: number; error?: string; provider: string };
+      };
+
+      if (channel === 'push') {
+        const p = result.push;
+        if (!p?.configured) {
+          setNotifTestResult({ ok: false, text: 'Push failed: VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY is missing in Vercel.' });
+        } else if (p.devicesFound === 0) {
+          setNotifTestResult({ ok: false, text: 'No browser subscription saved for your account yet. Open the bell drawer and tap Enable first.' });
+        } else if (p.sent > 0) {
+          setNotifTestResult({ ok: true, text: `Test push sent to ${p.sent} device(s).` });
+        } else {
+          setNotifTestResult({ ok: false, text: p.lastError || `Push failed on ${p.failed} device(s).` });
+        }
+      } else {
+        const e = result.email;
+        if (e?.ok) {
+          setNotifTestResult({ ok: true, text: `Test email accepted by ${e.provider}. Check your inbox/spam.` });
+        } else {
+          setNotifTestResult({ ok: false, text: e?.error || `Email failed (HTTP ${e?.status ?? 0}).` });
+        }
+      }
+    } catch (cause) {
+      setNotifTestResult({ ok: false, text: cause instanceof Error ? cause.message : 'Test failed.' });
+    } finally {
+      setNotifTestBusy(null);
+    }
+  };
 
   useEffect(() => {
     if (sessionStatus === 'loading') return;
@@ -370,6 +440,13 @@ export default function AdminPage() {
           </div>
           <div className="flex items-center gap-2">
             <span className={`hidden max-w-48 truncate text-xs sm:block ${palette.secondary}`}>{session.user?.email}</span>
+            <Link
+              href="/"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-bold ${palette.surface} ${palette.primary}`}
+            >
+              <Home className="h-3.5 w-3.5" aria-hidden="true" />
+              Home
+            </Link>
             <button
               type="button"
               onClick={() => setIsDarkMode((current) => !current)}
@@ -752,6 +829,118 @@ export default function AdminPage() {
                       </span>
                     ))}
                   </div>
+                )}
+              </section>
+            )}
+
+            {insights.notifications && (
+              <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BellRing className={`h-5 w-5 ${palette.accent}`} aria-hidden="true" />
+                    <div>
+                      <h2 className="font-heading text-base font-bold">Alerts &amp; email delivery</h2>
+                      <p className={`text-[11px] ${palette.secondary}`}>
+                        {insights.notifications.subscribedDevices} device(s) subscribed ({insights.notifications.subscribedUsers} student(s))
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 space-y-2 text-xs">
+                  <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2 ${palette.control}`}>
+                    <div className="min-w-0">
+                      <p className="font-semibold">Browser push (VAPID)</p>
+                      <p className={`text-[10px] ${palette.secondary}`}>
+                        {insights.notifications.pushConfigured
+                          ? 'Public & private keys set'
+                          : `Missing: ${[
+                              !insights.notifications.publicKeyPresent ? 'VAPID_PUBLIC_KEY' : '',
+                              !insights.notifications.privateKeyPresent ? 'VAPID_PRIVATE_KEY' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}`}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        insights.notifications.pushConfigured
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {insights.notifications.pushConfigured ? 'Ready' : 'Missing keys'}
+                    </span>
+                  </div>
+
+                  <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2 ${palette.control}`}>
+                    <div className="min-w-0">
+                      <p className="font-semibold">Email ({insights.notifications.emailProvider})</p>
+                      <p className={`truncate text-[10px] ${palette.secondary}`}>
+                        {insights.notifications.emailConfigured
+                          ? insights.notifications.usesResendSandbox
+                            ? 'Using onboarding@resend.dev sandbox (only sends to your Resend account email)'
+                            : `From ${insights.notifications.emailFrom}`
+                          : 'Missing RESEND_API_KEY or EMAIL_WEBHOOK_URL'}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        !insights.notifications.emailConfigured
+                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          : insights.notifications.usesResendSandbox
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {!insights.notifications.emailConfigured
+                        ? 'Missing key'
+                        : insights.notifications.usesResendSandbox
+                          ? 'Sandbox'
+                          : 'Ready'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={notifTestBusy !== null}
+                    onClick={() => void runNotificationTest('push')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-50 ${palette.control}`}
+                  >
+                    {notifTestBusy === 'push' ? (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <BellRing className="h-3.5 w-3.5" />
+                    )}
+                    Send test push
+                  </button>
+                  <button
+                    type="button"
+                    disabled={notifTestBusy !== null}
+                    onClick={() => void runNotificationTest('email')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-50 ${palette.control}`}
+                  >
+                    {notifTestBusy === 'email' ? (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Mail className="h-3.5 w-3.5" />
+                    )}
+                    Send test email
+                  </button>
+                </div>
+
+                {notifTestResult && (
+                  <p
+                    className={`mt-2.5 rounded-xl px-3 py-2 text-xs font-medium ${
+                      notifTestResult.ok
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {notifTestResult.text}
+                  </p>
                 )}
               </section>
             )}

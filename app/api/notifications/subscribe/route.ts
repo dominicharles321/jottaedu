@@ -5,14 +5,48 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { PUSH_SUBS_PREFIX } from '@/lib/notify';
 import { checkAndRecordRateLimit, isAllowedPushEndpoint } from '@/lib/security';
-import { isWebPushConfigured, type WebPushSubscriptionRecord } from '@/lib/webPush';
+import {
+  isWebPushConfigured,
+  parsePushSubscriptionInput,
+  type WebPushSubscriptionRecord,
+} from '@/lib/webPush';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: Request) {
+  const pushConfigured = isWebPushConfigured();
+  const publicKey =
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() ||
+    process.env.VAPID_PUBLIC_KEY?.trim() ||
+    null;
+
+  const session = await getServerSession(authOptions);
+  const userId = session?.user?.id ?? null;
+  const endpointParam = new URL(request.url).searchParams.get('endpoint')?.trim() ?? '';
+
+  let subscribed = false;
+  let subscriptionCount = 0;
+
+  if (userId) {
+    const existing = await db.systemSetting
+      .findUnique({ where: { key: `${PUSH_SUBS_PREFIX}${userId}` }, select: { value: true } })
+      .catch(() => null);
+    const rawVal = existing?.value as unknown as { subs?: unknown } | null;
+    const subs = Array.isArray(rawVal?.subs)
+      ? (rawVal.subs as WebPushSubscriptionRecord[]).filter((s) => Boolean(s?.endpoint))
+      : [];
+    subscriptionCount = subs.length;
+    subscribed = endpointParam
+      ? subs.some((s) => s.endpoint === endpointParam)
+      : subs.length > 0;
+  }
+
   return NextResponse.json({
-    pushConfigured: isWebPushConfigured(),
-    publicKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || process.env.VAPID_PUBLIC_KEY?.trim() || null,
+    configured: pushConfigured,
+    pushConfigured,
+    publicKey,
+    subscribed,
+    subscriptionCount,
   });
 }
 
@@ -35,30 +69,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid subscription payload.' }, { status: 400 });
   }
 
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return NextResponse.json({ error: 'Invalid subscription payload.' }, { status: 400 });
-  }
-  const raw = body as Record<string, unknown>;
-  const endpoint = typeof raw.endpoint === 'string' ? raw.endpoint.trim() : '';
-  const keys =
-    raw.keys && typeof raw.keys === 'object' && !Array.isArray(raw.keys)
-      ? (raw.keys as Record<string, unknown>)
-      : null;
-  const p256dh = keys && typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '';
-  const auth = keys && typeof keys.auth === 'string' ? keys.auth.trim() : '';
-
-  if (!isAllowedPushEndpoint(endpoint) || !p256dh || !auth) {
+  const sub = parsePushSubscriptionInput(body);
+  if (!sub || !isAllowedPushEndpoint(sub.endpoint)) {
     return NextResponse.json({ error: 'Invalid browser push subscription.' }, { status: 400 });
   }
 
-  const sub: WebPushSubscriptionRecord = { endpoint, keys: { p256dh, auth } };
   const key = `${PUSH_SUBS_PREFIX}${userId}`;
   const existing = await db.systemSetting.findUnique({ where: { key }, select: { value: true } });
   const rawVal = existing?.value as unknown as { subs?: unknown } | null;
   const prev = Array.isArray(rawVal?.subs)
     ? (rawVal.subs as WebPushSubscriptionRecord[])
     : [];
-  const next = [sub, ...prev.filter((s) => s.endpoint !== endpoint)].slice(0, 5);
+  const next = [sub, ...prev.filter((s) => s.endpoint !== sub.endpoint)].slice(0, 5);
 
   await db.systemSetting.upsert({
     where: { key },
@@ -66,7 +88,7 @@ export async function POST(request: Request) {
     update: { value: { subs: next } as unknown as Prisma.InputJsonValue },
   });
 
-  return NextResponse.json({ subscribed: true });
+  return NextResponse.json({ subscribed: true, subscriptionCount: next.length });
 }
 
 export async function DELETE(request: Request) {

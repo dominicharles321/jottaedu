@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { LessonBlocks, type LessonLens } from '@/components/Reader/LessonBlocks';
 import { QuizPage } from '@/components/Reader/QuizPage';
+import { useAdminAiJobs } from '@/components/admin/AdminAiJobProvider';
 import { paginateTopic } from '@/lib/reader/paginateTopic';
 import {
   DEFAULT_TTS_SETTINGS,
@@ -117,9 +118,16 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [assignLevel, setAssignLevel] = useState<'L100' | 'L200' | 'L300' | 'L400'>('L100');
   const [savingAssignment, setSavingAssignment] = useState(false);
   const [showCourseForm, setShowCourseForm] = useState(false);
+  const {
+    job: aiJob,
+    saveRevision: aiSaveRevision,
+    setContentTabMounted,
+    startSingleJob,
+    startBatchJob,
+    stopCurrentJob,
+  } = useAdminAiJobs();
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
-  const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingDiagram, setUploadingDiagram] = useState(false);
   const [seedingCourses, setSeedingCourses] = useState(false);
@@ -150,14 +158,6 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [previewingTts, setPreviewingTts] = useState(false);
   const [playingPreview, setPlayingPreview] = useState(false);
   const [generatingDiagram, setGeneratingDiagram] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<{
-    active: boolean;
-    label: string;
-    done: number;
-    total: number;
-    skipped: number;
-    failed: number;
-  } | null>(null);
   const [voicePreload, setVoicePreload] = useState<{
     active: boolean;
     done: number;
@@ -168,8 +168,21 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     allReady: boolean;
   } | null>(null);
   const [mobileStep, setMobileStep] = useState<1 | 2 | 3>(1);
-  const [generatingStatus, setGeneratingStatus] = useState('');
-  const batchCancelRef = useRef(false);
+  const generating = aiJob?.status === 'running';
+  const generatingStatus = aiJob?.statusText ?? '';
+  const batchProgress =
+    aiJob?.kind === 'batch'
+      ? {
+          active: aiJob.status === 'running',
+          label: aiJob.topicTitle,
+          done: aiJob.done,
+          total: aiJob.total,
+          skipped: aiJob.skipped,
+          failed: aiJob.failed,
+        }
+      : null;
+  const lastAppliedJobIdRef = useRef<string | null>(null);
+  const lastSeenSaveRevisionRef = useRef<number>(aiSaveRevision);
   const voiceCancelRef = useRef(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -415,121 +428,69 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     }
   };
 
-  const generateDeepTopicDraft = async (
-    params: {
-      courseCode: string;
-      courseTitle: string;
-      chapter: string;
-      topicTitle: string;
-      specialInstructions: string | null;
-      discipline: DisciplineChoice;
-      providerPreference: ProviderChoice;
-      questionCount: number;
-    },
-    callbacks?: {
-      onStatus?: (msg: string) => void;
-      onPartial?: (partialContent: string, gistSummary: string) => void;
-    }
-  ): Promise<{
-    content: string;
-    gistSummary: string;
-    provider: string;
-    discipline: string;
-  }> => {
-    callbacks?.onStatus?.('Pass 1: Planning beginner lecture blueprint & analogy…');
-    const bpRes = await fetch('/api/admin/ai-generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'GENERATE_BLUEPRINT', ...params }),
-    });
-    const bp = await readJsonSafe<{
-      openingMarkdown?: string;
-      sections?: Array<{
-        title: string;
-        goal: string;
-        termsToIntroduceFromZero: string[];
-        includeWorkedSteps: boolean;
-        includeFadedPractice: boolean;
-        includeQuickCheck: boolean;
-        includePauseAndWhy: boolean;
-      }>;
-      gistSummary?: string;
-      provider?: string;
-      discipline?: string;
-      error?: string;
-    }>(bpRes, 'Could not plan the lecture blueprint.');
+  useEffect(() => {
+    setContentTabMounted(true);
+    return () => setContentTabMounted(false);
+  }, [setContentTabMounted]);
 
-    if (!bpRes.ok || !bp.openingMarkdown || !Array.isArray(bp.sections) || bp.sections.length === 0) {
-      throw new Error(bp.error ?? 'Could not plan the lecture blueprint.');
+  // Auto-refresh courses whenever a background AI job saves a draft.
+  useEffect(() => {
+    if (aiSaveRevision === lastSeenSaveRevisionRef.current) return;
+    lastSeenSaveRevisionRef.current = aiSaveRevision;
+    void loadCourses();
+  }, [aiSaveRevision, loadCourses]);
+
+  // Stream partial content & final result from a single background draft job into the editor.
+  useEffect(() => {
+    if (!aiJob || aiJob.kind !== 'single') return;
+    const isMatchingTopic =
+      aiJob.courseId === courseId &&
+      aiJob.topicTitle.trim().toLowerCase() === title.trim().toLowerCase();
+
+    if (aiJob.status === 'running' && aiJob.partialContent && isMatchingTopic) {
+      setContent(aiJob.partialContent);
+      if (aiJob.gistSummary) setGistSummary(aiJob.gistSummary);
+      return;
     }
 
-    const parts: string[] = [bp.openingMarkdown.trim()];
-    const gist = bp.gistSummary?.trim() || '';
-    callbacks?.onPartial?.(parts.join('\n\n'), gist);
-
-    const summaries: string[] = [];
-    const totalSections = bp.sections.length;
-    let lastProvider = bp.provider ?? 'AI';
-
-    for (let idx = 0; idx < totalSections; idx += 1) {
-      const sec = bp.sections[idx];
-      callbacks?.onStatus?.(
-        `Pass 2 (${idx + 1}/${totalSections}): Lecturing "${sec.title.slice(0, 36)}"…`
-      );
-      const secRes = await fetch('/api/admin/ai-generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'GENERATE_SECTION',
-          ...params,
-          section: sec,
-          sectionIndex: idx,
-          totalSections,
-          priorSummary: summaries.join(' '),
-        }),
-      });
-      const secData = await readJsonSafe<{
-        markdown?: string;
-        sectionSummary?: string;
-        provider?: string;
-        error?: string;
-      }>(secRes, `Could not generate section ${idx + 1}.`);
-      if (!secRes.ok || !secData.markdown) {
-        throw new Error(secData.error ?? `Could not generate section ${idx + 1}.`);
+    if (
+      (aiJob.status === 'completed' || aiJob.status === 'failed' || aiJob.status === 'stopped') &&
+      lastAppliedJobIdRef.current !== aiJob.id
+    ) {
+      lastAppliedJobIdRef.current = aiJob.id;
+      if (aiJob.status === 'completed') {
+        const shouldHydrateEditor = isMatchingTopic || !content.trim();
+        if (shouldHydrateEditor) {
+          setCourseId(aiJob.courseId);
+          setChapter(aiJob.chapter);
+          setTitle(aiJob.topicTitle);
+          if (aiJob.savedTopicId) setTopicId(aiJob.savedTopicId);
+          setContent(aiJob.finalContent || aiJob.partialContent);
+          if (aiJob.gistSummary) setGistSummary(aiJob.gistSummary);
+          setStatus('DRAFT');
+        }
+        setMessage(
+          `${aiJob.statusText || `Deep lecture draft ready (${aiJob.provider ?? 'AI'}).`} Switch to Live Preview to inspect it before publishing.`
+        );
+      } else if (aiJob.status === 'failed' && aiJob.error) {
+        setError(aiJob.error);
+      } else if (aiJob.status === 'stopped') {
+        setMessage('AI draft stopped before finishing.');
       }
-      parts.push(secData.markdown.trim());
-      if (secData.sectionSummary) summaries.push(secData.sectionSummary.trim());
-      if (secData.provider) lastProvider = secData.provider;
-      callbacks?.onPartial?.(parts.join('\n\n'), gist);
     }
+  }, [aiJob, content, courseId, title]);
 
-    callbacks?.onStatus?.('Pass 3: Writing Explain It Back & practice quiz…');
-    const quizRes = await fetch('/api/admin/ai-generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mode: 'GENERATE_QUIZ',
-        ...params,
-        sectionSummaries: summaries,
-      }),
-    });
-    const quizData = await readJsonSafe<{
-      markdown?: string;
-      provider?: string;
-      error?: string;
-    }>(quizRes, 'Could not write practice questions.');
-    if (!quizRes.ok || !quizData.markdown) {
-      throw new Error(quizData.error ?? 'Could not write practice questions.');
+  // Mirror batch completion banner when returning to Content & AI.
+  useEffect(() => {
+    if (!aiJob || aiJob.kind !== 'batch') return;
+    if (
+      (aiJob.status === 'completed' || aiJob.status === 'stopped' || aiJob.status === 'failed') &&
+      lastAppliedJobIdRef.current !== aiJob.id
+    ) {
+      lastAppliedJobIdRef.current = aiJob.id;
+      setMessage(aiJob.statusText);
     }
-    parts.push(quizData.markdown.trim());
-
-    return {
-      content: parts.join('\n\n'),
-      gistSummary: gist,
-      provider: quizData.provider ?? lastProvider,
-      discipline: bp.discipline ?? params.discipline,
-    };
-  };
+  }, [aiJob]);
 
   const compressImageForToc = async (file: File): Promise<File> => {
     if (file.type === 'image/gif' || file.size < 450_000) return file;
@@ -656,47 +617,32 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
     step3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const generateDraft = async () => {
+  const generateDraft = () => {
     if (!selectedCourse || !chapter.trim() || !title.trim()) {
       setError('Select a course and provide a chapter and topic title before generating.');
       return;
     }
-    setGenerating(true);
-    setGeneratingStatus('Starting 2-Pass lecture builder…');
-    setError('');
-    setMessage('');
-    try {
-      const result = await generateDeepTopicDraft(
-        {
-          courseCode: selectedCourse.code,
-          courseTitle: selectedCourse.title,
-          chapter,
-          topicTitle: title,
-          specialInstructions: selectedCourse.specialInstructions,
-          discipline,
-          providerPreference: providerPref,
-          questionCount,
-        },
-        {
-          onStatus: (statusText) => setGeneratingStatus(statusText),
-          onPartial: (partialContent, partialGist) => {
-            setContent(partialContent);
-            if (partialGist) setGistSummary(partialGist);
-          },
-        }
-      );
-      setContent(result.content);
-      setGistSummary(result.gistSummary);
-      setStatus('DRAFT');
-      setMessage(
-        `Deep lecture draft generated with ${result.provider} (${result.discipline.replace('_', ' ')}). Switch to Live Preview to inspect it before publishing.`
-      );
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not generate the note draft.');
-    } finally {
-      setGenerating(false);
-      setGeneratingStatus('');
+    if (generating) {
+      setMessage('An AI draft is already running in the background.');
+      return;
     }
+    setError('');
+    setMessage('Writing in the background — you can switch tabs or go back Home anytime.');
+    startSingleJob({
+      courseId: selectedCourse.id,
+      courseCode: selectedCourse.code,
+      courseTitle: selectedCourse.title,
+      chapter: chapter.trim(),
+      topicTitle: title.trim(),
+      specialInstructions: selectedCourse.specialInstructions,
+      discipline,
+      providerPreference: providerPref,
+      questionCount,
+      existingTopicId: selectedTopic?.id,
+      order: Number.isFinite(Number(order)) ? Number(order) : 0,
+      isFreePreview,
+      verifiedBy: verifiedBy.trim() || null,
+    });
   };
 
   const createCourse = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -1311,99 +1257,31 @@ labels:
     }
   };
 
-  const runBatchGenerate = async (items: Array<{ chapter: string; topicTitle: string }>) => {
+  const runBatchGenerate = (items: Array<{ chapter: string; topicTitle: string }>) => {
     if (!selectedCourse) {
       setError('Choose a course in Step 1 before batch generating topics.');
       return;
     }
-    const existingSet = new Set(selectedCourse.topics.map((t) => t.title.trim().toLowerCase()));
-    const pending = items.filter((item) => !existingSet.has(item.topicTitle.trim().toLowerCase()));
-    const skippedCount = items.length - pending.length;
-
-    if (pending.length === 0) {
-      setMessage(`All ${items.length} topics in this selection already exist in ${selectedCourse.code}.`);
+    setError('');
+    const result = startBatchJob({
+      courseId: selectedCourse.id,
+      courseCode: selectedCourse.code,
+      courseTitle: selectedCourse.title,
+      specialInstructions: selectedCourse.specialInstructions,
+      discipline,
+      providerPreference: providerPref,
+      questionCount,
+      existingTitles: selectedCourse.topics.map((t) => t.title),
+      startingOrder: selectedCourse.topics.length,
+      items,
+    });
+    if (!result.started && result.message) {
+      if (result.skippedAll) setMessage(result.message);
+      else setError(result.message);
       return;
     }
-
-    batchCancelRef.current = false;
-    setError('');
-    setMessage('');
-    let done = 0;
-    let failed = 0;
-    let nextOrder = selectedCourse.topics.length;
-
-    setBatchProgress({
-      active: true,
-      label: pending[0].topicTitle,
-      done: 0,
-      total: pending.length,
-      skipped: skippedCount,
-      failed: 0,
-    });
-
-    for (const item of pending) {
-      if (batchCancelRef.current) break;
-      setBatchProgress({
-        active: true,
-        label: item.topicTitle,
-        done,
-        total: pending.length,
-        skipped: skippedCount,
-        failed,
-      });
-
-      try {
-        const draft = await generateDeepTopicDraft({
-          courseCode: selectedCourse.code,
-          courseTitle: selectedCourse.title,
-          chapter: item.chapter,
-          topicTitle: item.topicTitle,
-          specialInstructions: selectedCourse.specialInstructions,
-          discipline,
-          providerPreference: providerPref,
-          questionCount,
-        });
-
-        const saveRes = await fetch('/api/admin/content', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'TOPIC',
-            courseId: selectedCourse.id,
-            title: item.topicTitle,
-            chapter: item.chapter,
-            order: nextOrder,
-            content: draft.content,
-            gistSummary: draft.gistSummary,
-            isFreePreview: false,
-            status: 'DRAFT',
-            verifiedBy: null,
-          }),
-        });
-        if (!saveRes.ok) {
-          throw new Error('Could not save generated draft.');
-        }
-        done += 1;
-        nextOrder += 1;
-      } catch {
-        failed += 1;
-      }
-    }
-
-    const stopped = batchCancelRef.current;
-    setBatchProgress({
-      active: false,
-      label: stopped ? 'Stopped' : 'Complete',
-      done,
-      total: pending.length,
-      skipped: skippedCount,
-      failed,
-    });
-    await loadCourses();
     setMessage(
-      `Batch ${stopped ? 'stopped' : 'finished'}: ${done} draft${done === 1 ? '' : 's'} created${
-        skippedCount > 0 ? `, ${skippedCount} skipped (already existed)` : ''
-      }${failed > 0 ? `, ${failed} failed` : ''}.`
+      `Batch started in the background for ${selectedCourse.code} — you can switch tabs or go back Home while it writes.`
     );
   };
 
@@ -1966,9 +1844,7 @@ labels:
                 {batchProgress?.active ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      batchCancelRef.current = true;
-                    }}
+                    onClick={stopCurrentJob}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-500"
                   >
                     <Square className="h-3 w-3 fill-current" />
@@ -2070,13 +1946,27 @@ labels:
             <h2 className="mt-0.5 font-heading text-base font-bold">{selectedTopic ? 'Edit topic' : 'Create topic draft'}</h2>
             {selectedTopic && <p className={`mt-1 text-xs ${palette.secondary}`}>Version {selectedTopic.version} · {selectedTopic.sizeBytes.toLocaleString()} bytes · {status}</p>}
             {generating && generatingStatus && (
-              <p className={`mt-1 text-xs font-semibold ${palette.accent}`}>{generatingStatus}</p>
+              <p className={`mt-1 text-xs font-semibold ${palette.accent}`}>
+                {generatingStatus} (Runs in the background — you can leave this tab.)
+              </p>
             )}
           </div>
-          <button type="button" onClick={() => void generateDraft()} disabled={generating || !selectedCourse || !chapter.trim() || !title.trim()} className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
-            {generating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            {generating ? 'Drafting…' : 'Generate Note Draft'}
-          </button>
+          <div className="flex items-center gap-2">
+            {generating && (
+              <button
+                type="button"
+                onClick={stopCurrentJob}
+                className="flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2.5 text-xs font-bold text-rose-500"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop
+              </button>
+            )}
+            <button type="button" onClick={generateDraft} disabled={generating || !selectedCourse || !chapter.trim() || !title.trim()} className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold disabled:opacity-50 ${palette.button}`}>
+              {generating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {generating ? 'Drafting in background…' : 'Generate Note Draft'}
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

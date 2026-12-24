@@ -71,11 +71,70 @@ export async function readUserInboxNotifications(
   }
 }
 
-export async function sendEmailNotification(params: {
+export interface DeliveryDiagnostics {
+  pushConfigured: boolean;
+  publicKeyPresent: boolean;
+  privateKeyPresent: boolean;
+  emailConfigured: boolean;
+  emailProvider: 'resend' | 'webhook' | 'none';
+  emailFrom: string;
+  usesResendSandbox: boolean;
+}
+
+export function getDeliveryDiagnostics(): DeliveryDiagnostics {
+  const pub = Boolean(process.env.VAPID_PUBLIC_KEY?.trim());
+  const priv = Boolean(process.env.VAPID_PRIVATE_KEY?.trim());
+  const resendKey = Boolean(process.env.RESEND_API_KEY?.trim());
+  const webhookUrl = Boolean(process.env.EMAIL_WEBHOOK_URL?.trim());
+  const emailFrom = process.env.EMAIL_FROM?.trim() || 'Jotta Campus <onboarding@resend.dev>';
+  const emailProvider: DeliveryDiagnostics['emailProvider'] = resendKey
+    ? 'resend'
+    : webhookUrl
+      ? 'webhook'
+      : 'none';
+
+  return {
+    pushConfigured: pub && priv,
+    publicKeyPresent: pub,
+    privateKeyPresent: priv,
+    emailConfigured: resendKey || webhookUrl,
+    emailProvider,
+    emailFrom,
+    usesResendSandbox: emailProvider === 'resend' && emailFrom.toLowerCase().includes('onboarding@resend.dev'),
+  };
+}
+
+export async function awaitNotificationSafely(
+  task: Promise<unknown>,
+  timeoutMs = 2500
+): Promise<void> {
+  try {
+    await Promise.race([
+      task,
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs);
+        if (typeof (timer as { unref?: () => void }).unref === 'function') {
+          (timer as { unref: () => void }).unref();
+        }
+      }),
+    ]);
+  } catch (err) {
+    console.warn('Notification dispatch error:', err);
+  }
+}
+
+export interface EmailSendResult {
+  ok: boolean;
+  status: number;
+  error?: string;
+  provider: 'resend' | 'webhook' | 'none';
+}
+
+export async function sendEmailNotificationDetailed(params: {
   to: string;
   subject: string;
   text: string;
-}): Promise<boolean> {
+}): Promise<EmailSendResult> {
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const webhookUrl = process.env.EMAIL_WEBHOOK_URL?.trim();
   const from = process.env.EMAIL_FROM?.trim() || 'Jotta Campus <onboarding@resend.dev>';
@@ -99,7 +158,17 @@ export async function sendEmailNotification(params: {
         }),
         signal: AbortSignal.timeout(5000),
       });
-      return res.ok;
+      if (!res.ok) {
+        const errBody = (await res.text().catch(() => '')).trim().slice(0, 240);
+        console.warn(`Resend email failed (HTTP ${res.status}):`, errBody);
+        return {
+          ok: false,
+          status: res.status,
+          error: errBody || `Resend returned HTTP ${res.status}.`,
+          provider: 'resend',
+        };
+      }
+      return { ok: true, status: res.status, provider: 'resend' };
     }
 
     if (webhookUrl) {
@@ -109,21 +178,72 @@ export async function sendEmailNotification(params: {
         body: JSON.stringify({ from, ...params }),
         signal: AbortSignal.timeout(5000),
       });
-      return res.ok;
+      if (!res.ok) {
+        const errBody = (await res.text().catch(() => '')).trim().slice(0, 240);
+        console.warn(`Email webhook failed (HTTP ${res.status}):`, errBody);
+        return {
+          ok: false,
+          status: res.status,
+          error: errBody || `Webhook returned HTTP ${res.status}.`,
+          provider: 'webhook',
+        };
+      }
+      return { ok: true, status: res.status, provider: 'webhook' };
     }
+
+    return {
+      ok: false,
+      status: 0,
+      error: 'No email provider configured (set RESEND_API_KEY or EMAIL_WEBHOOK_URL).',
+      provider: 'none',
+    };
   } catch (err) {
-    console.warn('Email dispatch failed:', err);
+    const msg = err instanceof Error ? err.message : 'Email request failed.';
+    console.warn('Email dispatch failed:', msg);
+    return {
+      ok: false,
+      status: 0,
+      error: msg,
+      provider: resendKey ? 'resend' : webhookUrl ? 'webhook' : 'none',
+    };
   }
-  return false;
+}
+
+export async function sendEmailNotification(params: {
+  to: string;
+  subject: string;
+  text: string;
+}): Promise<boolean> {
+  const result = await sendEmailNotificationDetailed(params);
+  return result.ok;
+}
+
+export interface PushDispatchSummary {
+  configured: boolean;
+  devicesFound: number;
+  sent: number;
+  failed: number;
+  pruned: number;
+  lastError?: string;
 }
 
 export async function pushNotifyUsers(
   userIds: string[],
   payload: { title: string; body: string; url?: string; tag?: string }
-): Promise<void> {
-  if (!isWebPushConfigured() || userIds.length === 0) return;
+): Promise<PushDispatchSummary> {
+  if (!isWebPushConfigured()) {
+    return { configured: false, devicesFound: 0, sent: 0, failed: 0, pruned: 0 };
+  }
+  if (userIds.length === 0) {
+    return { configured: true, devicesFound: 0, sent: 0, failed: 0, pruned: 0 };
+  }
 
   const keys = userIds.map((id) => `${PUSH_SUBS_PREFIX}${id}`);
+  let sent = 0;
+  let failed = 0;
+  let pruned = 0;
+  let lastError: string | undefined;
+
   try {
     const rows = await db.systemSetting.findMany({
       where: { key: { in: keys } },
@@ -145,6 +265,7 @@ export async function pushNotifyUsers(
       for (const sub of subs) {
         if (!sub?.endpoint || !isAllowedPushEndpoint(sub.endpoint)) {
           prunedKeys.add(row.key);
+          pruned += 1;
           continue;
         }
         tasks.push({ rowKey: row.key, sub });
@@ -159,12 +280,25 @@ export async function pushNotifyUsers(
       for (let j = 0; j < chunk.length; j++) {
         const { rowKey, sub } = chunk[j];
         const result = results[j];
-        if (
+        if (result.status === 'fulfilled' && result.value.ok) {
+          sent += 1;
+          aliveByKey.get(rowKey)?.push(sub);
+        } else if (
           result.status === 'fulfilled' &&
           (result.value.status === 404 || result.value.status === 410)
         ) {
           prunedKeys.add(rowKey);
+          pruned += 1;
         } else {
+          failed += 1;
+          const errMsg =
+            result.status === 'fulfilled'
+              ? result.value.error || `HTTP ${result.value.status}`
+              : result.reason instanceof Error
+                ? result.reason.message
+                : 'Push send error';
+          lastError = errMsg;
+          console.warn('Web Push send failed:', errMsg);
           aliveByKey.get(rowKey)?.push(sub);
         }
       }
@@ -180,8 +314,26 @@ export async function pushNotifyUsers(
         )
       );
     }
+
+    return {
+      configured: true,
+      devicesFound: tasks.length,
+      sent,
+      failed,
+      pruned,
+      lastError,
+    };
   } catch (err) {
-    console.warn('Web Push dispatch skipped:', err);
+    const msg = err instanceof Error ? err.message : 'Web Push dispatch skipped';
+    console.warn('Web Push dispatch skipped:', msg);
+    return {
+      configured: true,
+      devicesFound: 0,
+      sent,
+      failed,
+      pruned,
+      lastError: msg,
+    };
   }
 }
 

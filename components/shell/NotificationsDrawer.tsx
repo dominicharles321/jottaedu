@@ -55,17 +55,21 @@ export function NotificationsDrawer({
 }: NotificationsDrawerProps) {
   const [filter, setFilter] = useState<'all' | 'academic' | 'yard'>('all');
   const [pushState, setPushState] = useState<{
+    loaded: boolean;
     supported: boolean;
     configured: boolean;
     subscribed: boolean;
     publicKey: string | null;
+    permission: NotificationPermission | 'unknown';
     busy: boolean;
     note: string;
   }>({
+    loaded: false,
     supported: false,
     configured: false,
     subscribed: false,
     publicKey: null,
+    permission: 'unknown',
     busy: false,
     note: '',
   });
@@ -79,28 +83,57 @@ export function NotificationsDrawer({
       'Notification' in window;
 
     if (!supported) {
-      setPushState((prev) => ({ ...prev, supported: false }));
+      setPushState((prev) => ({ ...prev, loaded: true, supported: false }));
       return;
     }
 
     let active = true;
-    fetch('/api/notifications/subscribe', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: { configured?: boolean; publicKey?: string | null; subscribed?: boolean } | null
-        ) => {
-          if (!active || !data) return;
-          setPushState((prev) => ({
-            ...prev,
-            supported: true,
-            configured: Boolean(data.configured),
-            publicKey: data.publicKey ?? null,
-            subscribed: Boolean(data.subscribed),
-          }));
+    const syncState = async () => {
+      try {
+        let currentEndpoint = '';
+        try {
+          const existingReg = await navigator.serviceWorker.getRegistration('/sw.js');
+          const existingSub = existingReg ? await existingReg.pushManager.getSubscription() : null;
+          currentEndpoint = existingSub?.endpoint ?? '';
+        } catch {
+          // ignore registration check errors
         }
-      )
-      .catch(() => null);
+
+        const qs = currentEndpoint ? `?endpoint=${encodeURIComponent(currentEndpoint)}` : '';
+        const res = await fetch(`/api/notifications/subscribe${qs}`, { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as {
+          configured?: boolean;
+          pushConfigured?: boolean;
+          publicKey?: string | null;
+          subscribed?: boolean;
+        };
+        if (!active) return;
+        const permission = Notification.permission;
+        const configured = Boolean(data.configured ?? data.pushConfigured);
+        const subscribed = Boolean(data.subscribed && currentEndpoint);
+        setPushState((prev) => ({
+          ...prev,
+          loaded: true,
+          supported: true,
+          configured,
+          publicKey: data.publicKey ?? null,
+          subscribed,
+          permission,
+          note:
+            prev.note ||
+            (permission === 'denied'
+              ? 'Browser notifications are blocked in site settings.'
+              : ''),
+        }));
+      } catch {
+        if (active) {
+          setPushState((prev) => ({ ...prev, loaded: true, supported: true }));
+        }
+      }
+    };
+
+    void syncState();
 
     return () => {
       active = false;
@@ -114,6 +147,7 @@ export function NotificationsDrawer({
     setPushState((prev) => ({ ...prev, busy: true, note: '' }));
     try {
       const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
       const existing = await reg.pushManager.getSubscription();
 
       if (pushState.subscribed) {
@@ -142,6 +176,7 @@ export function NotificationsDrawer({
       if (permission !== 'granted') {
         setPushState((prev) => ({
           ...prev,
+          permission,
           busy: false,
           note: 'Browser blocked notifications. Enable notifications in site settings.',
         }));
@@ -158,7 +193,7 @@ export function NotificationsDrawer({
       const res = await fetch('/api/notifications/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription: subscription.toJSON() }),
+        body: JSON.stringify(subscription.toJSON()),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -167,6 +202,7 @@ export function NotificationsDrawer({
 
       setPushState((prev) => ({
         ...prev,
+        permission: 'granted',
         subscribed: true,
         busy: false,
         note: 'Push alerts enabled for DMs, exam pins & transfers.',
@@ -258,7 +294,7 @@ export function NotificationsDrawer({
           })}
         </div>
 
-        {pushState.supported && pushState.configured && (
+        {pushState.supported && pushState.configured ? (
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-4 py-2">
             <div className="min-w-0">
               <p className="text-[11px] font-bold text-[var(--text-primary)]">
@@ -286,6 +322,15 @@ export function NotificationsDrawer({
               {pushState.subscribed ? 'Turn off' : 'Enable'}
             </button>
           </div>
+        ) : (
+          pushState.loaded &&
+          pushState.supported && (
+            <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-4 py-2">
+              <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                Browser push alerts are not enabled on this server yet.
+              </p>
+            </div>
+          )
         )}
 
         {/* Notification list */}

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminAuth';
 import { getConfiguredGeminiKeyNames } from '@/lib/ai/aiService';
 import { getAiQuotaSnapshot } from '@/lib/ai/quotaTracker';
+import { getDeliveryDiagnostics, PUSH_SUBS_PREFIX } from '@/lib/notify';
 import { db } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +32,7 @@ export async function GET() {
       paymentsTotal,
       paidUsers,
       aiQuota,
+      pushSubRows,
     ] = await Promise.all([
       db.user.count(),
       db.profile.count(),
@@ -57,7 +59,24 @@ export async function GET() {
       db.payment.count(),
       db.payment.groupBy({ by: ['userId'], where: { status: 'PAID' } }),
       getAiQuotaSnapshot({ configuredGeminiKeys, groqConfigured }),
+      db.systemSetting
+        .findMany({
+          where: { key: { startsWith: PUSH_SUBS_PREFIX } },
+          select: { key: true, value: true },
+        })
+        .catch(() => []),
     ]);
+
+    const notifDiagnostics = getDeliveryDiagnostics();
+    let pushSubscribedUsers = 0;
+    let pushSubscribedDevices = 0;
+    for (const row of pushSubRows) {
+      const subs = (row.value as { subs?: unknown } | null)?.subs;
+      if (Array.isArray(subs) && subs.length > 0) {
+        pushSubscribedUsers += 1;
+        pushSubscribedDevices += subs.length;
+      }
+    }
 
     const usageByTag = Object.fromEntries(
       usage.map((entry) => [entry.actionTag, entry._sum.count ?? 0])
@@ -79,6 +98,11 @@ export async function GET() {
         simplifyCacheCount,
       },
       aiQuota,
+      notifications: {
+        ...notifDiagnostics,
+        subscribedUsers: pushSubscribedUsers,
+        subscribedDevices: pushSubscribedDevices,
+      },
       topSchools: topSchools.map(({ _count, ...school }) => ({
         ...school,
         profileCount: _count.profiles,

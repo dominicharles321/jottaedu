@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { notifyClassmateDm } from '@/lib/notify';
+import { awaitNotificationSafely, notifyClassmateDm } from '@/lib/notify';
 import { uploadObjectBytes } from '@/lib/objectStorage';
 import { checkAndRecordRateLimit } from '@/lib/security';
 import {
@@ -205,12 +205,15 @@ export async function POST(
 
     if (member.conversation.type === 'DM' && member.conversation.members.length > 0) {
       const senderName = member.user?.profile?.nickname || 'Classmate';
-      void notifyClassmateDm({
-        recipientUserIds: member.conversation.members.map((m) => m.userId),
-        senderName,
-        preview: `Voice note (${seconds}s)`,
-        conversationId,
-      });
+      await awaitNotificationSafely(
+        notifyClassmateDm({
+          recipientUserIds: member.conversation.members.map((m) => m.userId),
+          senderName,
+          preview: `Voice note (${seconds}s)`,
+          conversationId,
+        }),
+        2500
+      );
     }
 
     const createdIso = created.createdAt.toISOString();
