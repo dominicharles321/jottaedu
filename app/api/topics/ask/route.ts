@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import Groq from 'groq-sdk';
 import { authOptions } from '@/lib/auth';
 import { AiServiceError, generateAiAnswer } from '@/lib/ai/aiService';
+import { recordAiCallOutcome } from '@/lib/ai/quotaTracker';
 import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const maxDuration = 45;
@@ -126,9 +127,17 @@ Rules:
         });
         const reply = completion.choices[0]?.message?.content?.trim() ?? '';
         if (reply) {
+          recordAiCallOutcome({ keyName: 'GROQ_API_KEY', feature: 'study_ai', outcome: 'ok' });
           return NextResponse.json({ reply, provider: 'GROQ' });
         }
       } catch (groqErr) {
+        const msg = groqErr instanceof Error ? groqErr.message : String(groqErr);
+        const isQuota = /\b429\b|rate.?limit|quota/i.test(msg);
+        recordAiCallOutcome({
+          keyName: 'GROQ_API_KEY',
+          feature: 'study_ai',
+          outcome: isQuota ? 'quota' : 'error',
+        });
         console.warn('Ask Jotta Groq call failed; falling back to Gemini:', groqErr);
       }
     }
@@ -137,6 +146,7 @@ Rules:
       systemInstruction,
       thinkingLevel: 'low',
       timeoutMs: 7_500,
+      feature: 'study_ai',
     });
     return NextResponse.json({ reply, provider: 'GEMINI' });
   } catch (error) {

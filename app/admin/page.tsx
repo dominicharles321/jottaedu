@@ -74,6 +74,28 @@ interface Insights {
     coachCacheCount: number;
     simplifyCacheCount: number;
   };
+  aiQuota?: {
+    dayKey: string;
+    totalRequests: number;
+    totalQuotaHits: number;
+    totalAuthErrors: number;
+    configuredGeminiKeys: string[];
+    groqConfigured: boolean;
+    keys: Array<{
+      name: string;
+      requests: number;
+      quotaHits: number;
+      authErrors: number;
+      cooldownSecondsRemaining: number;
+      cooldownReason: 'quota' | 'auth' | null;
+    }>;
+    features: Array<{
+      feature: string;
+      requests: number;
+      quotaHits: number;
+    }>;
+    updatedAt: string | null;
+  };
   topSchools: Array<{
     id: string;
     shortName: string;
@@ -638,6 +660,101 @@ export default function AdminPage() {
                 ))}
               </div>
             </section>
+
+            {insights.aiQuota && (
+              <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Shield className={`h-5 w-5 ${palette.accent}`} aria-hidden="true" />
+                    <div>
+                      <h2 className="font-heading text-base font-bold">API keys & quota health</h2>
+                      <p className={`text-[11px] ${palette.secondary}`}>
+                        Today ({insights.aiQuota.dayKey}) · {insights.aiQuota.configuredGeminiKeys.length}/3 Gemini keys
+                        {insights.aiQuota.groqConfigured ? ' · Groq connected' : ' · No Groq key'}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                      insights.aiQuota.totalQuotaHits > 0
+                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {insights.aiQuota.totalQuotaHits} limit hits
+                  </span>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <div className={`rounded-xl px-3 py-2 ${palette.control}`}>
+                    <p className={`text-[10px] ${palette.secondary}`}>AI calls</p>
+                    <p className="mt-0.5 font-heading text-base font-bold tabular-nums">
+                      {insights.aiQuota.totalRequests.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className={`rounded-xl px-3 py-2 ${palette.control}`}>
+                    <p className={`text-[10px] ${palette.secondary}`}>429 hits</p>
+                    <p className="mt-0.5 font-heading text-base font-bold tabular-nums">
+                      {insights.aiQuota.totalQuotaHits.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className={`rounded-xl px-3 py-2 ${palette.control}`}>
+                    <p className={`text-[10px] ${palette.secondary}`}>Auth errors</p>
+                    <p className="mt-0.5 font-heading text-base font-bold tabular-nums">
+                      {insights.aiQuota.totalAuthErrors.toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+
+                {insights.aiQuota.keys.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    {insights.aiQuota.keys.map((entry) => (
+                      <div
+                        key={entry.name}
+                        className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs ${palette.control}`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-mono text-[11px] font-semibold">{entry.name}</p>
+                          <p className={`text-[10px] tabular-nums ${palette.secondary}`}>
+                            {entry.requests} calls · {entry.quotaHits} limit hits
+                            {entry.authErrors > 0 ? ` · ${entry.authErrors} auth errors` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            entry.cooldownSecondsRemaining > 0
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                              : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          {entry.cooldownSecondsRemaining > 0
+                            ? `Cooldown ${entry.cooldownSecondsRemaining}s`
+                            : 'Healthy'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className={`mt-3 text-xs ${palette.secondary}`}>
+                    No AI keys detected yet on this server.
+                  </p>
+                )}
+
+                {insights.aiQuota.features.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {insights.aiQuota.features.map((f) => (
+                      <span
+                        key={f.feature}
+                        className={`rounded-full px-2.5 py-1 text-[10px] font-semibold tabular-nums ${palette.control}`}
+                      >
+                        {f.feature.replace('_', ' ')}: {f.requests}
+                        {f.quotaHits > 0 ? ` (${f.quotaHits} 429)` : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
 
             <section className={`rounded-2xl border p-4 ${palette.surface}`}>
               <h2 className="flex items-center gap-2 font-heading text-base font-bold">

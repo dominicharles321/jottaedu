@@ -307,9 +307,7 @@ export function HomeFeed({
     return (
       <article
         key={msg.id}
-        className={`jotta-feed-item flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4 ${
-          isPending ? 'opacity-85' : ''
-        }`}
+        className="jotta-feed-item flex gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-4"
       >
         {/* Left Avatar + Vertical Thread Line */}
         <div className="flex w-[44px] shrink-0 flex-col items-center">
@@ -357,7 +355,7 @@ export function HomeFeed({
               />
             )}
             <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
-              @{msg.nickname.toLowerCase()} · {isPending ? 'Sending…' : msg.time}
+              @{msg.nickname.toLowerCase()} · {msg.time}
             </span>
           </div>
 

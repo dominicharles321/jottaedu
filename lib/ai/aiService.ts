@@ -1,4 +1,10 @@
 import { GoogleGenAI, type Interactions } from '@google/genai';
+import {
+  type AiFeatureTag,
+  type AiKeyCandidate,
+  pickOrderedGeminiKeys,
+  recordAiCallOutcome,
+} from '@/lib/ai/quotaTracker';
 
 const GEMINI_MODEL = 'gemini-helium';
 const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGE_?ME|ENTER_|INSERT_|XXX)/i;
@@ -13,6 +19,7 @@ export interface GenerateAiOptions {
   thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
   responseFormat?: Interactions.TextResponseFormat;
   timeoutMs?: number;
+  feature?: AiFeatureTag;
 }
 
 export type AiServiceErrorCode =
@@ -34,12 +41,7 @@ export class AiServiceError extends Error {
   }
 }
 
-interface KeyCandidate {
-  name: string;
-  value: string;
-}
-
-function getConfiguredKeys(): KeyCandidate[] {
+function getConfiguredKeys(): AiKeyCandidate[] {
   const candidates: Array<{ name: string; raw: string | undefined }> = [
     { name: 'GEMINI_API_KEY', raw: process.env.GEMINI_API_KEY },
     { name: 'GEMINI_API_KEY_2', raw: process.env.GEMINI_API_KEY_2 },
@@ -47,7 +49,7 @@ function getConfiguredKeys(): KeyCandidate[] {
   ];
 
   const seen = new Set<string>();
-  const valid: KeyCandidate[] = [];
+  const valid: AiKeyCandidate[] = [];
   for (const { name, raw } of candidates) {
     const trimmed = raw?.trim();
     if (!trimmed || trimmed.length < 16 || PLACEHOLDER_KEY_RE.test(trimmed)) continue;
@@ -56,6 +58,10 @@ function getConfiguredKeys(): KeyCandidate[] {
     valid.push({ name, value: trimmed });
   }
   return valid;
+}
+
+export function getConfiguredGeminiKeyNames(): string[] {
+  return getConfiguredKeys().map((k) => k.name);
 }
 
 export function isGeminiConfigured(): boolean {
@@ -119,14 +125,16 @@ export async function generateAiAnswer(
   image?: AiImage,
   options?: GenerateAiOptions
 ): Promise<string> {
-  const keys = getConfiguredKeys();
-  if (!keys.length) {
+  const rawKeys = getConfiguredKeys();
+  if (!rawKeys.length) {
     throw new AiServiceError(
       'MISSING_KEY',
       'GEMINI_API_KEY is not configured on this server. Add a valid key in your host environment variables (Vercel or Settings > Secrets) and redeploy.',
       503
     );
   }
+  const keys = pickOrderedGeminiKeys(rawKeys);
+  const feature: AiFeatureTag = options?.feature ?? (image ? 'coach' : 'other');
 
   const normalizedMime =
     image?.mimeType?.toLowerCase() === 'image/jpg'
@@ -201,6 +209,7 @@ export async function generateAiAnswer(
           502
         );
       }
+      recordAiCallOutcome({ keyName: name, feature, outcome: 'ok' });
       return text;
     } catch (error) {
       if (error instanceof AiServiceError) throw error;
@@ -208,17 +217,20 @@ export async function generateAiAnswer(
 
       if (isQuotaError(error)) {
         sawQuota = true;
-        console.warn(`Gemini key ${name} hit quota/rate limit; trying next configured key.`);
+        recordAiCallOutcome({ keyName: name, feature, outcome: 'quota' });
+        console.warn(`Gemini key ${name} hit quota/rate limit; cooling down and trying next configured key.`);
         continue;
       }
       if (isAuthError(error)) {
         sawAuth = true;
         rejectedNames.push(name);
-        console.warn(`Gemini key ${name} was rejected; trying next configured key.`);
+        recordAiCallOutcome({ keyName: name, feature, outcome: 'auth' });
+        console.warn(`Gemini key ${name} was rejected; cooling down and trying next configured key.`);
         continue;
       }
 
       const status = getErrorStatus(error);
+      recordAiCallOutcome({ keyName: name, feature, outcome: 'error' });
       console.error(`Gemini key ${name} failed (status=${status ?? 'unknown'}):`, extractErrorDetails(error).slice(0, 300));
       // Try remaining keys on transient 5xx / network errors too.
       if (status === null || status >= 500) {
@@ -275,14 +287,15 @@ export async function generateTtsAudio(
   text: string,
   options?: GenerateTtsOptions
 ): Promise<TtsAudioResult> {
-  const keys = getConfiguredKeys();
-  if (!keys.length) {
+  const rawKeys = getConfiguredKeys();
+  if (!rawKeys.length) {
     throw new AiServiceError(
       'MISSING_KEY',
       'GEMINI_API_KEY is not configured on this server.',
       503
     );
   }
+  const keys = pickOrderedGeminiKeys(rawKeys);
 
   const model = options?.model ?? 'gemini-3.8-flash-lite-tts';
   const voice = options?.voice?.trim() || 'Kore';
@@ -342,6 +355,7 @@ export async function generateTtsAudio(
           502
         );
       }
+      recordAiCallOutcome({ keyName: name, feature: 'tts', outcome: 'ok' });
       return {
         audioBase64,
         mimeType: outputAudio?.mime_type || 'audio/wav',
@@ -352,16 +366,19 @@ export async function generateTtsAudio(
 
       if (isQuotaError(error)) {
         sawQuota = true;
-        console.warn(`Gemini TTS key ${name} hit quota; trying next key.`);
+        recordAiCallOutcome({ keyName: name, feature: 'tts', outcome: 'quota' });
+        console.warn(`Gemini TTS key ${name} hit quota; cooling down and trying next key.`);
         continue;
       }
       if (isAuthError(error)) {
         sawAuth = true;
-        console.warn(`Gemini TTS key ${name} was rejected; trying next key.`);
+        recordAiCallOutcome({ keyName: name, feature: 'tts', outcome: 'auth' });
+        console.warn(`Gemini TTS key ${name} was rejected; cooling down and trying next key.`);
         continue;
       }
 
       const status = getErrorStatus(error);
+      recordAiCallOutcome({ keyName: name, feature: 'tts', outcome: 'error' });
       console.error(
         `Gemini TTS key ${name} failed (status=${status ?? 'unknown'}):`,
         extractErrorDetails(error).slice(0, 300)

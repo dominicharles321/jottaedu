@@ -1792,9 +1792,9 @@ export function YardTab({
   // - DMs: Orbit Ring on latest read outgoing msg + dashed ring on latest unread outgoing msg
   // - Groups: Mini glowing initial bead placed on the furthest message each member has read
   const { dmLastReadId, dmLastUnreadId, latestOutgoingId, groupReadersByMsgId } = useMemo(() => {
-    const outgoing = threadMessages.filter((m) => m.sender === 'me' && !m.pending);
+    const outgoing = threadMessages.filter((m) => m.sender === 'me');
     const latestOut = outgoing.at(-1)?.id ?? null;
-    const latestRead = [...outgoing].reverse().find((m) => m.read)?.id ?? null;
+    const latestRead = [...outgoing].reverse().find((m) => !m.pending && m.read)?.id ?? null;
     const latestUnread = latestOut && latestOut !== latestRead ? latestOut : null;
 
     const byMsg = new Map<string, Array<{ nickname: string; initial: string }>>();
@@ -2397,7 +2397,7 @@ export function YardTab({
                         isMe
                           ? 'jotta-btn-cyan rounded-[20px] rounded-tr-[6px]'
                           : 'jotta-sheen-surface rounded-[20px] rounded-tl-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                      } ${bubble.pending ? 'opacity-75' : ''} ${
+                      } ${
                         isHighlighted ? 'jotta-reply-flash rounded-[20px]' : ''
                       }`}
                     >
@@ -2451,13 +2451,11 @@ export function YardTab({
                         <button
                           type="button"
                           onClick={() => {
-                            if (!bubble.pending && bubble.imageUrl) {
+                            if (bubble.imageUrl) {
                               setLightboxUrl(bubble.imageUrl);
                             }
                           }}
-                          className={`block overflow-hidden rounded-xl border border-white/15 ${
-                            bubble.pending ? 'cursor-default opacity-90' : ''
-                          }`}
+                          className="block overflow-hidden rounded-xl border border-white/15"
                         >
                           <img
                             src={bubble.imageUrl}
@@ -2478,12 +2476,12 @@ export function YardTab({
                         }`}
                       >
                         {bubble.edited && <span className="italic opacity-80">edited</span>}
-                        <span>{bubble.pending ? 'Sending…' : bubble.time}</span>
+                        <span>{bubble.time}</span>
                       </div>
                     </div>
 
                     {/* Signature Jotta read receipt OUTSIDE the bottom-right bubble edge */}
-                    {activeThread.kind === 'dm' && isMe && !bubble.pending && (
+                    {activeThread.kind === 'dm' && isMe && (
                       <>
                         {bubble.id === dmLastReadId && (
                           <span
@@ -3601,9 +3599,7 @@ export function YardTab({
               return (
               <article
                 key={post.id}
-                className={`rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 ${
-                  isPendingPost ? 'opacity-85' : ''
-                }`}
+                className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
               >
                 <div className="flex items-start justify-between gap-2">
                   <button
@@ -3639,7 +3635,7 @@ export function YardTab({
                         @{post.nickname}
                       </p>
                       <p className="text-[11px] tabular-nums text-[var(--text-secondary)]">
-                        {post.school} · {post.level} · {isPendingPost ? 'Sending…' : post.time}
+                        {post.school} · {post.level} · {post.time}
                       </p>
                     </div>
                   </button>

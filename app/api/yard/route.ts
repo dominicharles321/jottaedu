@@ -371,16 +371,20 @@ export async function POST(req: Request) {
       );
     }
 
-    const profile = await db.profile.findUnique({
-      where: { userId },
-      select: {
-        userId: true,
-        nickname: true,
-        level: true,
-        isFoundingMember: true,
-        school: { select: { shortName: true } },
-      },
-    });
+    const [profile, rate, body] = await Promise.all([
+      db.profile.findUnique({
+        where: { userId },
+        select: {
+          userId: true,
+          nickname: true,
+          level: true,
+          isFoundingMember: true,
+          school: { select: { shortName: true } },
+        },
+      }),
+      checkAndRecordRateLimit(userId, 'yard_post', 10, 60_000),
+      req.json().catch(() => null) as Promise<unknown>,
+    ]);
     if (!profile) {
       return NextResponse.json(
         { error: 'Complete your student profile before posting.' },
@@ -388,7 +392,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const rate = await checkAndRecordRateLimit(userId, 'yard_post', 10, 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: 'You are posting too fast. Please wait a minute before posting again.' },
@@ -396,7 +399,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const body: unknown = await req.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Invalid message.' }, { status: 400 });
     }
@@ -524,7 +526,10 @@ export async function POST(req: Request) {
       createdAt: Date;
     };
 
-    const caps = await getSchemaCapabilities();
+    const [caps, authorAvatarUrl] = await Promise.all([
+      getSchemaCapabilities(),
+      readAvatarUrl(profile.userId),
+    ]);
     if (!caps.hasYardMediaColumns && !verifiedImageUrl) {
       const id = randomUUID();
       const createdAt = new Date();
@@ -656,7 +661,6 @@ export async function POST(req: Request) {
       savedPoll = serializePollForViewer(storedPoll, profile.userId);
     }
 
-    const authorAvatarUrl = await readAvatarUrl(profile.userId);
     return NextResponse.json(
       {
         message: {

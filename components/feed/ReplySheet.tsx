@@ -220,7 +220,7 @@ export function ReplySheet({
               message.replies.map((reply) => (
                 <article
                   key={reply.id}
-                  className={`flex gap-3 py-3.5 ${reply.pending ? 'opacity-85' : ''}`}
+                  className="flex gap-3 py-3.5"
                 >
                   <button
                     type="button"
@@ -273,7 +273,7 @@ export function ReplySheet({
                         </span>
                       </div>
                       <span className="shrink-0 text-xs text-[var(--text-muted)]">
-                        {reply.pending ? 'Sending…' : reply.time}
+                        {reply.time}
                       </span>
                     </div>
                     <p className="mt-1 break-words text-sm leading-relaxed text-[var(--text-primary)]">

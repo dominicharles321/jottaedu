@@ -353,7 +353,29 @@ export async function POST(
       return NextResponse.json({ error: 'Invalid conversation ID.' }, { status: 400 });
     }
 
-    const rate = await checkAndRecordRateLimit(userId, 'yard_chat_send', 30, 60_000);
+    const [rate, member, parsedBody] = await Promise.all([
+      checkAndRecordRateLimit(userId, 'yard_chat_send', 30, 60_000),
+      db.conversationMember.findUnique({
+        where: { conversationId_userId: { conversationId, userId } },
+        select: {
+          id: true,
+          user: { select: { profile: { select: { nickname: true } } } },
+          conversation: {
+            select: {
+              id: true,
+              type: true,
+              isActive: true,
+              members: {
+                where: { userId: { not: userId } },
+                select: { userId: true, lastReadAt: true },
+              },
+            },
+          },
+        },
+      }),
+      request.json().catch(() => null),
+    ]);
+
     if (!rate.allowed) {
       return NextResponse.json(
         { error: 'Sending too fast — wait a moment and try again.' },
@@ -361,75 +383,14 @@ export async function POST(
       );
     }
 
-    const member = await db.conversationMember.findUnique({
-      where: { conversationId_userId: { conversationId, userId } },
-      select: {
-        id: true,
-        user: { select: { profile: { select: { nickname: true } } } },
-        conversation: {
-          select: {
-            id: true,
-            type: true,
-            isActive: true,
-            members: {
-              where: { userId: { not: userId } },
-              select: { userId: true, lastReadAt: true },
-            },
-          },
-        },
-      },
-    });
     if (!member || !member.conversation.isActive) {
       return NextResponse.json({ error: 'You cannot post in this conversation.' }, { status: 403 });
     }
 
-    if (member.conversation.type === 'DM' && member.conversation.members[0]) {
-      const peerId = member.conversation.members[0].userId;
-      const [blocked, dmState] = await Promise.all([
-        db.userBlock.findFirst({
-          where: {
-            OR: [
-              { blockerId: userId, blockedId: peerId },
-              { blockerId: peerId, blockedId: userId },
-            ],
-          },
-          select: { id: true },
-        }),
-        readDmState(conversationId),
-      ]);
-      if (blocked) {
-        return NextResponse.json({ error: 'You cannot message this student.' }, { status: 403 });
-      }
-      const myMsgCount =
-        dmState?.status === 'PENDING'
-          ? await db.chatMessage.count({
-              where: { conversationId, senderId: userId, isDeleted: false },
-            })
-          : 0;
-      const sendCheck = canSendInDmState({
-        state: dmState,
-        senderId: userId,
-        senderMessageCount: myMsgCount,
-        kind: 'text',
-      });
-      if (!sendCheck.allowed) {
-        return NextResponse.json(
-          { error: sendCheck.reason || 'Cannot send message right now.' },
-          { status: 403 }
-        );
-      }
-    }
-
-    let body: Record<string, unknown>;
-    try {
-      const parsed: unknown = await request.json();
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('bad body');
-      }
-      body = parsed as Record<string, unknown>;
-    } catch {
+    if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
       return NextResponse.json({ error: 'Invalid message body.' }, { status: 400 });
     }
+    const body = parsedBody as Record<string, unknown>;
 
     const rawContent = typeof body.content === 'string' ? body.content : '';
     const content = sanitizePlainText(rawContent, 1500);
@@ -457,33 +418,76 @@ export async function POST(
     const rawClientId =
       typeof body.clientMessageId === 'string' ? body.clientMessageId.trim().slice(0, 64) : '';
     const clientMessageId = rawClientId || null;
-
-    if (clientMessageId) {
-      const existing = await db.chatMessage.findUnique({
-        where: {
-          conversationId_clientMessageId: { conversationId, clientMessageId },
-        },
-        select: MESSAGE_SELECT,
-      });
-      if (existing) {
-        return NextResponse.json({
-          message: serializeMessage(existing, userId, null, new Set()),
-        });
-      }
-    }
-
     const rawReplyToId =
       typeof body.replyToId === 'string' ? body.replyToId.trim().slice(0, 64) : '';
-    let verifiedReplyToId: string | null = null;
-    if (rawReplyToId) {
-      const target = await db.chatMessage.findUnique({
-        where: { id: rawReplyToId },
-        select: { id: true, conversationId: true, isDeleted: true },
+
+    // Run DM safety checks, dedup check, and reply target verification in parallel.
+    const isDmWithPeer = member.conversation.type === 'DM' && Boolean(member.conversation.members[0]);
+    const peerId = isDmWithPeer ? member.conversation.members[0].userId : null;
+
+    const [blocked, dmState, existingByClientId, replyTarget] = await Promise.all([
+      peerId
+        ? db.userBlock.findFirst({
+            where: {
+              OR: [
+                { blockerId: userId, blockedId: peerId },
+                { blockerId: peerId, blockedId: userId },
+              ],
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      isDmWithPeer ? readDmState(conversationId) : Promise.resolve(null),
+      clientMessageId
+        ? db.chatMessage.findUnique({
+            where: {
+              conversationId_clientMessageId: { conversationId, clientMessageId },
+            },
+            select: MESSAGE_SELECT,
+          })
+        : Promise.resolve(null),
+      rawReplyToId
+        ? db.chatMessage.findUnique({
+            where: { id: rawReplyToId },
+            select: { id: true, conversationId: true, isDeleted: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (isDmWithPeer) {
+      if (blocked) {
+        return NextResponse.json({ error: 'You cannot message this student.' }, { status: 403 });
+      }
+      const myMsgCount =
+        dmState?.status === 'PENDING'
+          ? await db.chatMessage.count({
+              where: { conversationId, senderId: userId, isDeleted: false },
+            })
+          : 0;
+      const sendCheck = canSendInDmState({
+        state: dmState,
+        senderId: userId,
+        senderMessageCount: myMsgCount,
+        kind: 'text',
       });
-      if (target && target.conversationId === conversationId && !target.isDeleted) {
-        verifiedReplyToId = target.id;
+      if (!sendCheck.allowed) {
+        return NextResponse.json(
+          { error: sendCheck.reason || 'Cannot send message right now.' },
+          { status: 403 }
+        );
       }
     }
+
+    if (existingByClientId) {
+      return NextResponse.json({
+        message: serializeMessage(existingByClientId, userId, null, new Set()),
+      });
+    }
+
+    const verifiedReplyToId =
+      replyTarget && replyTarget.conversationId === conversationId && !replyTarget.isDeleted
+        ? replyTarget.id
+        : null;
 
     const created = await db.chatMessage.create({
       data: {

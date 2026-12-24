@@ -74,6 +74,12 @@ import {
   mapAdminCourseError,
 } from './admin/courseErrors';
 import { isMissingCourseDepartmentError } from './admin/createCourseCompat';
+import {
+  createEmptyDailyStats,
+  mergeQuotaStats,
+  orderKeysWithCooldown,
+  type KeyCooldownState,
+} from './ai/quotaTracker';
 import { collectYardAuthorRefs } from './yard/authorAvatars';
 import { db } from './db';
 
@@ -838,6 +844,68 @@ test('collectYardAuthorRefs gathers top-level, reply, and nested reply authors',
     { userId: null, nickname: 'Ada' },
     { userId: 'u3', nickname: 'Musa' },
   ]);
+});
+
+test('quotaTracker rotates keys round-robin, skips cooled-down keys, and merges daily stats accurately', () => {
+  const keys = [
+    { name: 'GEMINI_API_KEY', value: 'k1' },
+    { name: 'GEMINI_API_KEY_2', value: 'k2' },
+    { name: 'GEMINI_API_KEY_3', value: 'k3' },
+  ];
+  const emptyCooldowns = new Map<string, KeyCooldownState>();
+
+  // Round-robin rotation starts at offset
+  assert.deepEqual(
+    orderKeysWithCooldown(keys, 0, emptyCooldowns, 1000).map((k) => k.name),
+    ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3']
+  );
+  assert.deepEqual(
+    orderKeysWithCooldown(keys, 1, emptyCooldowns, 1000).map((k) => k.name),
+    ['GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY']
+  );
+
+  // Cooled-down key moves behind healthy keys
+  const cooldowns = new Map<string, KeyCooldownState>([
+    ['GEMINI_API_KEY', { untilMs: 60_000, reason: 'quota' }],
+  ]);
+  assert.deepEqual(
+    orderKeysWithCooldown(keys, 0, cooldowns, 5_000).map((k) => k.name),
+    ['GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY']
+  );
+
+  // When all keys are in cooldown, soonest-expiring key goes first
+  const allCooling = new Map<string, KeyCooldownState>([
+    ['GEMINI_API_KEY', { untilMs: 90_000, reason: 'quota' }],
+    ['GEMINI_API_KEY_2', { untilMs: 30_000, reason: 'quota' }],
+    ['GEMINI_API_KEY_3', { untilMs: 60_000, reason: 'quota' }],
+  ]);
+  assert.deepEqual(
+    orderKeysWithCooldown(keys, 0, allCooling, 5_000).map((k) => k.name),
+    ['GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY']
+  );
+
+  // Daily stat merge sums key and feature buckets cleanly
+  const base = createEmptyDailyStats('2026-12-24');
+  base.totalRequests = 5;
+  base.totalQuotaHits = 1;
+  base.byKey.GEMINI_API_KEY = { requests: 5, quotaHits: 1, authErrors: 0 };
+  base.byFeature.vision_mod = { requests: 3, quotaHits: 1 };
+
+  const delta = createEmptyDailyStats('2026-12-24');
+  delta.totalRequests = 4;
+  delta.totalQuotaHits = 2;
+  delta.byKey.GEMINI_API_KEY = { requests: 2, quotaHits: 1, authErrors: 0 };
+  delta.byKey.GEMINI_API_KEY_2 = { requests: 2, quotaHits: 1, authErrors: 0 };
+  delta.byFeature.vision_mod = { requests: 2, quotaHits: 1 };
+  delta.byFeature.profile_photo = { requests: 2, quotaHits: 1 };
+
+  const merged = mergeQuotaStats(base, delta);
+  assert.equal(merged.totalRequests, 9);
+  assert.equal(merged.totalQuotaHits, 3);
+  assert.deepEqual(merged.byKey.GEMINI_API_KEY, { requests: 7, quotaHits: 2, authErrors: 0 });
+  assert.deepEqual(merged.byKey.GEMINI_API_KEY_2, { requests: 2, quotaHits: 1, authErrors: 0 });
+  assert.deepEqual(merged.byFeature.vision_mod, { requests: 5, quotaHits: 2 });
+  assert.deepEqual(merged.byFeature.profile_photo, { requests: 2, quotaHits: 1 });
 });
 
 

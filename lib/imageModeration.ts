@@ -1,4 +1,4 @@
-import { generateAiAnswer } from '@/lib/ai/aiService';
+import { generateAiAnswer, isGeminiConfigured } from '@/lib/ai/aiService';
 
 export interface ImageModerationVerdict {
   allowed: boolean;
@@ -68,7 +68,7 @@ export async function checkImageForBannedContactInfo(params: {
   base64: string;
   mimeType: string;
 }): Promise<ImageModerationVerdict> {
-  if (!process.env.GEMINI_API_KEY?.trim()) {
+  if (!isGeminiConfigured()) {
     return { allowed: true };
   }
 
@@ -82,6 +82,7 @@ export async function checkImageForBannedContactInfo(params: {
       {
         timeoutMs: 7000,
         thinkingLevel: 'minimal',
+        feature: 'vision_mod',
       }
     );
 
@@ -165,7 +166,7 @@ export async function checkProfilePhotoSafety(params: {
   base64: string;
   mimeType: string;
 }): Promise<ImageModerationVerdict & { serviceUnavailable?: boolean }> {
-  if (!process.env.GEMINI_API_KEY?.trim()) {
+  if (!isGeminiConfigured()) {
     return { allowed: true };
   }
 
@@ -179,6 +180,7 @@ export async function checkProfilePhotoSafety(params: {
       {
         timeoutMs: 9000,
         thinkingLevel: 'minimal',
+        feature: 'profile_photo',
       }
     );
 

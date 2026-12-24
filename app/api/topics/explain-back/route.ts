@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import Groq from 'groq-sdk';
 import { authOptions } from '@/lib/auth';
 import { AiServiceError, generateAiAnswer } from '@/lib/ai/aiService';
+import { recordAiCallOutcome } from '@/lib/ai/quotaTracker';
 import { checkAndRecordRateLimit } from '@/lib/security';
 
 export const maxDuration = 45;
@@ -126,9 +127,17 @@ No markdown fences, no emoji.`;
         });
         const raw = completion.choices[0]?.message?.content ?? '';
         if (raw.trim()) {
+          recordAiCallOutcome({ keyName: 'GROQ_API_KEY', feature: 'study_ai', outcome: 'ok' });
           return NextResponse.json({ ...parseFeedback(raw), provider: 'GROQ' });
         }
       } catch (groqErr) {
+        const msg = groqErr instanceof Error ? groqErr.message : String(groqErr);
+        const isQuota = /\b429\b|rate.?limit|quota/i.test(msg);
+        recordAiCallOutcome({
+          keyName: 'GROQ_API_KEY',
+          feature: 'study_ai',
+          outcome: isQuota ? 'quota' : 'error',
+        });
         console.warn('Explain It Back Groq failed; falling back to Gemini:', groqErr);
       }
     }
@@ -136,6 +145,7 @@ No markdown fences, no emoji.`;
     const raw = await generateAiAnswer(aiPrompt, undefined, {
       thinkingLevel: 'low',
       timeoutMs: 7_500,
+      feature: 'study_ai',
       responseFormat: {
         type: 'text',
         mime_type: 'application/json',

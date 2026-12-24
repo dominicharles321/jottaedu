@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminAuth';
+import { getConfiguredGeminiKeyNames } from '@/lib/ai/aiService';
+import { getAiQuotaSnapshot } from '@/lib/ai/quotaTracker';
 import { db } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +14,8 @@ export async function GET() {
 
   try {
     const now = new Date();
+    const configuredGeminiKeys = getConfiguredGeminiKeyNames();
+    const groqConfigured = Boolean(process.env.GROQ_API_KEY?.trim());
     const [
       totalUsers,
       onboardedUsers,
@@ -26,6 +30,7 @@ export async function GET() {
       topSchools,
       paymentsTotal,
       paidUsers,
+      aiQuota,
     ] = await Promise.all([
       db.user.count(),
       db.profile.count(),
@@ -51,6 +56,7 @@ export async function GET() {
       }),
       db.payment.count(),
       db.payment.groupBy({ by: ['userId'], where: { status: 'PAID' } }),
+      getAiQuotaSnapshot({ configuredGeminiKeys, groqConfigured }),
     ]);
 
     const usageByTag = Object.fromEntries(
@@ -72,6 +78,7 @@ export async function GET() {
         coachCacheCount,
         simplifyCacheCount,
       },
+      aiQuota,
       topSchools: topSchools.map(({ _count, ...school }) => ({
         ...school,
         profileCount: _count.profiles,
