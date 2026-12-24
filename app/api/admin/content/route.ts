@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import { AcademicLevel, ContentStatus, Prisma, SubjectType } from '@prisma/client';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
+import { mapAdminCourseError } from '@/lib/admin/courseErrors';
 import { db } from '@/lib/db';
-import { getSchemaCapabilities } from '@/lib/schemaReady';
+import { isMissingSchemaError } from '@/lib/security';
+import { getSchemaCapabilities, invalidateSchemaCapabilitiesCache } from '@/lib/schemaReady';
 
 export const dynamic = 'force-dynamic';
 
@@ -122,13 +124,14 @@ export async function POST(request: Request) {
   if (!isRecord(input)) return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
 
   if (input.type === 'COURSE') {
-    const code = optionalString(input.code, 40);
+    const code = optionalString(input.code, 40)?.toUpperCase() ?? null;
     const title = optionalString(input.title, 200);
     const description = optionalString(input.description ?? '', 2000);
     const specialInstructions = optionalString(input.specialInstructions ?? '', 5000);
     const level = input.level ?? 'L100';
     const subjectType = input.subjectType ?? 'THEORY';
-    const schoolId = typeof input.schoolId === 'string' && input.schoolId ? input.schoolId : null;
+    const rawSchoolId =
+      typeof input.schoolId === 'string' && input.schoolId.trim() ? input.schoolId.trim() : null;
     if (!code || !title || description === null || specialInstructions === null) {
       return NextResponse.json({ error: 'Provide a course code and title within the allowed lengths.' }, { status: 400 });
     }
@@ -140,50 +143,87 @@ export async function POST(request: Request) {
     }
 
     const department = optionalString(input.department ?? '', 120) ?? '';
+    const isNational = typeof input.isNational === 'boolean' ? input.isNational : !rawSchoolId;
+    const resolvedSchoolId = isNational ? null : rawSchoolId;
+
     try {
-      const caps = await getSchemaCapabilities();
-      const isNational = typeof input.isNational === 'boolean' ? input.isNational : !schoolId;
-      const course = await db.course.create({
-        data: {
-          code,
-          title,
-          description,
-          specialInstructions,
-          level: level as AcademicLevel,
-          subjectType: subjectType as SubjectType,
-          isNational,
-          schoolId: isNational ? null : schoolId,
-          ...(caps.hasCourseDepartmentColumn ? { department } : {}),
-        },
-        select: {
-          id: true,
-          code: true,
-          title: true,
-          description: true,
-          level: true,
-          subjectType: true,
-          isNational: true,
-          schoolId: true,
-          specialInstructions: true,
-          createdAt: true,
-          updatedAt: true,
-          school: { select: { id: true, shortName: true, fullName: true } },
-          topics: true,
-        },
-      });
-      if (department) {
-        await db.systemSetting.upsert({
-          where: { key: `course_meta:${course.id}` },
-          update: { value: { department } },
-          create: { key: `course_meta:${course.id}`, value: { department } },
+      if (resolvedSchoolId) {
+        const schoolExists = await db.school.findUnique({
+          where: { id: resolvedSchoolId },
+          select: { id: true },
         });
+        if (!schoolExists) {
+          return NextResponse.json(
+            { error: 'Selected school was not found. Refresh the page and choose a school again.' },
+            { status: 400 }
+          );
+        }
+      }
+
+      const caps = await getSchemaCapabilities();
+      const baseCourseData: Prisma.CourseUncheckedCreateInput = {
+        code,
+        title,
+        description,
+        specialInstructions,
+        level: level as AcademicLevel,
+        subjectType: subjectType as SubjectType,
+        isNational,
+        schoolId: resolvedSchoolId,
+      };
+      const courseSelect = {
+        id: true,
+        code: true,
+        title: true,
+        description: true,
+        level: true,
+        subjectType: true,
+        isNational: true,
+        schoolId: true,
+        specialInstructions: true,
+        createdAt: true,
+        updatedAt: true,
+        school: { select: { id: true, shortName: true, fullName: true } },
+      } as const;
+
+      let course;
+      try {
+        course = await db.course.create({
+          data: {
+            ...baseCourseData,
+            ...(caps.hasCourseDepartmentColumn ? { department } : {}),
+          },
+          select: courseSelect,
+        });
+      } catch (createError) {
+        if (!isMissingSchemaError(createError)) throw createError;
+        invalidateSchemaCapabilitiesCache();
+        course = await db.course.create({
+          data: baseCourseData,
+          select: courseSelect,
+        });
+      }
+
+      if (department) {
+        await db.systemSetting
+          .upsert({
+            where: { key: `course_meta:${course.id}` },
+            update: { value: { department } },
+            create: { key: `course_meta:${course.id}`, value: { department } },
+          })
+          .catch((metaError) => {
+            console.warn('Non-fatal course_meta upsert failed:', metaError);
+          });
       }
       await logAdminAction(admin.email, 'COURSE_CREATED', course.id, {
         code: course.code,
         title: course.title,
         schoolId: course.schoolId,
         department,
+      }).catch((logError) => {
+        console.warn('Non-fatal admin log failed on course create:', logError);
       });
+
       return NextResponse.json(
         {
           course: {
@@ -192,16 +232,15 @@ export async function POST(request: Request) {
               ? { id: course.school.id, shortName: course.school.shortName, name: course.school.fullName }
               : null,
             department,
+            topics: [],
           },
         },
         { status: 201 }
       );
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        return NextResponse.json({ error: 'A course with that code already exists.' }, { status: 409 });
-      }
       console.error('Admin course creation failed:', error);
-      return NextResponse.json({ error: 'Could not create the course.' }, { status: 500 });
+      const mapped = mapAdminCourseError(error, 'Could not create the course.');
+      return NextResponse.json({ error: mapped.error }, { status: mapped.status });
     }
   }
 
@@ -314,45 +353,78 @@ export async function PATCH(request: Request) {
     }
 
     try {
+      if (!isNational && rawSchoolId) {
+        const schoolExists = await db.school.findUnique({
+          where: { id: rawSchoolId },
+          select: { id: true },
+        });
+        if (!schoolExists) {
+          return NextResponse.json(
+            { error: 'Selected school was not found. Refresh the page and choose a school again.' },
+            { status: 400 }
+          );
+        }
+      }
+
       const caps = await getSchemaCapabilities();
-      const courseData: Prisma.CourseUpdateInput = {
+      const baseCourseData: Prisma.CourseUpdateInput = {
         isNational,
         school: isNational || !rawSchoolId ? { disconnect: true } : { connect: { id: rawSchoolId } },
-        ...(caps.hasCourseDepartmentColumn ? { department } : {}),
       };
-      if (typeof level !== 'undefined') courseData.level = level as AcademicLevel;
-      if (typeof description === 'string') courseData.description = description;
-      if (typeof specialInstructions === 'string') courseData.specialInstructions = specialInstructions;
+      if (typeof level !== 'undefined') baseCourseData.level = level as AcademicLevel;
+      if (typeof description === 'string') baseCourseData.description = description;
+      if (typeof specialInstructions === 'string') baseCourseData.specialInstructions = specialInstructions;
 
-      const updated = await db.course.update({
-        where: { id: courseId },
-        data: courseData,
-        select: {
-          id: true,
-          code: true,
-          title: true,
-          description: true,
-          level: true,
-          subjectType: true,
-          isNational: true,
-          schoolId: true,
-          specialInstructions: true,
-          createdAt: true,
-          updatedAt: true,
-          school: { select: { id: true, shortName: true, fullName: true } },
-          topics: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] },
-        },
-      });
-      await db.systemSetting.upsert({
-        where: { key: `course_meta:${courseId}` },
-        update: { value: { department } },
-        create: { key: `course_meta:${courseId}`, value: { department } },
-      });
+      const courseUpdateSelect = {
+        id: true,
+        code: true,
+        title: true,
+        description: true,
+        level: true,
+        subjectType: true,
+        isNational: true,
+        schoolId: true,
+        specialInstructions: true,
+        createdAt: true,
+        updatedAt: true,
+        school: { select: { id: true, shortName: true, fullName: true } },
+      } as const;
+
+      let updated;
+      try {
+        updated = await db.course.update({
+          where: { id: courseId },
+          data: {
+            ...baseCourseData,
+            ...(caps.hasCourseDepartmentColumn ? { department } : {}),
+          },
+          select: courseUpdateSelect,
+        });
+      } catch (updateError) {
+        if (!isMissingSchemaError(updateError)) throw updateError;
+        invalidateSchemaCapabilitiesCache();
+        updated = await db.course.update({
+          where: { id: courseId },
+          data: baseCourseData,
+          select: courseUpdateSelect,
+        });
+      }
+      await db.systemSetting
+        .upsert({
+          where: { key: `course_meta:${courseId}` },
+          update: { value: { department } },
+          create: { key: `course_meta:${courseId}`, value: { department } },
+        })
+        .catch((metaError) => {
+          console.warn('Non-fatal course_meta upsert failed on update:', metaError);
+        });
       await logAdminAction(admin.email, 'COURSE_UPDATED', courseId, {
         isNational,
         schoolId: updated.schoolId,
         department,
         level: updated.level,
+      }).catch((logError) => {
+        console.warn('Non-fatal admin log failed on course update:', logError);
       });
       return NextResponse.json({
         course: {
@@ -365,7 +437,8 @@ export async function PATCH(request: Request) {
       });
     } catch (error) {
       console.error('Admin course update failed:', error);
-      return NextResponse.json({ error: 'Could not update course assignment.' }, { status: 500 });
+      const mapped = mapAdminCourseError(error, 'Could not update course assignment.');
+      return NextResponse.json({ error: mapped.error }, { status: mapped.status });
     }
   }
 
@@ -522,6 +595,43 @@ export async function DELETE(request: Request) {
     }
 
     const courseId = typeof input.courseId === 'string' ? input.courseId.trim() : '';
+    const chapter = typeof input.chapter === 'string' ? input.chapter.trim() : '';
+
+    // Delete a single chapter (all topics under that chapter inside a course)
+    if (courseId && chapter) {
+      const existingTopics = await db.topic.findMany({
+        where: { courseId, chapter },
+        select: { id: true },
+      });
+      if (existingTopics.length === 0) {
+        return NextResponse.json({ error: 'No topics found in that chapter.' }, { status: 404 });
+      }
+      const topicIds = existingTopics.map((t) => t.id);
+      await db.$transaction(async (transaction) => {
+        await transaction.quizScore.deleteMany({ where: { topicId: { in: topicIds } } });
+        await transaction.mistakeReport.deleteMany({ where: { topicId: { in: topicIds } } });
+        await transaction.topicVersion.deleteMany({ where: { topicId: { in: topicIds } } });
+        await transaction.yardMessage.deleteMany({ where: { topicId: { in: topicIds } } });
+        await transaction.topic.deleteMany({ where: { id: { in: topicIds } } });
+        await transaction.systemSetting.deleteMany({
+          where: { key: { in: topicIds.map((id) => `confusion:${id}`) } },
+        });
+      });
+
+      await logAdminAction(admin.email, 'CHAPTER_DELETED', courseId, {
+        chapter,
+        topicsDeleted: topicIds.length,
+      }).catch((logError) => {
+        console.warn('Non-fatal admin log failed on chapter delete:', logError);
+      });
+      return NextResponse.json({
+        ok: true,
+        chapter,
+        topicsDeleted: topicIds.length,
+        topicIds,
+      });
+    }
+
     if (courseId) {
       const existing = await db.course.findUnique({
         where: { id: courseId },
@@ -551,6 +661,8 @@ export async function DELETE(request: Request) {
       await logAdminAction(admin.email, 'COURSE_DELETED', courseId, {
         code: existing.code,
         topicsDeleted: topicIds.length,
+      }).catch((logError) => {
+        console.warn('Non-fatal admin log failed on course delete:', logError);
       });
       return NextResponse.json({ ok: true, coursesDeleted: 1, topicsDeleted: topicIds.length });
     }
@@ -576,13 +688,16 @@ export async function DELETE(request: Request) {
       await logAdminAction(admin.email, 'TOPIC_DELETED', topicId, {
         title: existing.title,
         courseId: existing.courseId,
+      }).catch((logError) => {
+        console.warn('Non-fatal admin log failed on topic delete:', logError);
       });
       return NextResponse.json({ ok: true, topicsDeleted: 1 });
     }
 
-    return NextResponse.json({ error: 'Specify mode, courseId, or topicId to delete.' }, { status: 400 });
+    return NextResponse.json({ error: 'Specify mode, courseId, chapter, or topicId to delete.' }, { status: 400 });
   } catch (error) {
     console.error('Admin content deletion failed:', error);
-    return NextResponse.json({ error: 'Could not delete course content.' }, { status: 500 });
+    const mapped = mapAdminCourseError(error, 'Could not delete course content.');
+    return NextResponse.json({ error: mapped.error }, { status: mapped.status });
   }
 }

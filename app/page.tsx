@@ -62,6 +62,10 @@ import { BottomNav } from '@/components/shell/BottomNav';
 import { NotificationsDrawer, type NotificationItem } from '@/components/shell/NotificationsDrawer';
 import { SignInPromptSheet } from '@/components/shell/SignInPromptSheet';
 import { ProfileSheet } from '@/components/profile/ProfileSheet';
+import {
+  StudentProfileModal,
+  type StudentProfileTarget,
+} from '@/components/profile/StudentProfileModal';
 import type {
   TabView,
   School,
@@ -404,6 +408,7 @@ export default function HomePage() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [yardUnreadCount, setYardUnreadCount] = useState(0);
   const [pendingDmTarget, setPendingDmTarget] = useState<DmTarget | null>(null);
+  const [profileModalTarget, setProfileModalTarget] = useState<StudentProfileTarget | null>(null);
   const handleMessageAuthor = (author: DmTarget) => {
     setPendingDmTarget(author);
     setActiveTab('yard');
@@ -742,6 +747,8 @@ export default function HomePage() {
         if (data.messages.length > 0) {
           const incomingMessages: ChatMessage[] = data.messages.map((message) => ({
             id: message.id,
+            authorUserId: message.authorUserId ?? null,
+            avatarUrl: message.avatarUrl ?? null,
             nickname: message.nickname,
             school: message.schoolShort,
             level: message.level,
@@ -759,6 +766,8 @@ export default function HomePage() {
             poll: message.poll ?? null,
             replies: message.replies.map((reply) => ({
               id: reply.id,
+              authorUserId: reply.authorUserId ?? null,
+              avatarUrl: reply.avatarUrl ?? null,
               nickname: reply.nickname,
               school: reply.schoolShort,
               level: reply.level,
@@ -771,6 +780,8 @@ export default function HomePage() {
               hasLiked: reply.hasLiked,
               replies: reply.replies.map((nestedReply) => ({
                 id: nestedReply.id,
+                authorUserId: nestedReply.authorUserId ?? null,
+                avatarUrl: nestedReply.avatarUrl ?? null,
                 nickname: nestedReply.nickname,
                 school: nestedReply.schoolShort,
                 level: nestedReply.level,
@@ -1079,6 +1090,8 @@ export default function HomePage() {
     const localPreviewUrl = imageFile ? URL.createObjectURL(imageFile) : null;
     const optimisticMsg: ChatMessage = {
       id: tempId,
+      authorUserId: currentUser?.id ?? null,
+      avatarUrl: currentUser?.profile?.avatarUrl ?? null,
       nickname: currentUser?.profile?.nickname ?? 'Student',
       school: selectedSchool.short,
       level: `${level}L`,
@@ -1158,6 +1171,8 @@ export default function HomePage() {
         const result = (await response.json()) as {
           message?: {
             id: string;
+            authorUserId?: string | null;
+            avatarUrl?: string | null;
             nickname: string;
             schoolShort: string;
             level: string;
@@ -1179,6 +1194,8 @@ export default function HomePage() {
         const saved = result.message;
         const confirmedMsg: ChatMessage = {
           id: saved.id,
+          authorUserId: saved.authorUserId ?? currentUser?.id ?? null,
+          avatarUrl: saved.avatarUrl ?? currentUser?.profile?.avatarUrl ?? null,
           nickname: saved.nickname,
           school: saved.schoolShort,
           level: saved.level,
@@ -1708,6 +1725,7 @@ export default function HomePage() {
               onSearchChange={setSearchQuery}
               onGoToTab={setActiveTab}
               onMessageAuthor={handleMessageAuthor}
+              onViewProfile={setProfileModalTarget}
             />
           )}
 
@@ -1744,6 +1762,7 @@ export default function HomePage() {
               onUnreadChange={setYardUnreadCount}
               pendingDmTarget={pendingDmTarget}
               onPendingDmConsumed={() => setPendingDmTarget(null)}
+              onViewProfile={setProfileModalTarget}
             />
           )}
 
@@ -1825,6 +1844,15 @@ export default function HomePage() {
         onSubmit={handleSendChat}
         onLike={toggleMessageLike}
         currentNickname={currentUser?.profile?.nickname ?? null}
+        onMessageAuthor={handleMessageAuthor}
+        onViewProfile={setProfileModalTarget}
+      />
+
+      <StudentProfileModal
+        target={profileModalTarget}
+        currentUser={currentUser}
+        onClose={() => setProfileModalTarget(null)}
+        onRequireAuth={(reason) => setSignInPromptReason(reason)}
         onMessageAuthor={handleMessageAuthor}
       />
 

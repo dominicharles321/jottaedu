@@ -39,6 +39,8 @@ import {
 import type { ChatMessage, CurrentUser, School } from '@/components/shell/types';
 import { compressYardImage, validateYardImageFile } from '@/components/yard/imageUtils';
 import { VoiceNotePlayer } from '@/components/yard/VoiceNotePlayer';
+import { AvatarCircle } from '@/components/profile/AvatarCircle';
+import type { StudentProfileTarget } from '@/components/profile/StudentProfileModal';
 import {
   mergeThreadMessages,
   trimCachedMessages,
@@ -176,6 +178,7 @@ interface YardTabProps {
   onPostFailed?: (tempId: string) => void;
   onMessagesSynced: (messages: ChatMessage[]) => void;
   onUnreadChange?: (count: number) => void;
+  onViewProfile?: (target: StudentProfileTarget) => void;
 }
 
 function pickSupportedRecorderMime(): string {
@@ -301,6 +304,7 @@ export function YardTab({
   onPostFailed,
   onMessagesSynced,
   onUnreadChange,
+  onViewProfile,
 }: YardTabProps) {
   const [filterTab, setFilterTab] = useState<YardFilterTab>('all');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
@@ -1661,6 +1665,8 @@ export function YardTab({
       : '100L';
     const optimisticPost: ChatMessage = {
       id: tempId,
+      authorUserId: currentUser?.id ?? null,
+      avatarUrl: currentUser?.profile?.avatarUrl ?? null,
       nickname: currentUser?.profile?.nickname ?? 'Student',
       school: currentUser?.profile?.schoolShort ?? selectedSchool.short,
       level: userLevel,
@@ -1713,11 +1719,54 @@ export function YardTab({
             mediaId,
           }),
         });
-        const data = (await res.json()) as { message?: ChatMessage; error?: string };
+        const data = (await res.json()) as {
+          message?: {
+            id: string;
+            authorUserId?: string | null;
+            avatarUrl?: string | null;
+            nickname: string;
+            schoolShort?: string;
+            school?: string;
+            level: string;
+            isFounding: boolean;
+            content?: string;
+            text?: string;
+            imageUrl?: string | null;
+            tag?: string | null;
+            likes: number;
+            reposts?: number;
+            hasReposted?: boolean;
+            poll?: ChatMessage['poll'];
+          };
+          error?: string;
+        };
         if (!res.ok || !data.message) {
           throw new Error(data.error ?? 'Could not publish post.');
         }
-        const confirmed = data.message;
+        const saved = data.message;
+        const confirmed: ChatMessage = {
+          id: saved.id,
+          authorUserId: saved.authorUserId ?? currentUser?.id ?? null,
+          avatarUrl: saved.avatarUrl ?? currentUser?.profile?.avatarUrl ?? null,
+          nickname: saved.nickname,
+          school: saved.school ?? saved.schoolShort ?? selectedSchool.short,
+          level: saved.level,
+          isFounding: saved.isFounding,
+          isMine: true,
+          canDelete: true,
+          text: saved.text ?? saved.content ?? '',
+          imageUrl: saved.imageUrl ?? null,
+          tag: saved.tag ?? null,
+          time: 'Just now',
+          scope: saved.school ?? saved.schoolShort ?? selectedSchool.short,
+          likes: saved.likes,
+          hasLiked: false,
+          reposts: saved.reposts ?? 0,
+          hasReposted: saved.hasReposted ?? false,
+          poll: saved.poll ?? null,
+          replies: [],
+          replyCount: 0,
+        };
         if (confirmed.imageUrl) {
           await preloadImageUrl(confirmed.imageUrl);
         }
@@ -3557,19 +3606,43 @@ export function YardTab({
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
-                      {post.nickname.slice(0, 2).toUpperCase()}
-                    </span>
+                  <button
+                    type="button"
+                    disabled={isPendingPost || (!onViewProfile && !post.authorUserId)}
+                    onClick={() => {
+                      if (isPendingPost) return;
+                      if (onViewProfile) {
+                        onViewProfile({
+                          userId: post.authorUserId ?? null,
+                          nickname: post.nickname,
+                          school: post.school,
+                          level: post.level,
+                          avatarUrl: post.avatarUrl ?? null,
+                          isFounding: post.isFounding,
+                        });
+                      } else if (post.authorUserId) {
+                        void openPeerProfile(post.authorUserId);
+                      }
+                    }}
+                    aria-label={`View @${post.nickname}'s profile`}
+                    className={`flex min-w-0 items-center gap-2.5 text-left ${
+                      isPendingPost ? 'cursor-default' : 'cursor-pointer'
+                    }`}
+                  >
+                    <AvatarCircle
+                      src={post.avatarUrl}
+                      name={post.nickname}
+                      className="h-9 w-9 bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]"
+                    />
                     <div className="min-w-0">
-                      <p className="truncate font-heading text-[13px] font-bold text-[var(--text-primary)]">
+                      <p className="truncate font-heading text-[13px] font-bold text-[var(--text-primary)] hover:underline">
                         @{post.nickname}
                       </p>
                       <p className="text-[11px] tabular-nums text-[var(--text-secondary)]">
                         {post.school} · {post.level} · {isPendingPost ? 'Sending…' : post.time}
                       </p>
                     </div>
-                  </div>
+                  </button>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {!isPostAuthor && !isPendingPost && (
                       <button

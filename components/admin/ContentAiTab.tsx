@@ -125,6 +125,12 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [seedingCourses, setSeedingCourses] = useState(false);
   const [deletingAllCourses, setDeletingAllCourses] = useState(false);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
+  const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
+  const [confirmDeleteChapter, setConfirmDeleteChapter] = useState<string | null>(null);
+  const [deletingChapter, setDeletingChapter] = useState<string | null>(null);
+  const [confirmDeleteTopicId, setConfirmDeleteTopicId] = useState<string | null>(null);
+  const [deletingTopicId, setDeletingTopicId] = useState<string | null>(null);
   const [discipline, setDiscipline] = useState<DisciplineChoice>('AUTO');
   const [providerPref, setProviderPref] = useState<ProviderChoice>('AUTO');
   const [questionCount, setQuestionCount] = useState<number>(5);
@@ -695,6 +701,12 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
 
   const createCourse = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const cleanCode = courseCode.trim().toUpperCase();
+    const cleanTitle = courseTitle.trim();
+    if (!cleanCode || !cleanTitle) {
+      setError('Enter both a course code and course title.');
+      return;
+    }
     setSaving(true);
     setError('');
     setMessage('');
@@ -704,19 +716,27 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: 'COURSE',
-          code: courseCode,
-          title: courseTitle,
-          description: courseDescription,
+          code: cleanCode,
+          title: cleanTitle,
+          description: courseDescription.trim(),
           level: newCourseLevel,
           isNational: !newCourseSchoolId,
           schoolId: newCourseSchoolId || null,
           department: newCourseDept.trim(),
         }),
       });
-      const result = (await response.json()) as { course?: Course; error?: string };
+      const result = await readJsonSafe<{ course?: Course; error?: string }>(
+        response,
+        'Could not create the course.'
+      );
       if (!response.ok || !result.course) throw new Error(result.error ?? 'Could not create the course.');
-      await loadCourses();
-      setCourseId(result.course.id);
+      const created = result.course;
+      setCourses((prev) =>
+        [...prev, { ...created, topics: created.topics ?? [] }].sort((a, b) =>
+          a.code.localeCompare(b.code)
+        )
+      );
+      setCourseId(created.id);
       setTopicId('');
       setCourseCode('');
       setCourseTitle('');
@@ -725,7 +745,8 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       setNewCourseDept('');
       setNewCourseLevel('L100');
       setShowCourseForm(false);
-      setMessage(`Course ${result.course.code} created.`);
+      await loadCourses();
+      setMessage(`Course ${created.code} created.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create the course.');
     } finally {
@@ -1065,6 +1086,146 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       setDeletingAllCourses(false);
     }
   };
+
+  const resetTopicEditor = () => {
+    setTopicId('');
+    setTitle('');
+    setChapter('');
+    setOrder(0);
+    setContent('');
+    setGistSummary('');
+    setIsFreePreview(false);
+    setVerifiedBy('');
+    setStatus('DRAFT');
+  };
+
+  const deleteCourse = async (target: Course) => {
+    setDeletingCourseId(target.id);
+    setConfirmDeleteCourseId(null);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/content', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: target.id }),
+      });
+      const result = await readJsonSafe<{ ok?: boolean; topicsDeleted?: number; error?: string }>(
+        response,
+        'Could not delete that course.'
+      );
+      if (!response.ok) {
+        throw new Error(result.error ?? 'Could not delete that course.');
+      }
+      const remaining = courses.filter((c) => c.id !== target.id);
+      setCourses(remaining);
+      if (courseId === target.id) {
+        setCourseId(remaining[0]?.id ?? '');
+        setExtractedChapters([]);
+        resetTopicEditor();
+      }
+      setMessage(
+        `Deleted ${target.code}${target.topics.length > 0 ? ` and ${target.topics.length} chapter item${target.topics.length === 1 ? '' : 's'}` : ''}.`
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete that course.');
+    } finally {
+      setDeletingCourseId(null);
+    }
+  };
+
+  const deleteTopic = async (targetTopic: Topic) => {
+    setDeletingTopicId(targetTopic.id);
+    setConfirmDeleteTopicId(null);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/content', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topicId: targetTopic.id }),
+      });
+      const result = await readJsonSafe<{ ok?: boolean; error?: string }>(
+        response,
+        'Could not delete that chapter/topic.'
+      );
+      if (!response.ok) {
+        throw new Error(result.error ?? 'Could not delete that chapter/topic.');
+      }
+      setCourses((prev) =>
+        prev.map((c) =>
+          c.id === targetTopic.courseId
+            ? { ...c, topics: c.topics.filter((t) => t.id !== targetTopic.id) }
+            : c
+        )
+      );
+      if (topicId === targetTopic.id) {
+        resetTopicEditor();
+      }
+      setMessage(`Deleted "${targetTopic.title}".`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete that chapter/topic.');
+    } finally {
+      setDeletingTopicId(null);
+    }
+  };
+
+  const deleteChapter = async (targetCourseId: string, chapterName: string) => {
+    setDeletingChapter(chapterName);
+    setConfirmDeleteChapter(null);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/content', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: targetCourseId, chapter: chapterName }),
+      });
+      const result = await readJsonSafe<{ ok?: boolean; topicsDeleted?: number; error?: string }>(
+        response,
+        'Could not delete that chapter.'
+      );
+      if (!response.ok) {
+        throw new Error(result.error ?? 'Could not delete that chapter.');
+      }
+      const deletedTopicIds = new Set(
+        (courses.find((c) => c.id === targetCourseId)?.topics ?? [])
+          .filter((t) => t.chapter === chapterName)
+          .map((t) => t.id)
+      );
+      setCourses((prev) =>
+        prev.map((c) =>
+          c.id === targetCourseId
+            ? { ...c, topics: c.topics.filter((t) => t.chapter !== chapterName) }
+            : c
+        )
+      );
+      if (deletedTopicIds.has(topicId)) {
+        resetTopicEditor();
+      }
+      const count = result.topicsDeleted ?? deletedTopicIds.size;
+      setMessage(`Deleted chapter "${chapterName}" (${count} item${count === 1 ? '' : 's'}).`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete that chapter.');
+    } finally {
+      setDeletingChapter(null);
+    }
+  };
+
+  const chapterGroups = useMemo(() => {
+    if (!selectedCourse) return [];
+    const map = new Map<string, Topic[]>();
+    for (const topic of selectedCourse.topics) {
+      const key = topic.chapter?.trim() || 'General';
+      const list = map.get(key) ?? [];
+      list.push(topic);
+      map.set(key, list);
+    }
+    return Array.from(map.entries()).map(([chapterName, topics]) => ({
+      chapter: chapterName,
+      topics,
+    }));
+  }, [selectedCourse]);
 
   const uploadDiagramImage = async (file: File) => {
     setUploadingDiagram(true);
@@ -1449,52 +1610,215 @@ labels:
           </label>
         </div>
 
-        {/* School / Department / Level assignment for selected course */}
+        {/* School / Department / Level assignment + Delete single course */}
         {selectedCourse && (
-          <div className={`mt-4 grid gap-3 rounded-xl border p-3 sm:grid-cols-[1.2fr_1.2fr_0.8fr_auto] sm:items-end ${palette.control}`}>
-            <label className={`text-xs font-semibold ${palette.secondary}`}>
-              Assigned school
-              <select value={assignSchoolId} onChange={(e) => setAssignSchoolId(e.target.value)} className={fieldClass}>
-                <option value="">All Universities (National)</option>
-                {schools.map((school) => (
-                  <option key={school.id} value={school.id}>
-                    {school.shortName} — {school.name}
-                  </option>
+          <div className="mt-4 space-y-3">
+            <div className={`grid gap-3 rounded-xl border p-3 sm:grid-cols-[1.2fr_1.2fr_0.8fr_auto] sm:items-end ${palette.control}`}>
+              <label className={`text-xs font-semibold ${palette.secondary}`}>
+                Assigned school
+                <select value={assignSchoolId} onChange={(e) => setAssignSchoolId(e.target.value)} className={fieldClass}>
+                  <option value="">All Universities (National)</option>
+                  {schools.map((school) => (
+                    <option key={school.id} value={school.id}>
+                      {school.shortName} — {school.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={`text-xs font-semibold ${palette.secondary}`}>
+                Department
+                <select value={assignDept} onChange={(e) => setAssignDept(e.target.value)} className={fieldClass}>
+                  <option value="">All Departments (General)</option>
+                  {assignDept &&
+                    !departments.some((d) => d.toLowerCase() === assignDept.toLowerCase()) && (
+                      <option value={assignDept}>{assignDept}</option>
+                    )}
+                  {departments.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={`text-xs font-semibold ${palette.secondary}`}>
+                Level
+                <select value={assignLevel} onChange={(e) => setAssignLevel(e.target.value as 'L100' | 'L200' | 'L300' | 'L400')} className={fieldClass}>
+                  <option value="L100">100L</option>
+                  <option value="L200">200L</option>
+                  <option value="L300">300L</option>
+                  <option value="L400">400L</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={savingAssignment}
+                onClick={() => void saveCourseAssignment()}
+                className={`min-h-[42px] rounded-xl px-3.5 text-xs font-bold disabled:opacity-60 ${palette.button}`}
+              >
+                {savingAssignment ? 'Saving…' : 'Save School/Dept'}
+              </button>
+            </div>
+
+            <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 ${palette.control}`}>
+              <div className="min-w-0">
+                <p className="text-xs font-bold">
+                  {selectedCourse.code} — {selectedCourse.title}
+                </p>
+                <p className={`mt-0.5 text-[11px] ${palette.secondary}`}>
+                  {chapterGroups.length} {chapterGroups.length === 1 ? 'chapter' : 'chapters'} · {selectedCourse.topics.length} {selectedCourse.topics.length === 1 ? 'topic' : 'topics'}
+                </p>
+              </div>
+              {confirmDeleteCourseId === selectedCourse.id ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={deletingCourseId === selectedCourse.id}
+                    onClick={() => void deleteCourse(selectedCourse)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 text-xs font-bold text-rose-500 disabled:opacity-60"
+                  >
+                    {deletingCourseId === selectedCourse.id ? (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {deletingCourseId === selectedCourse.id
+                      ? 'Deleting…'
+                      : `Delete ${selectedCourse.code}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteCourseId(null)}
+                    className={`min-h-[34px] rounded-lg border px-2.5 text-xs font-bold ${palette.surface} ${palette.secondary}`}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(deletingCourseId)}
+                  onClick={() => setConfirmDeleteCourseId(selectedCourse.id)}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-rose-500/35 px-3 text-xs font-bold text-rose-500 hover:bg-rose-500/10 disabled:opacity-60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete Course
+                </button>
+              )}
+            </div>
+
+            {chapterGroups.length > 0 && (
+              <div className="space-y-2">
+                {chapterGroups.map((group) => (
+                  <div
+                    key={group.chapter}
+                    className={`rounded-xl border p-3 ${palette.control}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold">
+                        {group.chapter}{' '}
+                        <span className={`font-normal ${palette.secondary}`}>
+                          ({group.topics.length})
+                        </span>
+                      </p>
+                      {confirmDeleteChapter === group.chapter ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingChapter === group.chapter}
+                            onClick={() => void deleteChapter(selectedCourse.id, group.chapter)}
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 text-[11px] font-bold text-rose-500 disabled:opacity-60"
+                          >
+                            {deletingChapter === group.chapter ? (
+                              <LoaderCircle className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            Confirm Delete Chapter
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteChapter(null)}
+                            className={`min-h-[30px] rounded-lg border px-2 text-[11px] font-bold ${palette.surface} ${palette.secondary}`}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(deletingChapter)}
+                          onClick={() => setConfirmDeleteChapter(group.chapter)}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 text-[11px] font-bold text-rose-500 hover:bg-rose-500/10 disabled:opacity-60"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          Delete Chapter
+                        </button>
+                      )}
+                    </div>
+
+                    <ul className="mt-2 space-y-1.5">
+                      {group.topics.map((topic) => (
+                        <li
+                          key={topic.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-2 ${palette.surface} ${
+                            topicId === topic.id ? palette.selected : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopicId(topic.id);
+                              setMobileStep(3);
+                              step3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <p className="truncate text-xs font-semibold">{topic.title}</p>
+                            <p className={`text-[10.5px] ${palette.secondary}`}>
+                              {topic.status} · v{topic.version}
+                            </p>
+                          </button>
+
+                          {confirmDeleteTopicId === topic.id ? (
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingTopicId === topic.id}
+                                onClick={() => void deleteTopic(topic)}
+                                className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-rose-500/50 bg-rose-500/15 px-2 text-[11px] font-bold text-rose-500 disabled:opacity-60"
+                              >
+                                {deletingTopicId === topic.id ? (
+                                  <LoaderCircle className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  'Delete'
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTopicId(null)}
+                                className={`min-h-[28px] rounded-md border px-2 text-[11px] font-bold ${palette.control} ${palette.secondary}`}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${topic.title}`}
+                              disabled={Boolean(deletingTopicId)}
+                              onClick={() => setConfirmDeleteTopicId(topic.id)}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-rose-500/25 text-rose-500 hover:bg-rose-500/10 disabled:opacity-60"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </select>
-            </label>
-            <label className={`text-xs font-semibold ${palette.secondary}`}>
-              Department
-              <select value={assignDept} onChange={(e) => setAssignDept(e.target.value)} className={fieldClass}>
-                <option value="">All Departments (General)</option>
-                {assignDept &&
-                  !departments.some((d) => d.toLowerCase() === assignDept.toLowerCase()) && (
-                    <option value={assignDept}>{assignDept}</option>
-                  )}
-                {departments.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={`text-xs font-semibold ${palette.secondary}`}>
-              Level
-              <select value={assignLevel} onChange={(e) => setAssignLevel(e.target.value as 'L100' | 'L200' | 'L300' | 'L400')} className={fieldClass}>
-                <option value="L100">100L</option>
-                <option value="L200">200L</option>
-                <option value="L300">300L</option>
-                <option value="L400">400L</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              disabled={savingAssignment}
-              onClick={() => void saveCourseAssignment()}
-              className={`min-h-[42px] rounded-xl px-3.5 text-xs font-bold disabled:opacity-60 ${palette.button}`}
-            >
-              {savingAssignment ? 'Saving…' : 'Save School/Dept'}
-            </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -2120,10 +2444,46 @@ caption: Step-by-step sequence to memorize for exams.
             {voicePreload?.active ? 'Preloading Voice…' : 'Publish'}
           </button>
           {selectedTopic && (
-            <button type="button" onClick={() => void saveTopic('ARCHIVED')} disabled={saving || Boolean(voicePreload?.active)} className="flex items-center gap-2 rounded-xl border border-rose-500/30 px-4 py-2.5 text-xs font-bold text-rose-600 disabled:opacity-50">
-              <Archive className="h-4 w-4" aria-hidden="true" />
-              Archive
-            </button>
+            <>
+              <button type="button" onClick={() => void saveTopic('ARCHIVED')} disabled={saving || Boolean(voicePreload?.active)} className="flex items-center gap-2 rounded-xl border border-amber-500/35 px-4 py-2.5 text-xs font-bold text-amber-500 disabled:opacity-50">
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                Archive
+              </button>
+              {confirmDeleteTopicId === selectedTopic.id ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={deletingTopicId === selectedTopic.id}
+                    onClick={() => void deleteTopic(selectedTopic)}
+                    className="flex items-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-500/15 px-3.5 py-2.5 text-xs font-bold text-rose-500 disabled:opacity-50"
+                  >
+                    {deletingTopicId === selectedTopic.id ? (
+                      <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    Confirm Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteTopicId(null)}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${palette.control} ${palette.secondary}`}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={saving || Boolean(deletingTopicId) || Boolean(voicePreload?.active)}
+                  onClick={() => setConfirmDeleteTopicId(selectedTopic.id)}
+                  className="flex items-center gap-2 rounded-xl border border-rose-500/35 px-4 py-2.5 text-xs font-bold text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Delete Topic
+                </button>
+              )}
+            </>
           )}
           {saving && <span className={`flex items-center gap-2 text-xs ${palette.secondary}`}><LoaderCircle className="h-4 w-4 animate-spin" /> Saving changes…</span>}
         </div>

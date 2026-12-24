@@ -8,6 +8,7 @@ import { getJottaDayKey, getNextJottaResetIso } from '@/lib/jottaDay';
 import { readAvatarUrl } from '@/lib/profileAvatar';
 import { isMissingSchemaError } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
+import { collectYardAuthorRefs, resolveAuthorAvatarLookup } from '@/lib/yard/authorAvatars';
 import { loadPostMetaMap } from '@/lib/yard/postMeta';
 
 export const dynamic = 'force-dynamic';
@@ -93,6 +94,7 @@ export async function GET() {
             take: 25,
             select: {
               id: true,
+              userId: true,
               schoolShort: true,
               level: true,
               nickname: true,
@@ -106,6 +108,7 @@ export async function GET() {
                 orderBy: { createdAt: 'asc' },
                 select: {
                   id: true,
+                  userId: true,
                   schoolShort: true,
                   level: true,
                   nickname: true,
@@ -119,6 +122,7 @@ export async function GET() {
                     orderBy: { createdAt: 'asc' },
                     select: {
                       id: true,
+                      userId: true,
                       schoolShort: true,
                       level: true,
                       nickname: true,
@@ -145,6 +149,7 @@ export async function GET() {
             take: 25,
             select: {
               id: true,
+              userId: true,
               schoolShort: true,
               level: true,
               nickname: true,
@@ -160,6 +165,7 @@ export async function GET() {
                 orderBy: { createdAt: 'asc' },
                 select: {
                   id: true,
+                  userId: true,
                   schoolShort: true,
                   level: true,
                   nickname: true,
@@ -173,6 +179,7 @@ export async function GET() {
                     orderBy: { createdAt: 'asc' },
                     select: {
                       id: true,
+                      userId: true,
                       schoolShort: true,
                       level: true,
                       nickname: true,
@@ -196,6 +203,7 @@ export async function GET() {
             take: 25,
             select: {
               id: true,
+              userId: true,
               schoolShort: true,
               level: true,
               nickname: true,
@@ -209,6 +217,7 @@ export async function GET() {
                 orderBy: { createdAt: 'asc' },
                 select: {
                   id: true,
+                  userId: true,
                   schoolShort: true,
                   level: true,
                   nickname: true,
@@ -222,6 +231,7 @@ export async function GET() {
                     orderBy: { createdAt: 'asc' },
                     select: {
                       id: true,
+                      userId: true,
                       schoolShort: true,
                       level: true,
                       nickname: true,
@@ -366,33 +376,34 @@ export async function GET() {
     const viewerKey = session?.user?.id ?? (voterKey && voterKey.length <= 128 ? voterKey : null);
     const courseMetaKeys = courses.map((c) => `course_meta:${c.id}`);
 
-    // Run poll votes, yard post metadata, and course department metadata in parallel
-    const [pollVoteResult, postMetaMap, courseMetaRows] = await Promise.all([
-      poll
-        ? Promise.all([
-            db.pollVote.groupBy({
-              by: ['optionIndex'],
-              where: { pollId: poll.id },
-              _count: { optionIndex: true },
-            }),
-            session?.user?.id
-              ? db.pollVote.findUnique({
-                  where: { pollId_voterKey: { pollId: poll.id, voterKey: session.user.id } },
-                  select: { optionIndex: true },
-                })
-              : Promise.resolve(null),
-          ])
-        : Promise.resolve(null),
-      loadPostMetaMap(
-        messages.rows.map((m) => m.id),
-        viewerKey
-      ),
-      courseMetaKeys.length
-        ? db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
-        : Promise.resolve([]),
-    ]);
-    const currentUserAvatarUrl =
-      signedInUser?.profile ? await readAvatarUrl(signedInUser.id) : null;
+    // Run poll votes, yard post metadata, course metadata, and author avatar lookup in parallel
+    const [pollVoteResult, postMetaMap, courseMetaRows, authorAvatars, currentUserAvatarUrl] =
+      await Promise.all([
+        poll
+          ? Promise.all([
+              db.pollVote.groupBy({
+                by: ['optionIndex'],
+                where: { pollId: poll.id },
+                _count: { optionIndex: true },
+              }),
+              session?.user?.id
+                ? db.pollVote.findUnique({
+                    where: { pollId_voterKey: { pollId: poll.id, voterKey: session.user.id } },
+                    select: { optionIndex: true },
+                  })
+                : Promise.resolve(null),
+            ])
+          : Promise.resolve(null),
+        loadPostMetaMap(
+          messages.rows.map((m) => m.id),
+          viewerKey
+        ),
+        courseMetaKeys.length
+          ? db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
+          : Promise.resolve([]),
+        resolveAuthorAvatarLookup(collectYardAuthorRefs(messages.rows)),
+        signedInUser?.profile ? readAvatarUrl(signedInUser.id) : Promise.resolve(null),
+      ]);
 
     let pollWithVotes = null;
     if (poll && pollVoteResult) {
@@ -465,10 +476,12 @@ export async function GET() {
         };
       }),
       messages: messages.rows.map((message) => {
-        const { likedBy, replies, ...messageData } = message;
+        const { likedBy, replies, userId, ...messageData } = message;
         const meta = postMetaMap.get(message.id);
         return {
           ...messageData,
+          authorUserId: authorAvatars.resolveUserId(userId, message.nickname),
+          avatarUrl: authorAvatars.resolveAvatarUrl(userId, message.nickname),
           imageUrl: messageData.imageUrl ?? null,
           tag: messageData.tag ?? null,
           hasLiked: Boolean(viewerKey && Array.isArray(likedBy) && likedBy.includes(viewerKey)),
@@ -476,16 +489,29 @@ export async function GET() {
           hasReposted: meta?.hasReposted ?? false,
           poll: meta?.poll ?? null,
           replies: replies.map((reply) => {
-            const { likedBy: replyLikedBy, replies: nestedReplies, ...replyData } = reply;
+            const {
+              likedBy: replyLikedBy,
+              replies: nestedReplies,
+              userId: replyUserId,
+              ...replyData
+            } = reply;
             return {
               ...replyData,
+              authorUserId: authorAvatars.resolveUserId(replyUserId, reply.nickname),
+              avatarUrl: authorAvatars.resolveAvatarUrl(replyUserId, reply.nickname),
               hasLiked: Boolean(
                 viewerKey && Array.isArray(replyLikedBy) && replyLikedBy.includes(viewerKey)
               ),
               replies: nestedReplies.map((nestedReply) => {
-                const { likedBy: nestedLikedBy, ...nestedReplyData } = nestedReply;
+                const {
+                  likedBy: nestedLikedBy,
+                  userId: nestedUserId,
+                  ...nestedReplyData
+                } = nestedReply;
                 return {
                   ...nestedReplyData,
+                  authorUserId: authorAvatars.resolveUserId(nestedUserId, nestedReply.nickname),
+                  avatarUrl: authorAvatars.resolveAvatarUrl(nestedUserId, nestedReply.nickname),
                   hasLiked: Boolean(
                     viewerKey && Array.isArray(nestedLikedBy) && nestedLikedBy.includes(viewerKey)
                   ),

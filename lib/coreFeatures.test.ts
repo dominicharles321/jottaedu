@@ -68,6 +68,12 @@ import {
   parsePauseWhy,
   parseWorkedSteps,
 } from './reader/lectureBlocks';
+import {
+  extractMissingColumnName,
+  extractPrismaErrorCode,
+  mapAdminCourseError,
+} from './admin/courseErrors';
+import { collectYardAuthorRefs } from './yard/authorAvatars';
 import { db } from './db';
 
 test('objectStorage pointer encoding and decoding roundtrips safely', () => {
@@ -748,6 +754,61 @@ test('parseProfilePhotoModerationVerdict blocks gore/NSFW and fails closed on un
   );
   // Malformed response fails closed for profile photos
   assert.equal(parseProfilePhotoModerationVerdict('unexpected error prose').allowed, false);
+});
+
+test('mapAdminCourseError translates Prisma errors into actionable HTTP statuses and messages', () => {
+  assert.equal(extractPrismaErrorCode({ code: 'P2002' }), 'P2002');
+  assert.equal(extractPrismaErrorCode(new Error('plain error')), null);
+
+  assert.equal(
+    extractMissingColumnName({
+      code: 'P2022',
+      meta: { column: 'Course.department' },
+    }),
+    'Course.department'
+  );
+  assert.equal(
+    extractMissingColumnName(new Error('column "Course"."specialInstructions" does not exist')),
+    'specialInstructions'
+  );
+
+  assert.deepEqual(mapAdminCourseError({ code: 'P2002' }, 'Could not create the course.'), {
+    status: 409,
+    error: 'A course with that code already exists.',
+    code: 'P2002',
+  });
+  assert.equal(mapAdminCourseError({ code: 'P2003' }, 'Fallback').status, 400);
+  assert.equal(mapAdminCourseError({ code: 'P2025' }, 'Fallback').status, 404);
+  const drift = mapAdminCourseError(
+    { code: 'P2022', meta: { column: 'Course.department' } },
+    'Could not create the course.'
+  );
+  assert.equal(drift.status, 500);
+  assert.ok(drift.error.includes('Course.department'));
+  const unknown = mapAdminCourseError({ code: 'P9999' }, 'Could not create the course.');
+  assert.equal(unknown.status, 500);
+  assert.ok(unknown.error.includes('P9999'));
+});
+
+test('collectYardAuthorRefs gathers top-level, reply, and nested reply authors', () => {
+  const refs = collectYardAuthorRefs([
+    {
+      userId: 'u1',
+      nickname: 'Tobi',
+      replies: [
+        {
+          userId: null,
+          nickname: 'Ada',
+          replies: [{ userId: 'u3', nickname: 'Musa' }],
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(refs, [
+    { userId: 'u1', nickname: 'Tobi' },
+    { userId: null, nickname: 'Ada' },
+    { userId: 'u3', nickname: 'Musa' },
+  ]);
 });
 
 

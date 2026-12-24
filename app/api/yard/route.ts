@@ -13,6 +13,12 @@ import {
 } from '@/lib/security';
 import { Prisma } from '@prisma/client';
 import { computeTrendScore, normalizeYardTag } from '@/lib/yardMedia';
+import { readAvatarUrl } from '@/lib/profileAvatar';
+import {
+  collectYardAuthorRefs,
+  resolveAuthorAvatarLookup,
+  type AuthorAvatarLookup,
+} from '@/lib/yard/authorAvatars';
 import {
   loadPostMetaMap,
   pollSettingKey,
@@ -45,12 +51,16 @@ type RawYardMessage = RawYardReply & {
 function serializeReply(
   reply: RawYardReply,
   viewerKey: string | null,
-  isAdminViewer: boolean
+  isAdminViewer: boolean,
+  authorAvatars: AuthorAvatarLookup
 ): Record<string, unknown> {
   const likedBy = Array.isArray(reply.likedBy) ? reply.likedBy : [];
-  const isMine = Boolean(viewerKey && reply.userId && reply.userId === viewerKey);
+  const resolvedUserId = authorAvatars.resolveUserId(reply.userId, reply.nickname);
+  const isMine = Boolean(viewerKey && resolvedUserId && resolvedUserId === viewerKey);
   return {
     id: reply.id,
+    authorUserId: resolvedUserId,
+    avatarUrl: authorAvatars.resolveAvatarUrl(reply.userId, reply.nickname),
     nickname: reply.nickname,
     school: reply.schoolShort,
     level: reply.level,
@@ -64,7 +74,9 @@ function serializeReply(
     isMine,
     canDelete: isMine || isAdminViewer,
     replies: Array.isArray(reply.replies)
-      ? reply.replies.map((nested) => serializeReply(nested, viewerKey, isAdminViewer))
+      ? reply.replies.map((nested) =>
+          serializeReply(nested, viewerKey, isAdminViewer, authorAvatars)
+        )
       : [],
   };
 }
@@ -280,10 +292,13 @@ export async function GET(req: Request) {
     }
 
     const nowMs = Date.now();
-    const metaMap = await loadPostMetaMap(
-      rows.map((row) => row.id),
-      viewerKey
-    );
+    const [metaMap, authorAvatars] = await Promise.all([
+      loadPostMetaMap(
+        rows.map((row) => row.id),
+        viewerKey
+      ),
+      resolveAuthorAvatarLookup(collectYardAuthorRefs(rows)),
+    ]);
     const serialized = rows.map((row) => {
       const likedBy = Array.isArray(row.likedBy) ? row.likedBy : [];
       const meta = metaMap.get(row.id);
@@ -299,9 +314,12 @@ export async function GET(req: Request) {
         createdAt: row.createdAt,
         nowMs,
       });
-      const isMine = Boolean(viewerKey && row.userId && row.userId === viewerKey);
+      const resolvedAuthorId = authorAvatars.resolveUserId(row.userId, row.nickname);
+      const isMine = Boolean(viewerKey && resolvedAuthorId && resolvedAuthorId === viewerKey);
       return {
         id: row.id,
+        authorUserId: resolvedAuthorId,
+        avatarUrl: authorAvatars.resolveAvatarUrl(row.userId, row.nickname),
         nickname: row.nickname,
         school: row.schoolShort,
         level: row.level,
@@ -321,7 +339,9 @@ export async function GET(req: Request) {
         poll: meta?.poll ?? null,
         replyCount,
         trendScore,
-        replies: row.replies.map((reply) => serializeReply(reply, viewerKey, isAdminViewer)),
+        replies: row.replies.map((reply) =>
+          serializeReply(reply, viewerKey, isAdminViewer, authorAvatars)
+        ),
       };
     });
 
@@ -636,10 +656,13 @@ export async function POST(req: Request) {
       savedPoll = serializePollForViewer(storedPoll, profile.userId);
     }
 
+    const authorAvatarUrl = await readAvatarUrl(profile.userId);
     return NextResponse.json(
       {
         message: {
           id: msg.id,
+          authorUserId: profile.userId,
+          avatarUrl: authorAvatarUrl,
           nickname: msg.nickname,
           schoolShort: msg.schoolShort,
           level: msg.level,

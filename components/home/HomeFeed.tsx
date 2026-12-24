@@ -32,6 +32,8 @@ import type {
 } from '@/components/shell/types';
 import { getYardTagLabel } from '@/lib/yardMedia';
 import { compressYardImage } from '@/components/yard/imageUtils';
+import { AvatarCircle } from '@/components/profile/AvatarCircle';
+import type { StudentProfileTarget } from '@/components/profile/StudentProfileModal';
 
 export interface ComposerSubmitOptions {
   postMode: 'post' | 'question' | 'poll';
@@ -93,6 +95,7 @@ interface HomeFeedProps {
   onSearchChange: (value: string) => void;
   onGoToTab: (tab: TabView) => void;
   onMessageAuthor?: (author: { nickname: string; school: string; level: string }) => void;
+  onViewProfile?: (target: StudentProfileTarget) => void;
 }
 
 function formatUpdateTime(value: string): string {
@@ -177,6 +180,7 @@ export function HomeFeed({
   onEngageUpdate,
   onGoToTab,
   onMessageAuthor,
+  onViewProfile,
 }: HomeFeedProps) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<'post' | 'question' | 'poll'>('post');
@@ -288,6 +292,17 @@ export function HomeFeed({
     const isLast = idx === total - 1;
 
     const isPending = Boolean(msg.pending);
+    const openAuthorProfile = () => {
+      if (isPending || !onViewProfile) return;
+      onViewProfile({
+        userId: msg.authorUserId ?? null,
+        nickname: msg.nickname,
+        school: msg.school,
+        level: msg.level,
+        avatarUrl: msg.avatarUrl ?? null,
+        isFounding: msg.isFounding,
+      });
+    };
 
     return (
       <article
@@ -298,9 +313,21 @@ export function HomeFeed({
       >
         {/* Left Avatar + Vertical Thread Line */}
         <div className="flex w-[44px] shrink-0 flex-col items-center">
-          <div className="jotta-ring-cyan flex h-[44px] w-[44px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface-sub)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
-            {initials.charAt(0).toUpperCase() + initials.slice(1).toLowerCase()}
-          </div>
+          <button
+            type="button"
+            disabled={isPending || !onViewProfile}
+            onClick={openAuthorProfile}
+            aria-label={`View @${msg.nickname}'s profile`}
+            className={`rounded-full transition-transform active:scale-95 ${
+              isPending || !onViewProfile ? 'cursor-default' : 'cursor-pointer'
+            }`}
+          >
+            <AvatarCircle
+              src={msg.avatarUrl}
+              name={msg.nickname}
+              className="jotta-ring-cyan h-[44px] w-[44px] border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface-sub)] font-heading text-[14px] font-bold text-[var(--text-primary)]"
+            />
+          </button>
           {!isLast && (
             <span
               aria-hidden="true"
@@ -312,9 +339,16 @@ export function HomeFeed({
         {/* Right Post Body */}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 overflow-hidden">
-            <span className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
+            <button
+              type="button"
+              disabled={isPending || !onViewProfile}
+              onClick={openAuthorProfile}
+              className={`truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)] ${
+                isPending || !onViewProfile ? 'cursor-default' : 'hover:underline'
+              }`}
+            >
               {displayName}
-            </span>
+            </button>
             {msg.isFounding && (
               <BadgeCheck
                 className="h-4 w-4 shrink-0 fill-[var(--accent-cyan)] text-[var(--bg-surface)]"
@@ -818,9 +852,11 @@ export function HomeFeed({
           onClick={() => (onOpenProfile ? onOpenProfile() : onGoToTab('home'))}
           className="flex w-[64px] shrink-0 flex-col items-center gap-1.5"
         >
-          <span className="jotta-ring-cyan flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
-            {userInitials.charAt(0).toUpperCase() + userInitials.slice(1).toLowerCase()}
-          </span>
+          <AvatarCircle
+            src={currentUser?.profile?.avatarUrl ?? null}
+            name={userInitials}
+            className="jotta-ring-cyan h-[56px] w-[56px] border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]"
+          />
           <span className="w-full truncate text-center text-[11px] font-medium text-[var(--text-secondary)]">
             {userShortName}
           </span>

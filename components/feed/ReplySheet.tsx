@@ -2,9 +2,13 @@
 
 import React, { useEffect, useRef } from 'react';
 import { Crown, Heart, MessageSquarePlus, Send, X } from 'lucide-react';
+import { AvatarCircle } from '@/components/profile/AvatarCircle';
+import type { StudentProfileTarget } from '@/components/profile/StudentProfileModal';
 
 export interface ReplySheetMessage {
   id: string;
+  authorUserId?: string | null;
+  avatarUrl?: string | null;
   nickname: string;
   school: string;
   level: string;
@@ -31,11 +35,7 @@ interface ReplySheetProps {
   onSubmit: (event: React.FormEvent, parentId: string) => void;
   onLike: (messageId: string) => void;
   onMessageAuthor?: (author: { nickname: string; school: string; level: string }) => void;
-}
-
-function getInitials(name: string): string {
-  const clean = name.replace(/^@/, '').trim();
-  return clean ? clean.slice(0, 2).toUpperCase() : 'ST';
+  onViewProfile?: (target: StudentProfileTarget) => void;
 }
 
 export function ReplySheet({
@@ -50,6 +50,7 @@ export function ReplySheet({
   onSubmit,
   onLike,
   onMessageAuthor,
+  onViewProfile,
 }: ReplySheetProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -105,15 +106,50 @@ export function ReplySheet({
         <div className="flex-1 overflow-y-auto px-4 py-3">
           {/* Parent Post */}
           <article className="flex gap-3 border-b border-[var(--border-hairline)] pb-4">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
-              {getInitials(message.nickname)}
-            </div>
+            <button
+              type="button"
+              disabled={!onViewProfile}
+              onClick={() =>
+                onViewProfile?.({
+                  userId: message.authorUserId ?? null,
+                  nickname: message.nickname,
+                  school: message.school,
+                  level: message.level,
+                  avatarUrl: message.avatarUrl ?? null,
+                  isFounding: message.isFounding,
+                })
+              }
+              aria-label={`View @${message.nickname}'s profile`}
+              className={`shrink-0 rounded-full ${onViewProfile ? 'cursor-pointer' : 'cursor-default'}`}
+            >
+              <AvatarCircle
+                src={message.avatarUrl}
+                name={message.nickname}
+                className="h-9 w-9 bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]"
+              />
+            </button>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate font-heading text-sm font-bold text-[var(--text-primary)]">
+                  <button
+                    type="button"
+                    disabled={!onViewProfile}
+                    onClick={() =>
+                      onViewProfile?.({
+                        userId: message.authorUserId ?? null,
+                        nickname: message.nickname,
+                        school: message.school,
+                        level: message.level,
+                        avatarUrl: message.avatarUrl ?? null,
+                        isFounding: message.isFounding,
+                      })
+                    }
+                    className={`truncate font-heading text-sm font-bold text-[var(--text-primary)] ${
+                      onViewProfile ? 'hover:underline' : 'cursor-default'
+                    }`}
+                  >
                     @{message.nickname}
-                  </span>
+                  </button>
                   <span className="shrink-0 text-xs font-medium text-[var(--accent-cyan)]">
                     {message.school} · {message.level}
                   </span>
@@ -186,15 +222,52 @@ export function ReplySheet({
                   key={reply.id}
                   className={`flex gap-3 py-3.5 ${reply.pending ? 'opacity-85' : ''}`}
                 >
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] font-heading text-[11px] font-bold text-[var(--text-secondary)]">
-                    {getInitials(reply.nickname)}
-                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(reply.pending) || !onViewProfile}
+                    onClick={() =>
+                      onViewProfile?.({
+                        userId: reply.authorUserId ?? null,
+                        nickname: reply.nickname,
+                        school: reply.school,
+                        level: reply.level,
+                        avatarUrl: reply.avatarUrl ?? null,
+                        isFounding: reply.isFounding,
+                      })
+                    }
+                    aria-label={`View @${reply.nickname}'s profile`}
+                    className={`shrink-0 rounded-full ${
+                      reply.pending || !onViewProfile ? 'cursor-default' : 'cursor-pointer'
+                    }`}
+                  >
+                    <AvatarCircle
+                      src={reply.avatarUrl}
+                      name={reply.nickname}
+                      className="h-8 w-8 bg-[var(--bg-surface-sub)] font-heading text-[11px] font-bold text-[var(--text-secondary)]"
+                    />
+                  </button>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate font-heading text-xs font-bold text-[var(--text-primary)]">
+                        <button
+                          type="button"
+                          disabled={Boolean(reply.pending) || !onViewProfile}
+                          onClick={() =>
+                            onViewProfile?.({
+                              userId: reply.authorUserId ?? null,
+                              nickname: reply.nickname,
+                              school: reply.school,
+                              level: reply.level,
+                              avatarUrl: reply.avatarUrl ?? null,
+                              isFounding: reply.isFounding,
+                            })
+                          }
+                          className={`truncate font-heading text-xs font-bold text-[var(--text-primary)] ${
+                            reply.pending || !onViewProfile ? 'cursor-default' : 'hover:underline'
+                          }`}
+                        >
                           @{reply.nickname}
-                        </span>
+                        </button>
                         <span className="shrink-0 text-xs text-[var(--text-secondary)]">
                           {reply.school} · {reply.level}
                         </span>

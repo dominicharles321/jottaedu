@@ -10,6 +10,8 @@ export interface School {
 
 export interface ChatMessage {
   id: string;
+  authorUserId?: string | null;
+  avatarUrl?: string | null;
   nickname: string;
   school: string;
   level: string;
@@ -148,6 +150,8 @@ export interface BootstrapData {
   }>;
   messages: Array<{
     id: string;
+    authorUserId?: string | null;
+    avatarUrl?: string | null;
     nickname: string;
     schoolShort: string;
     level: string;
@@ -167,6 +171,8 @@ export interface BootstrapData {
     } | null;
     replies: Array<{
       id: string;
+      authorUserId?: string | null;
+      avatarUrl?: string | null;
       nickname: string;
       schoolShort: string;
       level: string;
@@ -177,6 +183,8 @@ export interface BootstrapData {
       hasLiked: boolean;
       replies: Array<{
         id: string;
+        authorUserId?: string | null;
+        avatarUrl?: string | null;
         nickname: string;
         schoolShort: string;
         level: string;
