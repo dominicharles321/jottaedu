@@ -59,8 +59,10 @@ import {
 } from '@/lib/yard/optimisticQueue';
 import { AppHeader } from '@/components/shell/AppHeader';
 import { BottomNav } from '@/components/shell/BottomNav';
+import { DmToastBanner } from '@/components/shell/DmToastBanner';
 import { NotificationsDrawer, type NotificationItem } from '@/components/shell/NotificationsDrawer';
 import { SignInPromptSheet } from '@/components/shell/SignInPromptSheet';
+import { shouldShowDmToast, type UnreadMessagePreview } from '@/lib/yard/dmToast';
 import { ProfileSheet } from '@/components/profile/ProfileSheet';
 import {
   StudentProfileModal,
@@ -449,20 +451,55 @@ export default function HomePage() {
     }
   }, [showNotifications, fetchNotifications]);
 
+  const [dmToast, setDmToast] = useState<UnreadMessagePreview | null>(null);
+  const dmBaselineReadyRef = useRef(false);
+  const seenDmToastIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!currentUser) {
       setYardUnreadCount(0);
+      setDmToast(null);
+      dmBaselineReadyRef.current = false;
+      seenDmToastIdsRef.current.clear();
       return;
     }
-    if (activeTab === 'yard') return;
+    if (activeTab === 'yard') {
+      setDmToast(null);
+      return;
+    }
     let active = true;
     const syncUnread = async () => {
       try {
         const res = await fetch('/api/yard/conversations?summary=1', { cache: 'no-store' });
         if (!res.ok) return;
-        const data = (await res.json()) as { totalUnread?: number };
-        if (active && typeof data.totalUnread === 'number') {
+        const data = (await res.json()) as {
+          totalUnread?: number;
+          latestUnread?: UnreadMessagePreview | null;
+        };
+        if (!active) return;
+        if (typeof data.totalUnread === 'number') {
           setYardUnreadCount(data.totalUnread);
+        }
+        const latest = data.latestUnread ?? null;
+        if (!dmBaselineReadyRef.current) {
+          // Record existing unread message on first load so stale backlog never pops up.
+          if (latest?.messageId) {
+            seenDmToastIdsRef.current.add(latest.messageId);
+          }
+          dmBaselineReadyRef.current = true;
+          return;
+        }
+        if (
+          shouldShowDmToast({
+            activeTab,
+            latestUnread: latest,
+            baselineInitialized: dmBaselineReadyRef.current,
+            seenMessageIds: seenDmToastIdsRef.current,
+          }) &&
+          latest
+        ) {
+          seenDmToastIdsRef.current.add(latest.messageId);
+          setDmToast(latest);
         }
       } catch {
         // leave current count untouched on transient errors
@@ -473,7 +510,7 @@ export default function HomePage() {
       if (document.visibilityState === 'visible') {
         void syncUnread();
       }
-    }, 45_000);
+    }, 10_000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -1880,6 +1917,22 @@ export default function HomePage() {
           </div>
         </div>
       )}
+
+      {/* Smooth iPhone-style drop-down banner for incoming Yard DMs while on other tabs */}
+      <DmToastBanner
+        message={dmToast}
+        onDismiss={() => setDmToast(null)}
+        onOpen={(msg) => {
+          setDmToast(null);
+          setPendingDmTarget({
+            userId: msg.senderUserId,
+            conversationId: msg.conversationId,
+            nickname: msg.senderNickname,
+            school: msg.senderSchool,
+          });
+          setActiveTab('yard');
+        }}
+      />
 
       {/* Notifications Drawer (Real Server Data) */}
       <NotificationsDrawer

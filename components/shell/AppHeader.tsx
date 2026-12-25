@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Bell, Check, ChevronDown, Lock, Moon, School as SchoolIcon, Sun, UserRound } from 'lucide-react';
+import { formatCampusTickerMeta } from '@/lib/yard/dmToast';
 import type { CurrentUser, School } from './types';
 
 interface AppHeaderProps {
@@ -26,10 +27,6 @@ interface AppHeaderProps {
   onToggleTheme: () => void;
 }
 
-function getLiveDelta(school: School, rankIndex: number): number {
-  const base = Math.max(85, Math.round((school.points % 370) / 5) * 5 + (5 - Math.min(rankIndex, 4)) * 35);
-  return base;
-}
 
 export function AppHeader({
   isDarkMode,
@@ -57,7 +54,12 @@ export function AppHeader({
   const tickerSchools = sortedSchools.length > 0 ? sortedSchools : [selectedSchool];
   const safeTickerIdx = tickerSchools.length > 0 ? tickerIdx % tickerSchools.length : 0;
   const activeTickerSchool = tickerSchools[safeTickerIdx] ?? selectedSchool;
-  const activeTickerDelta = getLiveDelta(activeTickerSchool, safeTickerIdx);
+  const leaderPoints = tickerSchools[0]?.points ?? 0;
+  const activeTickerMeta = formatCampusTickerMeta({
+    rankIndex: safeTickerIdx,
+    points: activeTickerSchool.points,
+    leaderPoints,
+  });
 
   // Smooth live Campus Wars ticker rotation (pauses when tab is hidden)
   useEffect(() => {
@@ -294,7 +296,7 @@ export function AppHeader({
 
       {/* Row 2: Live Rotating Campus Wars Ticker */}
       {showCampusWarsTicker && (
-        <div className="flex h-[44px] w-full items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3">
+        <div className="flex h-[44px] w-full items-center justify-between gap-1.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3">
           <div
             role="button"
             tabIndex={0}
@@ -307,27 +309,27 @@ export function AppHeader({
               }
             }}
             aria-label={`Campus Wars rank ${safeTickerIdx + 1} ${activeTickerSchool.short} ${activeTickerSchool.points.toLocaleString()} points`}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 overflow-hidden"
           >
-            <span className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--accent-violet)]/60 bg-[var(--accent-violet-tint)] px-2.5 text-[11px] font-bold leading-none text-[var(--accent-violet)]">
-              Campus Wars
+            <span className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--accent-violet)]/60 bg-[var(--accent-violet-tint)] px-2 text-[10.5px] font-bold leading-none text-[var(--accent-violet)]">
+              Wars
             </span>
 
             <div
               key={`${activeTickerSchool.id}-${safeTickerIdx}`}
-              className="jotta-ticker-in flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[12.5px] tabular-nums"
+              className="jotta-ticker-in flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[12px] tabular-nums"
             >
               <span className="shrink-0 font-extrabold text-[var(--accent-cyan)]">
                 #{safeTickerIdx + 1}
               </span>
-              <span className="truncate font-heading font-extrabold text-[var(--text-primary)]">
+              <span className="shrink-0 font-heading font-extrabold text-[var(--text-primary)]">
                 {activeTickerSchool.short}
               </span>
-              <span className="shrink-0 font-medium text-[var(--text-secondary)]">
+              <span className="truncate font-medium text-[var(--text-secondary)]">
                 {activeTickerSchool.points.toLocaleString()} pts
               </span>
               <span className="shrink-0 font-bold text-[var(--accent-positive)]">
-                +{activeTickerDelta}
+                {activeTickerMeta}
               </span>
             </div>
           </div>
@@ -336,7 +338,7 @@ export function AppHeader({
             type="button"
             onClick={handleNextTicker}
             aria-label="Show next ranked university"
-            className="jotta-press inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 text-[11.5px] font-bold text-[var(--text-primary)] hover:border-[var(--accent-cyan)]/60"
+            className="jotta-press inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--accent-cyan)]/60"
           >
             Next
           </button>

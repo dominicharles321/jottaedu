@@ -160,21 +160,106 @@ export async function GET(request: Request) {
 
     const url = new URL(request.url);
     if (url.searchParams.get('summary') === '1') {
-      const summaryRows = await db.$queryRaw<Array<{ totalUnread: number }>>`
-        SELECT COUNT(*)::int AS "totalUnread"
-        FROM "ChatMessage" m
-        INNER JOIN "ConversationMember" cm
-          ON cm."conversationId" = m."conversationId"
-         AND cm."userId" = ${userId}
-        INNER JOIN "Conversation" c
-          ON c."id" = m."conversationId"
-        WHERE c."isActive" = true
-          AND m."isDeleted" = false
-          AND m."senderId" <> ${userId}
-          AND m."createdAt" > cm."lastReadAt"
-      `;
+      const [summaryRows, mutedIds] = await Promise.all([
+        db.$queryRaw<Array<{ totalUnread: number }>>`
+          SELECT COUNT(*)::int AS "totalUnread"
+          FROM "ChatMessage" m
+          INNER JOIN "ConversationMember" cm
+            ON cm."conversationId" = m."conversationId"
+           AND cm."userId" = ${userId}
+          INNER JOIN "Conversation" c
+            ON c."id" = m."conversationId"
+          WHERE c."isActive" = true
+            AND m."isDeleted" = false
+            AND m."senderId" <> ${userId}
+            AND m."createdAt" > cm."lastReadAt"
+        `,
+        readMutedConversationIds(userId),
+      ]);
+
+      const totalUnread = Number(summaryRows[0]?.totalUnread ?? 0);
+      let latestUnread: {
+        messageId: string;
+        conversationId: string;
+        conversationType: string;
+        conversationTitle: string | null;
+        senderUserId: string;
+        senderNickname: string;
+        senderSchool: string;
+        senderAvatarUrl: string | null;
+        preview: string;
+        createdAt: string;
+      } | null = null;
+
+      if (totalUnread > 0) {
+        const recentRows = await db.$queryRaw<
+          Array<{
+            messageId: string;
+            conversationId: string;
+            conversationType: string;
+            conversationTitle: string | null;
+            senderUserId: string;
+            content: string;
+            createdAt: Date;
+            senderNickname: string | null;
+            senderSchool: string | null;
+          }>
+        >`
+          SELECT
+            m."id" AS "messageId",
+            m."conversationId" AS "conversationId",
+            c."type"::text AS "conversationType",
+            c."title" AS "conversationTitle",
+            m."senderId" AS "senderUserId",
+            m."content" AS "content",
+            m."createdAt" AS "createdAt",
+            p."nickname" AS "senderNickname",
+            s."shortName" AS "senderSchool"
+          FROM "ChatMessage" m
+          INNER JOIN "ConversationMember" cm
+            ON cm."conversationId" = m."conversationId"
+           AND cm."userId" = ${userId}
+          INNER JOIN "Conversation" c
+            ON c."id" = m."conversationId"
+          LEFT JOIN "Profile" p
+            ON p."userId" = m."senderId"
+          LEFT JOIN "School" s
+            ON s."id" = p."schoolId"
+          WHERE c."isActive" = true
+            AND m."isDeleted" = false
+            AND m."senderId" <> ${userId}
+            AND m."createdAt" > cm."lastReadAt"
+          ORDER BY m."createdAt" DESC
+          LIMIT 5
+        `.catch(() => []);
+
+        const firstUnmuted = recentRows.find((row) => !mutedIds.has(row.conversationId));
+        if (firstUnmuted) {
+          const decrypted = decryptChatContent(firstUnmuted.conversationId, firstUnmuted.content);
+          const avatars = await readAvatarUrlMap([firstUnmuted.senderUserId]).catch(
+            () => new Map<string, string>()
+          );
+          latestUnread = {
+            messageId: firstUnmuted.messageId,
+            conversationId: firstUnmuted.conversationId,
+            conversationType: firstUnmuted.conversationType,
+            conversationTitle: firstUnmuted.conversationTitle,
+            senderUserId: firstUnmuted.senderUserId,
+            senderNickname: firstUnmuted.senderNickname?.trim() || 'Classmate',
+            senderSchool: firstUnmuted.senderSchool?.trim() || '',
+            senderAvatarUrl: avatars.get(firstUnmuted.senderUserId) ?? null,
+            preview: formatMessagePreview(decrypted).slice(0, 120),
+            createdAt:
+              firstUnmuted.createdAt instanceof Date
+                ? firstUnmuted.createdAt.toISOString()
+                : new Date(firstUnmuted.createdAt).toISOString(),
+          };
+        }
+      }
+
       return NextResponse.json({
-        totalUnread: Number(summaryRows[0]?.totalUnread ?? 0),
+        totalUnread,
+        latestUnread,
       });
     }
 

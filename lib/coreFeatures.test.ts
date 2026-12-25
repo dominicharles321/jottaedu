@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createECDH, randomBytes } from 'node:crypto';
 import { getDefaultLectureSections, getLectureDepthConfig } from './ai/contentPipeline';
+import { formatCampusTickerMeta, shouldShowDmToast, type UnreadMessagePreview } from './yard/dmToast';
 import { buildWebPushRequest, parsePushSubscriptionInput } from './webPush';
 import {
   decodeStoragePointer,
@@ -1028,6 +1029,64 @@ test('lectureDepth config scales section count, word budget, SVG requirement, an
   assert.equal(deepSections.filter((s) => s.includeFadedPractice).length, 1);
   assert.equal(deepSections.filter((s) => s.includeQuickCheck).length, 3);
 });
+
+test('dmToast gates banners properly off-Yard and formatCampusTickerMeta computes real rank gaps', () => {
+  const sample: UnreadMessagePreview = {
+    messageId: 'm-1',
+    conversationId: 'c-1',
+    conversationType: 'DM',
+    conversationTitle: null,
+    senderUserId: 'u-2',
+    senderNickname: 'Tobi',
+    senderSchool: 'UNILAG',
+    senderAvatarUrl: null,
+    preview: 'Bro did you solve Q4?',
+    createdAt: '2026-12-25T02:00:00.000Z',
+  };
+
+  assert.equal(
+    shouldShowDmToast({
+      activeTab: 'home',
+      latestUnread: sample,
+      baselineInitialized: false,
+      seenMessageIds: new Set(),
+    }),
+    false
+  );
+  assert.equal(
+    shouldShowDmToast({
+      activeTab: 'yard',
+      latestUnread: sample,
+      baselineInitialized: true,
+      seenMessageIds: new Set(),
+    }),
+    false
+  );
+  assert.equal(
+    shouldShowDmToast({
+      activeTab: 'courses',
+      latestUnread: sample,
+      baselineInitialized: true,
+      seenMessageIds: new Set(['m-1']),
+    }),
+    false
+  );
+  assert.equal(
+    shouldShowDmToast({
+      activeTab: 'home',
+      latestUnread: sample,
+      baselineInitialized: true,
+      seenMessageIds: new Set(),
+    }),
+    true
+  );
+
+  assert.equal(formatCampusTickerMeta({ rankIndex: 0, points: 0, leaderPoints: 0 }), 'New season');
+  assert.equal(formatCampusTickerMeta({ rankIndex: 0, points: 500, leaderPoints: 500 }), 'Leading');
+  assert.equal(formatCampusTickerMeta({ rankIndex: 1, points: 500, leaderPoints: 500 }), 'Tied #1');
+  assert.equal(formatCampusTickerMeta({ rankIndex: 2, points: 320, leaderPoints: 500 }), '-180 to #1');
+});
+
 
 
 

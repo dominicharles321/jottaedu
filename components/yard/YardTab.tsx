@@ -117,6 +117,7 @@ interface ConversationSummary {
 
 export interface DmTarget {
   userId?: string;
+  conversationId?: string;
   nickname: string;
   school: string;
   level?: string;
@@ -881,10 +882,14 @@ export function YardTab({
     }
   };
 
-  // Consume external DM triggers (from HomeFeed or ReplySheet)
+  // Consume external DM triggers (from HomeFeed, ReplySheet, or iOS DM banner)
   useEffect(() => {
     if (!pendingDmTarget) return;
-    void startOrOpenDm(pendingDmTarget);
+    if (pendingDmTarget.conversationId) {
+      setActiveThreadId(pendingDmTarget.conversationId);
+    } else {
+      void startOrOpenDm(pendingDmTarget);
+    }
     onPendingDmConsumed?.();
   }, [onPendingDmConsumed, pendingDmTarget, startOrOpenDm]);
 

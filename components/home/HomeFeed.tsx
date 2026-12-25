@@ -247,10 +247,14 @@ export function HomeFeed({
     sortedSchools.find((s) => s.short !== selectedSchool.short) ?? selectedSchool;
   const userShortName = currentUser?.profile?.nickname ?? 'You';
   const userInitials = (currentUser?.profile?.nickname ?? 'Me').slice(0, 2);
-  const pqCountLabel =
-    homeQuickCourses.length > 0
-      ? `${homeQuickCourses.reduce((sum, c) => sum + c.topicCount, 0)} Notes`
-      : '0 Notes';
+  const totalTopicsCount = homeQuickCourses.reduce((sum, c) => sum + c.topicCount, 0);
+  const pqCountLabel = `${totalTopicsCount} ${totalTopicsCount === 1 ? 'Note' : 'Notes'}`;
+  const mySchoolPostCount = homeYardFeed.filter(
+    (msg) => msg.school === selectedSchool.short
+  ).length;
+  const secondSchoolPostCount = homeYardFeed.filter(
+    (msg) => msg.school === secondSchool.short
+  ).length;
 
   const currentFeedLabel =
     feedTab === 'updates'
@@ -636,8 +640,8 @@ export function HomeFeed({
               className="h-4 w-4 shrink-0 fill-[var(--accent-cyan)] text-[var(--bg-surface)]"
               strokeWidth={2}
             />
-            <span className="truncate text-[12.5px] text-[var(--text-secondary)]">
-              @factcap_ng · Live
+            <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--text-secondary)]">
+              {blitzCards.length > 0 ? `${blitzCards.length} today` : 'Daily'}
             </span>
           </div>
 
@@ -824,9 +828,9 @@ export function HomeFeed({
 
   return (
     <div className="-mx-3 pb-6">
-      {/* 1. Horizontal Live Stories / Campus Rings Strip */}
+      {/* 1. Horizontal Campus Rooms & Shortcuts Strip (Real counts only) */}
       <section
-        aria-label="Live campus rooms"
+        aria-label="Campus shortcuts"
         className="no-scrollbar flex items-start gap-3 overflow-x-auto px-3.5 pb-2 pt-3"
       >
         <button
@@ -836,12 +840,14 @@ export function HomeFeed({
         >
           <span className="jotta-ring-cyan relative flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
             {selectedSchool.short.slice(0, 2)}
-            <span className="absolute -bottom-1.5 rounded-full bg-[var(--accent-cyan)] px-2 py-0.5 font-heading text-[9.5px] font-extrabold leading-none text-[var(--accent-cyan-fg)]">
-              Live
-            </span>
+            {mySchoolPostCount > 0 && (
+              <span className="absolute -bottom-1.5 whitespace-nowrap rounded-full bg-[var(--accent-cyan)] px-2 py-0.5 font-heading text-[9.5px] font-extrabold leading-none tabular-nums text-[var(--accent-cyan-fg)]">
+                {mySchoolPostCount}
+              </span>
+            )}
           </span>
           <span className="w-full truncate text-center text-[11px] font-medium text-[var(--text-secondary)]">
-            {selectedSchool.short} Live
+            {selectedSchool.short} Yard
           </span>
         </button>
 
@@ -867,9 +873,11 @@ export function HomeFeed({
         >
           <span className="jotta-ring-violet relative flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 border-[var(--accent-violet)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
             {secondSchool.short.slice(0, 2)}
-            <span className="absolute -bottom-1.5 rounded-full bg-[var(--accent-cyan)] px-2 py-0.5 font-heading text-[9.5px] font-extrabold leading-none text-[var(--accent-cyan-fg)]">
-              Live
-            </span>
+            {secondSchoolPostCount > 0 && (
+              <span className="absolute -bottom-1.5 rounded-full bg-[var(--accent-violet)] px-2 py-0.5 font-heading text-[9.5px] font-extrabold leading-none tabular-nums text-[var(--accent-violet-fg)]">
+                {secondSchoolPostCount}
+              </span>
+            )}
           </span>
           <span className="w-full truncate text-center text-[11px] font-medium text-[var(--text-secondary)]">
             {secondSchool.short} Yard
@@ -884,11 +892,16 @@ export function HomeFeed({
           }}
           className="flex w-[64px] shrink-0 flex-col items-center gap-1.5"
         >
-          <span className="jotta-ring-cyan flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
+          <span className="jotta-ring-cyan relative flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 border-[var(--accent-cyan)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
             SU
+            {schoolUpdates.length > 0 && (
+              <span className="absolute -bottom-1.5 whitespace-nowrap rounded-full bg-[var(--accent-positive)] px-2 py-0.5 font-heading text-[9.5px] font-extrabold leading-none tabular-nums text-white">
+                {schoolUpdates.length} new
+              </span>
+            )}
           </span>
           <span className="w-full truncate text-center text-[11px] font-medium text-[var(--text-secondary)]">
-            SUG Notice
+            Notices
           </span>
         </button>
 
@@ -897,8 +910,13 @@ export function HomeFeed({
           onClick={() => onGoToTab('blitz')}
           className="flex w-[64px] shrink-0 flex-col items-center gap-1.5"
         >
-          <span className="jotta-ring-violet flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 border-[var(--accent-violet)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
+          <span className="jotta-ring-violet relative flex h-[56px] w-[56px] items-center justify-center rounded-full border-2 border-[var(--accent-violet)] bg-[var(--bg-surface)] font-heading text-[14px] font-bold text-[var(--text-primary)]">
             FC
+            {blitzCards.length > 0 && (
+              <span className="absolute -bottom-1.5 rounded-full bg-[var(--accent-violet)] px-2 py-0.5 font-heading text-[9.5px] font-extrabold leading-none tabular-nums text-[var(--accent-violet-fg)]">
+                {blitzCards.length}
+              </span>
+            )}
           </span>
           <span className="w-full truncate text-center text-[11px] font-medium text-[var(--text-secondary)]">
             Fact/Cap
@@ -913,12 +931,21 @@ export function HomeFeed({
       >
         <button
           type="button"
-          onClick={() => onGoToTab('courses')}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent-cyan)]/60 bg-[var(--accent-cyan-tint)] px-3.5 text-[12.5px] font-bold text-[var(--accent-cyan)] transition-transform active:scale-95"
+          onClick={onOpenCoach}
+          className="jotta-btn-cyan inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent-cyan)] px-4 text-[13px] font-extrabold text-[var(--accent-cyan-fg)] shadow-sm transition-transform active:scale-95"
         >
-          <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-          <span className="whitespace-nowrap">PQ Vault</span>
-          <span className="tabular-nums opacity-90">{pqCountLabel}</span>
+          <Camera className="h-4 w-4 shrink-0" strokeWidth={2.4} />
+          <span className="whitespace-nowrap">Snap Question</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onGoToTab('courses')}
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
+        >
+          <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+          <span className="whitespace-nowrap">Courses</span>
+          <span className="tabular-nums text-[var(--text-secondary)]">{pqCountLabel}</span>
         </button>
 
         <button
@@ -933,20 +960,14 @@ export function HomeFeed({
 
         <button
           type="button"
-          onClick={onOpenCoach}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
-        >
-          <Camera className="h-3.5 w-3.5 shrink-0 text-[var(--accent-violet)]" strokeWidth={2.2} />
-          <span className="whitespace-nowrap">Snap Q</span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => onFeedTabChange('updates')}
           className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-semibold text-[var(--text-primary)] transition-transform active:scale-95"
         >
           <Megaphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent-positive)]" strokeWidth={2.2} />
           <span className="whitespace-nowrap">Notices</span>
+          {schoolUpdates.length > 0 && (
+            <span className="tabular-nums text-[var(--text-secondary)]">{schoolUpdates.length}</span>
+          )}
         </button>
       </section>
 
