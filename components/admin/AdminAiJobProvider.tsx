@@ -22,6 +22,7 @@ import {
   type AiDisciplineChoice,
   type AiProviderChoice,
   type AiWriterJob,
+  type LectureDepthChoice,
 } from '@/lib/admin/aiWriterJobs';
 
 export interface StartSingleJobInput {
@@ -34,6 +35,7 @@ export interface StartSingleJobInput {
   discipline: AiDisciplineChoice;
   providerPreference: AiProviderChoice;
   questionCount: number;
+  depth?: LectureDepthChoice;
   existingTopicId?: string;
   order?: number;
   isFreePreview?: boolean;
@@ -48,6 +50,7 @@ export interface StartBatchJobInput {
   discipline: AiDisciplineChoice;
   providerPreference: AiProviderChoice;
   questionCount: number;
+  depth?: LectureDepthChoice;
   existingTitles: string[];
   startingOrder: number;
   items: Array<{ chapter: string; topicTitle: string }>;
@@ -148,6 +151,7 @@ export function AdminAiJobProvider({ children }: { children: ReactNode }) {
               discipline: input.discipline,
               providerPreference: input.providerPreference,
               questionCount: input.questionCount,
+              depth: input.depth ?? 'STANDARD',
             },
             {
               shouldStop: () => cancelRef.current,
@@ -335,6 +339,7 @@ export function AdminAiJobProvider({ children }: { children: ReactNode }) {
                 discipline: input.discipline,
                 providerPreference: input.providerPreference,
                 questionCount: input.questionCount,
+                depth: input.depth ?? 'STANDARD',
               },
               {
                 shouldStop: () => cancelRef.current,

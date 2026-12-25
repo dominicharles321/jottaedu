@@ -10,6 +10,7 @@ import {
   generateTopicDraft,
   type AcademicDiscipline,
   type AiProviderPreference,
+  type LectureDepth,
   type LectureSectionSpec,
 } from '@/lib/ai/contentPipeline';
 import { checkAndRecordRateLimit } from '@/lib/security';
@@ -170,6 +171,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'One or more generation fields are too long.' }, { status: 400 });
     }
 
+    const depth: LectureDepth = body.depth === 'DEEP' ? 'DEEP' : 'STANDARD';
+
     const draftInput = {
       courseCode,
       courseTitle,
@@ -179,6 +182,7 @@ export async function POST(request: Request) {
       discipline,
       providerPreference,
       questionCount,
+      depth,
       fastMode: Boolean(body.fastMode),
     };
 

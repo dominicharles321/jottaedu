@@ -14,6 +14,40 @@ export type AcademicDiscipline =
   | 'GENERAL_SCIENCE';
 
 export type AiProviderPreference = 'AUTO' | 'GROQ' | 'GEMINI';
+export type LectureDepth = 'STANDARD' | 'DEEP';
+
+export interface LectureDepthConfig {
+  depth: LectureDepth;
+  sectionCount: number;
+  maxSections: number;
+  minWords: number;
+  maxWords: number;
+  requireSvg: boolean;
+  workedExampleLabel: string;
+}
+
+export function getLectureDepthConfig(depth?: LectureDepth): LectureDepthConfig {
+  if (depth === 'DEEP') {
+    return {
+      depth: 'DEEP',
+      sectionCount: 5,
+      maxSections: 5,
+      minWords: 450,
+      maxWords: 680,
+      requireSvg: true,
+      workedExampleLabel: 'TWO OR THREE',
+    };
+  }
+  return {
+    depth: 'STANDARD',
+    sectionCount: 3,
+    maxSections: 4,
+    minWords: 350,
+    maxWords: 550,
+    requireSvg: false,
+    workedExampleLabel: 'ONE OR TWO',
+  };
+}
 
 export interface ExtractedTocChapter {
   chapter: string;
@@ -29,6 +63,7 @@ export interface TopicDraftInput {
   discipline?: AcademicDiscipline;
   providerPreference?: AiProviderPreference;
   questionCount?: number;
+  depth?: LectureDepth;
   fastMode?: boolean;
 }
 
@@ -341,25 +376,61 @@ function buildBlueprintPrompt(
   input: TopicDraftInput,
   discipline: Exclude<AcademicDiscipline, 'AUTO'>
 ): string {
-  return `You are planning a deeply beginner-friendly, conversational lecture note for Jotta Academic (Nigerian universities first, global academic standards).
-Course: ${input.courseCode} — ${input.courseTitle}
-Discipline: ${DISCIPLINE_LABELS[discipline]}
-Chapter: ${input.chapter}
-Topic: ${input.topicTitle}
-${input.specialInstructions?.trim() ? `Course-specific instructions: ${input.specialInstructions.trim()}` : ''}
+  const cfg = getLectureDepthConfig(input.depth);
+  const svgRule = cfg.requireSvg
+    ? `4. REQUIRED: Include ONE crisp, labeled multi-color \`\`\`svg block (viewBox="0 0 600 340", xmlns="http://www.w3.org/2000/svg", soft #F8FAFC background, clean shapes/axes/arrows/labels, legible font-size 11–14, escape ampersands as &amp;, NO blank lines inside <svg>, NO scripts/external URLs).`
+    : `4. Optionally ONE crisp \`\`\`svg block (viewBox="0 0 600 340", xmlns="http://www.w3.org/2000/svg", soft #F8FAFC background, NO blank lines inside <svg>) ONLY if a visual graph/schematic genuinely helps.`;
 
-DISCIPLINE RULES:
-${disciplineInstructions(discipline)}
-
-${LECTURE_VOICE_RULES}
-
-TASK — PASS 1 (LECTURE BLUEPRINT + OPENING):
-Do NOT write the whole lesson yet. Plan a 3-section beginner-first lecture flow AND write the opening hook + visual map so the student understands the big picture before any technical jargon appears.
-
-Return ONLY valid JSON matching:
-{
-  "openingMarkdown": "Markdown string containing ONLY:\n1. A warm, conversational 'Why this matters:' paragraph (2-3 sentences connecting the topic to real life or exams without unexplained jargon).\n2. A 'Simple:' paragraph (everyday analogy a beginner gets in 10 seconds).\n3. A visual-first \`\`\`flow block (title, discipline, direction: vertical, caption, 3-5 '- Step Title | Short explanation | cyan/violet/positive' lines).\n4. Optionally ONE crisp \`\`\`svg block (viewBox=\"0 0 600 340\", xmlns=\"http://www.w3.org/2000/svg\", soft #F8FAFC background, NO blank lines inside <svg>) ONLY if a visual graph/schematic genuinely helps.",
-  "sections": [
+  const sectionsSpec =
+    cfg.depth === 'DEEP'
+      ? `[
+    {
+      "title": "Section 1 title (concrete intuition & building from zero)",
+      "goal": "Introduce the topic through relatable everyday scenes and plain English before any jargon",
+      "termsToIntroduceFromZero": ["Core Term 1", "Core Term 2"],
+      "includeWorkedSteps": false,
+      "includeFadedPractice": false,
+      "includeQuickCheck": false,
+      "includePauseAndWhy": true
+    },
+    {
+      "title": "Section 2 title (why the core rule or mechanism really works)",
+      "goal": "Discover how and why the core mechanism works step-by-step, THEN give the formal definition",
+      "termsToIntroduceFromZero": ["Main rule or mechanism"],
+      "includeWorkedSteps": false,
+      "includeFadedPractice": false,
+      "includeQuickCheck": true,
+      "includePauseAndWhy": true
+    },
+    {
+      "title": "Section 3 title (guided worked examples: easy to standard)",
+      "goal": "Walk slowly through 2–3 concrete worked examples with every single reasoning bridge shown",
+      "termsToIntroduceFromZero": [],
+      "includeWorkedSteps": true,
+      "includeFadedPractice": false,
+      "includeQuickCheck": true,
+      "includePauseAndWhy": false
+    },
+    {
+      "title": "Section 4 title (harder applications & real exam twists)",
+      "goal": "Apply the concept to trickier Nigerian university exam problems and edge cases",
+      "termsToIntroduceFromZero": [],
+      "includeWorkedSteps": true,
+      "includeFadedPractice": false,
+      "includeQuickCheck": true,
+      "includePauseAndWhy": false
+    },
+    {
+      "title": "Section 5 title (classic mistakes, guided finish & mastery)",
+      "goal": "Expose common mistakes, warn about exam traps, and let the student finish a half-solved problem",
+      "termsToIntroduceFromZero": [],
+      "includeWorkedSteps": false,
+      "includeFadedPractice": true,
+      "includeQuickCheck": false,
+      "includePauseAndWhy": true
+    }
+  ]`
+      : `[
     {
       "title": "Section 1 title (concrete intuition & building from zero)",
       "goal": "Exact teaching goal for a total beginner",
@@ -387,7 +458,28 @@ Return ONLY valid JSON matching:
       "includeQuickCheck": false,
       "includePauseAndWhy": true
     }
-  ],
+  ]`;
+
+  return `You are planning a deeply beginner-friendly, conversational lecture note for Jotta Academic (Nigerian universities first, global academic standards).
+Course: ${input.courseCode} — ${input.courseTitle}
+Discipline: ${DISCIPLINE_LABELS[discipline]}
+Chapter: ${input.chapter}
+Topic: ${input.topicTitle}
+Lecture Depth: ${cfg.depth === 'DEEP' ? 'DEEP DIVE (5 rich sections, comprehensive textbook-clarity teaching with multiple worked examples)' : 'STANDARD (3 focused sections)'}
+${input.specialInstructions?.trim() ? `Course-specific instructions: ${input.specialInstructions.trim()}` : ''}
+
+DISCIPLINE RULES:
+${disciplineInstructions(discipline)}
+
+${LECTURE_VOICE_RULES}
+
+TASK — PASS 1 (LECTURE BLUEPRINT + OPENING):
+Do NOT write the whole lesson yet. Plan a ${cfg.sectionCount}-section beginner-first lecture flow AND write the opening hook + visual map so the student understands the big picture before any technical jargon appears.
+
+Return ONLY valid JSON matching:
+{
+  "openingMarkdown": "Markdown string containing ONLY:\n1. A warm, conversational 'Why this matters:' paragraph (2-3 sentences connecting the topic to real life or exams without unexplained jargon).\n2. A 'Simple:' paragraph (everyday analogy a beginner gets in 10 seconds).\n3. A visual-first \`\`\`flow block (title, discipline, direction: vertical, caption, 3-5 '- Step Title | Short explanation | cyan/violet/positive' lines).\n${svgRule}",
+  "sections": ${sectionsSpec},
   "gistSummary": "4 concise bullet points starting with '- ' for a 60-second recap"
 }`;
 }
@@ -421,7 +513,60 @@ const BLUEPRINT_FORMAT: Interactions.TextResponseFormat = {
   },
 };
 
-function defaultSectionsFor(topicTitle: string): LectureSectionSpec[] {
+export function getDefaultLectureSections(
+  topicTitle: string,
+  depth: LectureDepth = 'STANDARD'
+): LectureSectionSpec[] {
+  if (depth === 'DEEP') {
+    return [
+      {
+        title: `The Big Idea Behind ${topicTitle}`,
+        goal: 'Build warm plain-English intuition from everyday scenes before introducing any formal terms.',
+        termsToIntroduceFromZero: [topicTitle],
+        includeWorkedSteps: false,
+        includeFadedPractice: false,
+        includeQuickCheck: false,
+        includePauseAndWhy: true,
+      },
+      {
+        title: 'How & Why It Really Works',
+        goal: 'Unpack the underlying rule or mechanism slowly step by step, then connect it to the official definition.',
+        termsToIntroduceFromZero: [],
+        includeWorkedSteps: false,
+        includeFadedPractice: false,
+        includeQuickCheck: true,
+        includePauseAndWhy: true,
+      },
+      {
+        title: 'Worked Walkthroughs (Easy to Standard)',
+        goal: 'Walk slowly through 2–3 concrete problems showing every single algebra or reasoning bridge.',
+        termsToIntroduceFromZero: [],
+        includeWorkedSteps: true,
+        includeFadedPractice: false,
+        includeQuickCheck: true,
+        includePauseAndWhy: false,
+      },
+      {
+        title: 'Harder Applications & Exam Twists',
+        goal: 'Solve richer multi-step exam-style examples and unpack tricky edge cases calmly.',
+        termsToIntroduceFromZero: [],
+        includeWorkedSteps: true,
+        includeFadedPractice: false,
+        includeQuickCheck: true,
+        includePauseAndWhy: false,
+      },
+      {
+        title: 'Watch Out for Traps & Try Finishing One',
+        goal: 'Highlight classic exam traps and guide the student through finishing a half-solved problem.',
+        termsToIntroduceFromZero: [],
+        includeWorkedSteps: false,
+        includeFadedPractice: true,
+        includeQuickCheck: false,
+        includePauseAndWhy: true,
+      },
+    ];
+  }
+
   return [
     {
       title: `The Big Idea Behind ${topicTitle}`,
@@ -476,9 +621,10 @@ export async function generateLectureBlueprint(input: TopicDraftInput): Promise<
       ? obj.gistSummary.trim()
       : `- Core intuition of ${input.topicTitle}\n- Step-by-step method\n- Common exam traps to avoid\n- Practical applications`;
 
+  const cfg = getLectureDepthConfig(input.depth);
   const rawSections = Array.isArray(obj.sections) ? obj.sections : [];
   const parsedSections: LectureSectionSpec[] = rawSections
-    .slice(0, 4)
+    .slice(0, cfg.maxSections)
     .flatMap((entry, idx): LectureSectionSpec[] => {
       if (!entry || typeof entry !== 'object') return [];
       const rec = entry as Record<string, unknown>;
@@ -491,25 +637,40 @@ export async function generateLectureBlueprint(input: TopicDraftInput): Promise<
             .map((t) => t.trim())
             .filter(Boolean)
         : [];
+      const lastIdx = cfg.sectionCount - 1;
       return [
         {
           title,
           goal: goal || `Explain ${title} clearly for a beginner.`,
           termsToIntroduceFromZero: terms,
           includeWorkedSteps:
-            typeof rec.includeWorkedSteps === 'boolean' ? rec.includeWorkedSteps : idx === 1,
+            typeof rec.includeWorkedSteps === 'boolean'
+              ? rec.includeWorkedSteps
+              : cfg.depth === 'DEEP'
+                ? idx === 2 || idx === 3
+                : idx === 1,
           includeFadedPractice:
-            typeof rec.includeFadedPractice === 'boolean' ? rec.includeFadedPractice : idx === 2,
+            typeof rec.includeFadedPractice === 'boolean'
+              ? rec.includeFadedPractice
+              : idx === lastIdx,
           includeQuickCheck:
-            typeof rec.includeQuickCheck === 'boolean' ? rec.includeQuickCheck : idx === 1,
+            typeof rec.includeQuickCheck === 'boolean'
+              ? rec.includeQuickCheck
+              : cfg.depth === 'DEEP'
+                ? idx >= 1 && idx <= 3
+                : idx === 1,
           includePauseAndWhy:
-            typeof rec.includePauseAndWhy === 'boolean' ? rec.includePauseAndWhy : idx === 0,
+            typeof rec.includePauseAndWhy === 'boolean'
+              ? rec.includePauseAndWhy
+              : idx === 0 || idx === lastIdx,
         },
       ];
     });
 
   const sections =
-    parsedSections.length >= 2 ? parsedSections : defaultSectionsFor(input.topicTitle);
+    parsedSections.length >= 2
+      ? parsedSections
+      : getDefaultLectureSections(input.topicTitle, cfg.depth);
 
   return {
     openingMarkdown,
@@ -529,6 +690,7 @@ function buildSectionPrompt(params: {
   priorSummary?: string;
 }): string {
   const { input, discipline, section, sectionIndex, totalSections, priorSummary } = params;
+  const cfg = getLectureDepthConfig(input.depth);
   const termsLine = section.termsToIntroduceFromZero.length
     ? `Terms you MUST introduce from zero (explain plain intuition + why it works BEFORE using the name): ${section.termsToIntroduceFromZero.join(', ')}`
     : 'Keep introducing any new technical term in plain words before naming it.';
@@ -547,7 +709,7 @@ Pause & Why: <Thought-provoking beginner "why" question?> | <Clear 1-2 sentence 
   }
   if (section.includeWorkedSteps) {
     blocksNeeded.push(
-      `ONE OR TWO detailed worked walkthroughs (start simple, then one richer example) formatted EXACTLY inside \`\`\`steps fences like:
+      `${cfg.workedExampleLabel} detailed worked walkthroughs (start simple, then build up) formatted EXACTLY inside \`\`\`steps fences like:
 \`\`\`steps
 title: Worked Example — <clear short title>
 problem: <full problem statement>
@@ -609,7 +771,7 @@ ${termsLine}
 
 EQUATIONS & FORMATTING:
 - Use LaTeX with $...$ inline and $$...$$ on standalone lines for textbook equations — NEVER backticks for math expressions.
-- Keep paragraphs conversational and readable (350–550 words of genuine teaching depth, not rushed bullets).
+- Keep paragraphs conversational and readable (${cfg.minWords}–${cfg.maxWords} words of genuine teaching depth, not rushed bullets).${cfg.depth === 'DEEP' ? ' Walk through every intuition and edge case warmly so a beginner never feels rushed.' : ''}
 - Start the markdown directly with: ## ${section.title}
 ${blocksNeeded.length ? `\nREQUIRED INTERACTIVE BLOCKS IN THIS SECTION:\n${blocksNeeded.map((b, i) => `${i + 1}. ${b}`).join('\n\n')}` : ''}
 

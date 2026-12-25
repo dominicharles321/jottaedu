@@ -142,6 +142,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
   const [discipline, setDiscipline] = useState<DisciplineChoice>('AUTO');
   const [providerPref, setProviderPref] = useState<ProviderChoice>('AUTO');
   const [questionCount, setQuestionCount] = useState<number>(5);
+  const [lectureDepth, setLectureDepth] = useState<'STANDARD' | 'DEEP'>('STANDARD');
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
   const [previewSurface, setPreviewSurface] = useState<PreviewSurface>(isDarkMode ? 'midnight' : 'paper');
   const [previewLens, setPreviewLens] = useState<LessonLens>('all');
@@ -641,6 +642,7 @@ export function ContentAiTab({ isDarkMode }: ContentAiTabProps) {
       discipline,
       providerPreference: providerPref,
       questionCount,
+      depth: lectureDepth,
       existingTopicId: selectedTopic?.id,
       order: Number.isFinite(Number(order)) ? Number(order) : 0,
       isFreePreview,
@@ -1274,6 +1276,7 @@ labels:
       discipline,
       providerPreference: providerPref,
       questionCount,
+      depth: lectureDepth,
       existingTitles: selectedCourse.topics.map((t) => t.title),
       startingOrder: selectedCourse.topics.length,
       items,
@@ -1991,7 +1994,7 @@ labels:
           </label>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className={`text-xs font-semibold ${palette.secondary}`}>
             Writing style (optional)
             <select
@@ -2020,6 +2023,17 @@ labels:
               <option value="AUTO">Auto (Groq → Gemini)</option>
               <option value="GEMINI">Gemini only</option>
               <option value="GROQ">Groq only</option>
+            </select>
+          </label>
+          <label className={`text-xs font-semibold ${palette.secondary}`}>
+            Lecture depth
+            <select
+              value={lectureDepth}
+              onChange={(event) => setLectureDepth(event.target.value as 'STANDARD' | 'DEEP')}
+              className={fieldClass}
+            >
+              <option value="STANDARD">Standard (~1,400 words · 3 parts)</option>
+              <option value="DEEP">Deep Dive (~2,800 words · 5 parts + SVG)</option>
             </select>
           </label>
           <label className={`text-xs font-semibold ${palette.secondary}`}>

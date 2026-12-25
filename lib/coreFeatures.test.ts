@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createECDH, randomBytes } from 'node:crypto';
+import { getDefaultLectureSections, getLectureDepthConfig } from './ai/contentPipeline';
 import { buildWebPushRequest, parsePushSubscriptionInput } from './webPush';
 import {
   decodeStoragePointer,
@@ -1007,6 +1008,27 @@ test('webPush parses flat and wrapped subscriptions and encrypts RFC 8291 payloa
   assert.equal(req.body.readUInt8(20), 65);
   assert.ok(req.body.length > 86 + 16);
 });
+
+test('lectureDepth config scales section count, word budget, SVG requirement, and worked examples cleanly', () => {
+  const std = getLectureDepthConfig('STANDARD');
+  assert.equal(std.sectionCount, 3);
+  assert.equal(std.requireSvg, false);
+  assert.equal(getDefaultLectureSections('Derivatives', 'STANDARD').length, 3);
+
+  const deep = getLectureDepthConfig('DEEP');
+  assert.equal(deep.sectionCount, 5);
+  assert.equal(deep.maxSections, 5);
+  assert.equal(deep.requireSvg, true);
+  assert.ok(deep.minWords > std.minWords);
+  assert.ok(deep.maxWords > std.maxWords);
+
+  const deepSections = getDefaultLectureSections('Derivatives', 'DEEP');
+  assert.equal(deepSections.length, 5);
+  assert.equal(deepSections.filter((s) => s.includeWorkedSteps).length, 2);
+  assert.equal(deepSections.filter((s) => s.includeFadedPractice).length, 1);
+  assert.equal(deepSections.filter((s) => s.includeQuickCheck).length, 3);
+});
+
 
 
 

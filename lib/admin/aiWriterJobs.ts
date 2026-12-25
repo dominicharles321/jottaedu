@@ -10,6 +10,7 @@ export type AiDisciplineChoice =
   | 'GENERAL_SCIENCE';
 
 export type AiProviderChoice = 'AUTO' | 'GROQ' | 'GEMINI';
+export type LectureDepthChoice = 'STANDARD' | 'DEEP';
 
 export interface DeepDraftParams {
   courseCode: string;
@@ -20,6 +21,7 @@ export interface DeepDraftParams {
   discipline: AiDisciplineChoice;
   providerPreference: AiProviderChoice;
   questionCount: number;
+  depth?: LectureDepthChoice;
 }
 
 export interface DeepDraftResult {
