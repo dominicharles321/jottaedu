@@ -65,6 +65,7 @@ import {
   type NormalizedReaction,
 } from '@/lib/yard/chatFormat';
 import { getYardTagLabel, YARD_TAGS } from '@/lib/yardMedia';
+import { countInboxUnread, formatPresenceLabel } from '@/lib/yard/presence';
 
 type YardFilterTab = 'all' | 'dms' | 'requests' | 'groups' | 'trending';
 type PeopleScopeTab = 'dept' | 'school' | 'other';
@@ -105,6 +106,7 @@ interface ConversationSummary {
   ringTone: 'cyan' | 'violet';
   unreadTone: 'cyan' | 'violet';
   online: boolean;
+  peerLastSeenAt?: string | null;
   preview: string;
   time: string;
   updatedAt: string;
@@ -457,11 +459,7 @@ export function YardTab({
         }
         if (data.dmQuota) setDmQuota(data.dmQuota);
         const total =
-          typeof data.totalUnread === 'number'
-            ? data.totalUnread
-            : list
-                .filter((item) => item.dmStatus !== 'pending_incoming')
-                .reduce((sum, item) => sum + item.unread, 0);
+          typeof data.totalUnread === 'number' ? data.totalUnread : countInboxUnread(list);
         onUnreadChange?.(total);
       } catch (err) {
         if (!silent) {
@@ -485,7 +483,7 @@ export function YardTab({
     const cached = readCachedInbox(currentUser.id);
     if (cached.length > 0) {
       setConversations(cached);
-      onUnreadChange?.(cached.reduce((sum, item) => sum + item.unread, 0));
+      onUnreadChange?.(countInboxUnread(cached));
     }
     void fetchConversations(cached.length > 0);
     const timer = window.setInterval(() => {
@@ -568,7 +566,7 @@ export function YardTab({
               item.id === conversationId ? { ...item, unread: 0 } : item
             );
             writeCachedInbox(currentUser.id, next);
-            onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
+            onUnreadChange?.(countInboxUnread(next));
             return next;
           });
         }
@@ -773,7 +771,7 @@ export function YardTab({
     setConversations((prev) => {
       const next = prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item));
       if (currentUser) writeCachedInbox(currentUser.id, next);
-      onUnreadChange?.(next.reduce((sum, item) => sum + item.unread, 0));
+      onUnreadChange?.(countInboxUnread(next));
       return next;
     });
   };
@@ -1250,11 +1248,7 @@ export function YardTab({
         setConversations((prev) => {
           const next = prev.filter((item) => item.id !== removedId);
           writeCachedInbox(currentUser.id, next);
-          onUnreadChange?.(
-            next
-              .filter((item) => item.dmStatus !== 'pending_incoming')
-              .reduce((sum, item) => sum + item.unread, 0)
-          );
+          onUnreadChange?.(countInboxUnread(next));
           return next;
         });
         return;
@@ -1299,6 +1293,7 @@ export function YardTab({
           setPendingRequestCount(
             next.filter((item) => item.kind === 'dm' && item.dmStatus === 'pending_incoming').length
           );
+          onUnreadChange?.(countInboxUnread(next));
           return next;
         });
         return;
@@ -1313,6 +1308,7 @@ export function YardTab({
         setPendingRequestCount(
           next.filter((item) => item.kind === 'dm' && item.dmStatus === 'pending_incoming').length
         );
+        onUnreadChange?.(countInboxUnread(next));
         return next;
       });
       void fetchThreadMessages(activeThreadId, false, true);
@@ -2028,27 +2024,28 @@ export function YardTab({
               aria-label={`View profile for ${activeThread.name}`}
               className="jotta-press flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-0.5 pr-1 text-left transition-colors hover:bg-[var(--bg-surface-sub)] focus:outline-none"
             >
-              <div
-                className={`relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-[1.5px] font-heading text-xs font-bold ${
-                  isVioletThread
-                    ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                    : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-                }`}
-              >
-                {threadDmMeta?.peerAvatarUrl || activeThread.avatarUrl ? (
-                  <img
-                    src={(threadDmMeta?.peerAvatarUrl || activeThread.avatarUrl) as string}
-                    alt={activeThread.name}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  activeThread.initials
-                )}
+              <div className="relative h-10 w-10 shrink-0">
+                <div
+                  className={`flex h-full w-full items-center justify-center overflow-hidden rounded-full border-[1.5px] font-heading text-xs font-bold ${
+                    isVioletThread
+                      ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                      : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                  }`}
+                >
+                  {threadDmMeta?.peerAvatarUrl || activeThread.avatarUrl ? (
+                    <img
+                      src={(threadDmMeta?.peerAvatarUrl || activeThread.avatarUrl) as string}
+                      alt={activeThread.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    activeThread.initials
+                  )}
+                </div>
                 {activeThread.online && (
                   <span
-                    className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-surface)] ${
-                      isVioletThread ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
-                    }`}
+                    aria-label="Active now"
+                    className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-positive)]"
                   />
                 )}
               </div>
@@ -2057,15 +2054,27 @@ export function YardTab({
                 <p className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
                   {activeThread.name}
                 </p>
-                <p
-                  className={`truncate text-[12px] font-medium ${
-                    isVioletThread ? 'text-[var(--accent-violet)]' : 'text-[var(--accent-cyan)]'
-                  }`}
-                >
-                  {activeThread.online
-                    ? `Active now · ${activeThread.statusLocation}`
-                    : activeThread.statusLocation || 'Tap to view profile'}
-                </p>
+                {(() => {
+                  const presence = formatPresenceLabel(
+                    activeThread.peerLastSeenAt,
+                    activeThread.online
+                  );
+                  return (
+                    <p
+                      className={`truncate text-[12px] font-medium ${
+                        activeThread.online
+                          ? 'text-[var(--accent-positive)]'
+                          : isVioletThread
+                            ? 'text-[var(--accent-violet)]'
+                            : 'text-[var(--accent-cyan)]'
+                      }`}
+                    >
+                      {presence
+                        ? `${presence}${activeThread.statusLocation ? ` · ${activeThread.statusLocation}` : ''}`
+                        : activeThread.statusLocation || 'Tap to view profile'}
+                    </p>
+                  );
+                })()}
               </div>
             </button>
           ) : (
@@ -3009,27 +3018,28 @@ export function YardTab({
               ) : profileData ? (
                 <div className="mt-3 space-y-4">
                   <div className="flex flex-col items-center text-center">
-                    <div
-                      className={`relative flex h-[72px] w-[72px] items-center justify-center overflow-hidden rounded-full border-2 font-heading text-xl font-extrabold ${
-                        isVioletThread
-                          ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                          : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-                      }`}
-                    >
-                      {profileData.avatarUrl ? (
-                        <img
-                          src={profileData.avatarUrl}
-                          alt={`@${profileData.nickname}`}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        activeThread.initials
-                      )}
+                    <div className="relative h-[72px] w-[72px]">
+                      <div
+                        className={`flex h-full w-full items-center justify-center overflow-hidden rounded-full border-2 font-heading text-xl font-extrabold ${
+                          isVioletThread
+                            ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                            : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                        }`}
+                      >
+                        {profileData.avatarUrl ? (
+                          <img
+                            src={profileData.avatarUrl}
+                            alt={`@${profileData.nickname}`}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          activeThread.initials
+                        )}
+                      </div>
                       {profileData.online && (
                         <span
-                          className={`absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] ${
-                            isVioletThread ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
-                          }`}
+                          aria-label="Active now"
+                          className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-positive)]"
                         />
                       )}
                     </div>
@@ -3061,21 +3071,27 @@ export function YardTab({
                         {profileData.schoolName}
                       </p>
                     )}
-                    <p
-                      className={`mt-1 text-[11px] font-semibold ${
+                    {(() => {
+                      const presence = formatPresenceLabel(
+                        profileData.lastSeenAt,
                         profileData.online
-                          ? isVioletThread
-                            ? 'text-[var(--accent-violet)]'
-                            : 'text-[var(--accent-cyan)]'
-                          : 'text-[var(--text-muted)]'
-                      }`}
-                    >
-                      {profileData.online
-                        ? 'Active now'
-                        : joinedLabel
-                          ? `Member since ${joinedLabel}`
-                          : 'Campus student'}
-                    </p>
+                      );
+                      return (
+                        <p
+                          className={`mt-1 text-[11px] font-semibold ${
+                            profileData.online
+                              ? 'text-[var(--accent-positive)]'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {presence
+                            ? presence
+                            : joinedLabel
+                              ? `Member since ${joinedLabel}`
+                              : 'Campus student'}
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-3">
@@ -3195,27 +3211,28 @@ export function YardTab({
                 onClick={() => openThread(person.id)}
                 className="flex w-[64px] shrink-0 flex-col items-center gap-1.5 text-center"
               >
-                <span
-                  className={`relative flex h-[54px] w-[54px] items-center justify-center overflow-hidden rounded-full border-2 font-heading text-[14px] font-bold ${
-                    isVioletPerson
-                      ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                      : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-                  }`}
-                >
-                  {person.avatarUrl ? (
-                    <img
-                      src={person.avatarUrl}
-                      alt={person.name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    person.initials
-                  )}
+                <span className="relative h-[54px] w-[54px]">
+                  <span
+                    className={`flex h-full w-full items-center justify-center overflow-hidden rounded-full border-2 font-heading text-[14px] font-bold ${
+                      isVioletPerson
+                        ? 'jotta-ring-violet border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                        : 'jotta-ring-cyan border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                    }`}
+                  >
+                    {person.avatarUrl ? (
+                      <img
+                        src={person.avatarUrl}
+                        alt={person.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      person.initials
+                    )}
+                  </span>
                   {person.online && (
                     <span
-                      className={`absolute -bottom-0.5 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
-                        isVioletPerson ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
-                      }`}
+                      aria-label="Active now"
+                      className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-positive)]"
                     />
                   )}
                 </span>
@@ -3390,27 +3407,28 @@ export function YardTab({
                   onClick={() => openThread(item.id)}
                   className="jotta-press flex min-h-[72px] w-full items-center gap-3 px-3.5 py-3 text-left hover:bg-[var(--bg-surface-sub)] active:bg-[var(--bg-surface-sub)]"
                 >
-                  <div
-                    className={`relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-full border-[1.5px] font-heading text-[14px] font-bold ${
-                      isVioletRing
-                        ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
-                        : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
-                    }`}
-                  >
-                    {item.kind === 'dm' && item.avatarUrl ? (
-                      <img
-                        src={item.avatarUrl}
-                        alt={item.name}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      item.initials
-                    )}
+                  <div className="relative h-[48px] w-[48px] shrink-0">
+                    <div
+                      className={`flex h-full w-full items-center justify-center overflow-hidden rounded-full border-[1.5px] font-heading text-[14px] font-bold ${
+                        isVioletRing
+                          ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                          : 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                      }`}
+                    >
+                      {item.kind === 'dm' && item.avatarUrl ? (
+                        <img
+                          src={item.avatarUrl}
+                          alt={item.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        item.initials
+                      )}
+                    </div>
                     {item.kind === 'dm' && item.online && (
                       <span
-                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] ${
-                          isVioletRing ? 'bg-[var(--accent-violet)]' : 'bg-[var(--accent-cyan)]'
-                        }`}
+                        aria-label="Active now"
+                        className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-positive)]"
                       />
                     )}
                   </div>
@@ -4070,18 +4088,23 @@ export function YardTab({
                               className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
                             >
                               <div className="flex min-w-0 items-center gap-2.5">
-                                <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
-                                  {person.avatarUrl ? (
-                                    <img
-                                      src={person.avatarUrl}
-                                      alt={`@${person.nickname}`}
-                                      className="h-full w-full object-cover"
-                                    />
-                                  ) : (
-                                    person.nickname.slice(0, 2).toUpperCase()
-                                  )}
+                                <span className="relative h-9 w-9 shrink-0">
+                                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--accent-cyan-tint)] font-heading text-xs font-bold text-[var(--accent-cyan)]">
+                                    {person.avatarUrl ? (
+                                      <img
+                                        src={person.avatarUrl}
+                                        alt={`@${person.nickname}`}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      person.nickname.slice(0, 2).toUpperCase()
+                                    )}
+                                  </span>
                                   {person.online && (
-                                    <span className="absolute -bottom-0.5 right-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-surface-sub)] bg-[var(--accent-cyan)]" />
+                                    <span
+                                      aria-label="Active now"
+                                      className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[var(--bg-surface-sub)] bg-[var(--accent-positive)]"
+                                    />
                                   )}
                                 </span>
                                 <div className="min-w-0">

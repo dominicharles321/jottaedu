@@ -506,6 +506,13 @@ export default function HomePage() {
       }
     };
     void syncUnread();
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void syncUnread();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void syncUnread();
@@ -513,6 +520,8 @@ export default function HomePage() {
     }, 10_000);
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
       window.clearInterval(timer);
     };
   }, [activeTab, currentUser]);

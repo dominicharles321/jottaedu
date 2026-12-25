@@ -13,6 +13,7 @@ import {
 import { AvatarCircle } from '@/components/profile/AvatarCircle';
 import type { CurrentUser } from '@/components/shell/types';
 import type { DmTarget } from '@/components/yard/YardTab';
+import { formatPresenceLabel } from '@/lib/yard/presence';
 
 export interface StudentProfileTarget {
   userId?: string | null;
@@ -36,6 +37,7 @@ interface LoadedPublicProfile {
   streakDays: number;
   totalPoints: number;
   online: boolean;
+  lastSeenAt?: string | null;
   joinedAt: string;
   blockedByMe: boolean;
   blockedByPeer: boolean;
@@ -199,7 +201,7 @@ export function StudentProfileModal({
               {profile?.online && (
                 <span
                   aria-label="Active now"
-                  className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-cyan)]"
+                  className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] bg-[var(--accent-positive)]"
                 />
               )}
             </div>
@@ -225,19 +227,22 @@ export function StudentProfileModal({
                 {profile.schoolName}
               </p>
             )}
-            {profile && (
-              <p
-                className={`mt-1 text-[11px] font-semibold ${
-                  profile.online ? 'text-[var(--accent-cyan)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {profile.online
-                  ? 'Active now'
-                  : joinedLabel
-                    ? `Member since ${joinedLabel}`
-                    : 'Campus student'}
-              </p>
-            )}
+            {profile && (() => {
+              const presenceLabel = formatPresenceLabel(profile.lastSeenAt, profile.online);
+              return (
+                <p
+                  className={`mt-1 text-[11px] font-semibold ${
+                    profile.online ? 'text-[var(--accent-positive)]' : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {presenceLabel
+                    ? presenceLabel
+                    : joinedLabel
+                      ? `Member since ${joinedLabel}`
+                      : 'Campus student'}
+                </p>
+              );
+            })()}
           </div>
 
           {loading ? (

@@ -5,10 +5,9 @@ import { db } from '@/lib/db';
 import { readAvatarUrl } from '@/lib/profileAvatar';
 import { checkAndRecordRateLimit, formatLevelLabel } from '@/lib/security';
 import { classifyDmScope } from '@/lib/yard/dmRules';
+import { isUserOnline } from '@/lib/yard/presence';
 
 export const dynamic = 'force-dynamic';
-
-const ONLINE_WINDOW_MS = 5 * 60_000;
 
 export async function GET(
   _req: Request,
@@ -76,9 +75,7 @@ export async function GET(
       return NextResponse.json({ error: 'Student profile not found.' }, { status: 404 });
     }
 
-    const online = Boolean(
-      profile.lastSeenAt && profile.lastSeenAt.getTime() >= Date.now() - ONLINE_WINDOW_MS
-    );
+    const online = isUserOnline(profile.lastSeenAt);
     const blockedByMe = Boolean(blockRow && blockRow.blockerId === viewerId);
     const blockedByPeer = Boolean(blockRow && blockRow.blockerId !== viewerId);
 

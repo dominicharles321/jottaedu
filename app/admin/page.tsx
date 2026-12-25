@@ -25,8 +25,9 @@ import {
 import { useAppTheme } from '@/components/ThemeProvider';
 import { ContentAiTab } from '@/components/admin/ContentAiTab';
 import { CommunityPromosTab } from '@/components/admin/CommunityPromosTab';
+import { RewardsPoolTab } from '@/components/admin/RewardsPoolTab';
 
-type AdminTab = 'payments' | 'content' | 'insights' | 'community';
+type AdminTab = 'payments' | 'content' | 'insights' | 'rewards' | 'community';
 type Plan = 'MONTHLY' | 'SEMESTER' | 'STUDY_GROUP';
 
 interface AdminPayment {
@@ -427,6 +428,7 @@ export default function AdminPage() {
     { id: 'payments', label: 'Payments' },
     { id: 'content', label: 'Content & AI' },
     { id: 'insights', label: 'Insights' },
+    { id: 'rewards', label: 'Rewards & Pool' },
     { id: 'community', label: 'Community & Promos' },
   ];
 
@@ -971,6 +973,8 @@ export default function AdminPage() {
             </section>
           </>
         )}
+
+        {activeTab === 'rewards' && <RewardsPoolTab palette={palette} />}
       </div>
 
       {rejectPayment && (

@@ -11,6 +11,7 @@ import {
   sortPeopleByProximity,
   summarizeDmQuota,
 } from '@/lib/yard/dmRules';
+import { isUserOnline } from '@/lib/yard/presence';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,7 +127,7 @@ export async function GET(request: Request) {
         }));
 
     const avatarMap = await readAvatarUrlMap(sorted.map((r) => r.userId));
-    const onlineThreshold = Date.now() - 5 * 60_000;
+    const nowMs = Date.now();
 
     return NextResponse.json({
       scope: effectiveScope,
@@ -143,7 +144,8 @@ export async function GET(request: Request) {
         schoolShort: row.school.shortName,
         schoolName: row.school.fullName,
         isFoundingMember: row.isFoundingMember,
-        online: Boolean(row.lastSeenAt && row.lastSeenAt.getTime() >= onlineThreshold),
+        online: isUserOnline(row.lastSeenAt, nowMs),
+        lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
         dmScope: viewerProfile ? classifyDmScope(viewerProfile, row) : row.dmScope,
       })),
     });

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { setUserTyping } from '@/lib/yard/chatState';
+import { setUserTyping, touchUserLastSeen } from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +35,7 @@ export async function POST(
 
     const nickname = member.user?.profile?.nickname || 'Student';
     setUserTyping(conversationId, userId, nickname);
+    await touchUserLastSeen(userId);
 
     return NextResponse.json({ ok: true });
   } catch (error) {

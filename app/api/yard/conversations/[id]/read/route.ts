@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { touchUserLastSeen } from '@/lib/yard/chatState';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,10 +22,13 @@ export async function PATCH(
       return NextResponse.json({ error: 'Invalid conversation ID.' }, { status: 400 });
     }
 
-    const updated = await db.conversationMember.updateMany({
-      where: { conversationId, userId },
-      data: { lastReadAt: new Date() },
-    });
+    const [updated] = await Promise.all([
+      db.conversationMember.updateMany({
+        where: { conversationId, userId },
+        data: { lastReadAt: new Date() },
+      }),
+      touchUserLastSeen(userId),
+    ]);
     if (updated.count === 0) {
       return NextResponse.json({ error: 'Not a member of this conversation.' }, { status: 404 });
     }

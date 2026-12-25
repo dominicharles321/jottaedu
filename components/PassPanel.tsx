@@ -14,10 +14,12 @@ import {
   ImagePlus,
   LoaderCircle,
   Ticket,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
 import { DeviceLockCard } from '@/components/DeviceLockCard';
+import { RewardsPanel } from '@/components/RewardsPanel';
 import { compressYardImage } from '@/components/yard/imageUtils';
 
 type Plan = 'SEMESTER' | 'MONTHLY' | 'STUDY_GROUP';
@@ -101,6 +103,7 @@ export function PassPanel({
   refreshKey,
   onRefresh,
 }: PassPanelProps) {
+  const [passView, setPassView] = useState<'pass' | 'rewards'>('pass');
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedCard, setSelectedCard] = useState<PlanCardId>('SEMESTER');
   const [seats, setSeats] = useState(3);
@@ -366,17 +369,57 @@ export function PassPanel({
 
   return (
     <div className="space-y-3 pb-4">
-      {passStatus?.deviceLocked && (
-        <DeviceLockCard
-          isDarkMode={isDarkMode}
-          movesUsed={passStatus.movesUsed ?? 0}
-          movesRemaining={passStatus.movesRemaining ?? 0}
-          onMoved={onRefresh}
-        />
-      )}
+      {/* Compact Section Switcher: My Pass | Rewards (keeps 5 bottom tabs clean) */}
+      <div
+        role="tablist"
+        aria-label="Pass sections"
+        className="grid grid-cols-2 gap-1.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={passView === 'pass'}
+          onClick={() => setPassView('pass')}
+          className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[10px] text-xs font-extrabold transition-colors ${
+            passView === 'pass'
+              ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+              : 'text-[var(--text-secondary)]'
+          }`}
+        >
+          <Ticket className="h-3.5 w-3.5" />
+          My Pass
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={passView === 'rewards'}
+          onClick={() => setPassView('rewards')}
+          className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[10px] text-xs font-extrabold transition-colors ${
+            passView === 'rewards'
+              ? 'bg-[var(--accent-violet)] text-[var(--accent-violet-fg)]'
+              : 'text-[var(--text-secondary)]'
+          }`}
+        >
+          <Trophy className="h-3.5 w-3.5" />
+          Rewards
+        </button>
+      </div>
 
-      {/* Guided 3-Step Indicator */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
+      {passView === 'rewards' ? (
+        <RewardsPanel isSignedIn={isSignedIn} />
+      ) : (
+        <>
+          {passStatus?.deviceLocked && (
+            <DeviceLockCard
+              isDarkMode={isDarkMode}
+              movesUsed={passStatus.movesUsed ?? 0}
+              movesRemaining={passStatus.movesRemaining ?? 0}
+              onMoved={onRefresh}
+            />
+          )}
+
+          {/* Guided 3-Step Indicator */}
+          <div className="grid grid-cols-3 gap-1.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
         {(
           [
             { id: 1, label: '1. Plan' },
@@ -807,14 +850,16 @@ export function PassPanel({
         </section>
       )}
 
-      {error && (
-        <p
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[var(--accent-violet)]/40 bg-[var(--accent-violet-tint)] p-3 text-xs font-semibold text-[var(--accent-violet)]"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          {error}
-        </p>
+          {error && (
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[var(--accent-violet)]/40 bg-[var(--accent-violet-tint)] p-3 text-xs font-semibold text-[var(--accent-violet)]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              {error}
+            </p>
+          )}
+        </>
       )}
     </div>
   );

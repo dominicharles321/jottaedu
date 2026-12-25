@@ -1087,6 +1087,44 @@ test('dmToast gates banners properly off-Yard and formatCampusTickerMeta compute
   assert.equal(formatCampusTickerMeta({ rankIndex: 2, points: 320, leaderPoints: 500 }), '-180 to #1');
 });
 
+test('presence helpers track active window, throttle writes, format labels, and unify Yard unread counts', async () => {
+  const {
+    countInboxUnread,
+    formatPresenceLabel,
+    isUserOnline,
+    LAST_SEEN_THROTTLE_MS,
+    ONLINE_WINDOW_MS,
+    shouldTouchLastSeen,
+  } = await import('./yard/presence');
+
+  const now = Date.UTC(2026, 11, 25, 14, 0, 0);
+  assert.equal(isUserOnline(null, now), false);
+  assert.equal(isUserOnline(new Date(now - 60_000), now), true);
+  assert.equal(isUserOnline(new Date(now - ONLINE_WINDOW_MS - 1_000), now), false);
+  assert.equal(isUserOnline(new Date(now + 10 * 60_000), now), false);
+
+  assert.equal(shouldTouchLastSeen(null, now), true);
+  assert.equal(shouldTouchLastSeen(new Date(now - LAST_SEEN_THROTTLE_MS + 1_000), now), false);
+  assert.equal(shouldTouchLastSeen(new Date(now - LAST_SEEN_THROTTLE_MS - 1_000), now), true);
+
+  assert.equal(formatPresenceLabel(new Date(now - 30_000), false, now), 'Active now');
+  assert.equal(formatPresenceLabel(new Date(now - 5 * 60_000), false, now), 'Active 5m ago');
+  assert.equal(formatPresenceLabel(new Date(now - 2 * 3600_000), false, now), 'Active 2h ago');
+  assert.equal(formatPresenceLabel(new Date(now - 3 * 86400_000), false, now), 'Active 3d ago');
+  assert.equal(formatPresenceLabel(new Date(now - 14 * 86400_000), false, now), null);
+
+  assert.equal(
+    countInboxUnread([
+      { unread: 2, dmStatus: 'accepted' },
+      { unread: 0, dmStatus: 'pending_incoming' },
+      { unread: 5, muted: true, dmStatus: 'accepted' },
+      { unread: 1, muted: true, dmStatus: 'pending_incoming' },
+      { unread: 0, dmStatus: 'pending_outgoing' },
+    ]),
+    3
+  );
+});
+
 
 
 

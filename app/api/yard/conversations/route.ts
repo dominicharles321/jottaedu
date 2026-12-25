@@ -30,6 +30,7 @@ import {
   readHiddenMessagesByConversation,
   readMonthlyDmQuota,
   readMutedConversationIds,
+  touchUserLastSeen,
   writeDmState,
 } from '@/lib/yard/chatState';
 import {
@@ -37,11 +38,9 @@ import {
   classifyDmScope,
   summarizeDmQuota,
 } from '@/lib/yard/dmRules';
+import { countInboxUnread, isUserOnline } from '@/lib/yard/presence';
 
 export const dynamic = 'force-dynamic';
-
-const ONLINE_WINDOW_MS = 5 * 60_000;
-const LAST_SEEN_THROTTLE_MS = 60_000;
 
 async function ensureMissingCampusRooms(
   userId: string,
@@ -160,24 +159,141 @@ export async function GET(request: Request) {
 
     const url = new URL(request.url);
     if (url.searchParams.get('summary') === '1') {
-      const [summaryRows, mutedIds] = await Promise.all([
-        db.$queryRaw<Array<{ totalUnread: number }>>`
-          SELECT COUNT(*)::int AS "totalUnread"
-          FROM "ChatMessage" m
-          INNER JOIN "ConversationMember" cm
-            ON cm."conversationId" = m."conversationId"
-           AND cm."userId" = ${userId}
-          INNER JOIN "Conversation" c
-            ON c."id" = m."conversationId"
-          WHERE c."isActive" = true
-            AND m."isDeleted" = false
-            AND m."senderId" <> ${userId}
-            AND m."createdAt" > cm."lastReadAt"
-        `,
+      const [summaryMemberships, mutedIds, blockRelations] = await Promise.all([
+        db.conversationMember.findMany({
+          where: {
+            userId,
+            conversation: { isActive: true },
+          },
+          select: {
+            lastReadAt: true,
+            conversation: {
+              select: {
+                id: true,
+                type: true,
+                title: true,
+                members: {
+                  where: { userId: { not: userId } },
+                  take: 1,
+                  select: { userId: true },
+                },
+              },
+            },
+          },
+        }),
         readMutedConversationIds(userId),
+        readBlockRelations(userId),
+        touchUserLastSeen(userId),
       ]);
 
-      const totalUnread = Number(summaryRows[0]?.totalUnread ?? 0);
+      const activeConvIds = summaryMemberships.map((m) => m.conversation.id);
+      const dmConvIds = summaryMemberships
+        .filter((m) => m.conversation.type === 'DM')
+        .map((m) => m.conversation.id);
+
+      const [dmStates, dmClearedMap, hiddenByConv] = await Promise.all([
+        readDmStatesByConversation(dmConvIds),
+        readDmClearedByConversation(userId, dmConvIds),
+        readHiddenMessagesByConversation(userId, activeConvIds),
+      ]);
+
+      const eligibleMemberships = summaryMemberships.filter((m) => {
+        const conv = m.conversation;
+        if (conv.type !== 'DM') return true;
+        const peerId = conv.members[0]?.userId;
+        if (peerId && blockRelations.anyBlocked.has(peerId)) return false;
+        const state = dmStates.get(conv.id);
+        if (state?.status === 'REJECTED') return false;
+        return true;
+      });
+
+      const eligibleConvIds = eligibleMemberships.map((m) => m.conversation.id);
+      const oldestReadAt = eligibleMemberships.reduce<Date | null>(
+        (min, m) => (!min || m.lastReadAt < min ? m.lastReadAt : min),
+        null
+      );
+
+      const unreadCandidates =
+        eligibleConvIds.length > 0
+          ? await db.chatMessage.findMany({
+              where: {
+                conversationId: { in: eligibleConvIds },
+                isDeleted: false,
+                senderId: { not: userId },
+                ...(oldestReadAt ? { createdAt: { gt: oldestReadAt } } : {}),
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 120,
+              select: {
+                id: true,
+                conversationId: true,
+                senderId: true,
+                content: true,
+                createdAt: true,
+                sender: {
+                  select: {
+                    profile: {
+                      select: {
+                        nickname: true,
+                        school: { select: { shortName: true } },
+                      },
+                    },
+                  },
+                },
+              },
+            })
+          : [];
+
+      const memberReadMap = new Map<string, Date>();
+      const convMetaMap = new Map<
+        string,
+        { type: string; title: string | null; isPendingIncoming: boolean }
+      >();
+      for (const m of eligibleMemberships) {
+        memberReadMap.set(m.conversation.id, m.lastReadAt);
+        const state = m.conversation.type === 'DM' ? dmStates.get(m.conversation.id) : null;
+        convMetaMap.set(m.conversation.id, {
+          type: m.conversation.type,
+          title: m.conversation.title,
+          isPendingIncoming: state?.status === 'PENDING' && state.recipientId === userId,
+        });
+      }
+
+      const unreadCountByConv = new Map<string, number>();
+      let newestVisibleUnmuted: (typeof unreadCandidates)[number] | null = null;
+      for (const msg of unreadCandidates) {
+        const lastReadAt = memberReadMap.get(msg.conversationId);
+        if (!lastReadAt || msg.createdAt <= lastReadAt) continue;
+        const hiddenSet = hiddenByConv.get(msg.conversationId);
+        if (hiddenSet?.has(msg.id)) continue;
+        const clearedAt = dmClearedMap.get(msg.conversationId);
+        if (clearedAt && msg.createdAt <= clearedAt) continue;
+        unreadCountByConv.set(
+          msg.conversationId,
+          (unreadCountByConv.get(msg.conversationId) ?? 0) + 1
+        );
+        if (!newestVisibleUnmuted && !mutedIds.has(msg.conversationId)) {
+          newestVisibleUnmuted = msg;
+        }
+      }
+
+      const summaryItems = eligibleMemberships.map((m) => {
+        const conv = m.conversation;
+        const meta = convMetaMap.get(conv.id);
+        return {
+          unread: unreadCountByConv.get(conv.id) ?? 0,
+          muted: mutedIds.has(conv.id),
+          dmStatus: meta?.isPendingIncoming
+            ? ('pending_incoming' as const)
+            : ('accepted' as const),
+        };
+      });
+
+      const totalUnread = countInboxUnread(summaryItems);
+      const pendingRequestCount = summaryItems.filter(
+        (item) => !item.muted && item.dmStatus === 'pending_incoming'
+      ).length;
+
       let latestUnread: {
         messageId: string;
         conversationId: string;
@@ -191,79 +307,37 @@ export async function GET(request: Request) {
         createdAt: string;
       } | null = null;
 
-      if (totalUnread > 0) {
-        const recentRows = await db.$queryRaw<
-          Array<{
-            messageId: string;
-            conversationId: string;
-            conversationType: string;
-            conversationTitle: string | null;
-            senderUserId: string;
-            content: string;
-            createdAt: Date;
-            senderNickname: string | null;
-            senderSchool: string | null;
-          }>
-        >`
-          SELECT
-            m."id" AS "messageId",
-            m."conversationId" AS "conversationId",
-            c."type"::text AS "conversationType",
-            c."title" AS "conversationTitle",
-            m."senderId" AS "senderUserId",
-            m."content" AS "content",
-            m."createdAt" AS "createdAt",
-            p."nickname" AS "senderNickname",
-            s."shortName" AS "senderSchool"
-          FROM "ChatMessage" m
-          INNER JOIN "ConversationMember" cm
-            ON cm."conversationId" = m."conversationId"
-           AND cm."userId" = ${userId}
-          INNER JOIN "Conversation" c
-            ON c."id" = m."conversationId"
-          LEFT JOIN "Profile" p
-            ON p."userId" = m."senderId"
-          LEFT JOIN "School" s
-            ON s."id" = p."schoolId"
-          WHERE c."isActive" = true
-            AND m."isDeleted" = false
-            AND m."senderId" <> ${userId}
-            AND m."createdAt" > cm."lastReadAt"
-          ORDER BY m."createdAt" DESC
-          LIMIT 5
-        `.catch(() => []);
-
-        const firstUnmuted = recentRows.find((row) => !mutedIds.has(row.conversationId));
-        if (firstUnmuted) {
-          const decrypted = decryptChatContent(firstUnmuted.conversationId, firstUnmuted.content);
-          const avatars = await readAvatarUrlMap([firstUnmuted.senderUserId]).catch(
-            () => new Map<string, string>()
-          );
-          latestUnread = {
-            messageId: firstUnmuted.messageId,
-            conversationId: firstUnmuted.conversationId,
-            conversationType: firstUnmuted.conversationType,
-            conversationTitle: firstUnmuted.conversationTitle,
-            senderUserId: firstUnmuted.senderUserId,
-            senderNickname: firstUnmuted.senderNickname?.trim() || 'Classmate',
-            senderSchool: firstUnmuted.senderSchool?.trim() || '',
-            senderAvatarUrl: avatars.get(firstUnmuted.senderUserId) ?? null,
-            preview: formatMessagePreview(decrypted).slice(0, 120),
-            createdAt:
-              firstUnmuted.createdAt instanceof Date
-                ? firstUnmuted.createdAt.toISOString()
-                : new Date(firstUnmuted.createdAt).toISOString(),
-          };
-        }
+      if (newestVisibleUnmuted) {
+        const meta = convMetaMap.get(newestVisibleUnmuted.conversationId);
+        const decrypted = decryptChatContent(
+          newestVisibleUnmuted.conversationId,
+          newestVisibleUnmuted.content
+        );
+        const avatars = await readAvatarUrlMap([newestVisibleUnmuted.senderId]).catch(
+          () => new Map<string, string>()
+        );
+        latestUnread = {
+          messageId: newestVisibleUnmuted.id,
+          conversationId: newestVisibleUnmuted.conversationId,
+          conversationType: meta?.type ?? 'DM',
+          conversationTitle: meta?.title ?? null,
+          senderUserId: newestVisibleUnmuted.senderId,
+          senderNickname: newestVisibleUnmuted.sender?.profile?.nickname?.trim() || 'Classmate',
+          senderSchool: newestVisibleUnmuted.sender?.profile?.school?.shortName?.trim() || '',
+          senderAvatarUrl: avatars.get(newestVisibleUnmuted.senderId) ?? null,
+          preview: formatMessagePreview(decrypted).slice(0, 120),
+          createdAt: newestVisibleUnmuted.createdAt.toISOString(),
+        };
       }
 
       return NextResponse.json({
         totalUnread,
+        pendingRequestCount,
         latestUnread,
       });
     }
 
-    const [myProfile, initialMemberships, unreadRows, mutedIds] = await Promise.all([
+    const [myProfile, initialMemberships, mutedIds] = await Promise.all([
       db.profile.findUnique({
         where: { userId },
         select: {
@@ -277,34 +351,13 @@ export async function GET(request: Request) {
         },
       }),
       fetchMemberships(userId),
-      db.$queryRaw<Array<{ conversationId: string; unread: number }>>`
-        SELECT m."conversationId" AS "conversationId", COUNT(*)::int AS unread
-        FROM "ChatMessage" m
-        INNER JOIN "ConversationMember" cm
-          ON cm."conversationId" = m."conversationId"
-         AND cm."userId" = ${userId}
-        WHERE m."isDeleted" = false
-          AND m."senderId" <> ${userId}
-          AND m."createdAt" > cm."lastReadAt"
-        GROUP BY m."conversationId"
-      `,
       readMutedConversationIds(userId),
     ]);
 
     let memberships = initialMemberships;
 
     if (myProfile) {
-      if (
-        !myProfile.lastSeenAt ||
-        Date.now() - myProfile.lastSeenAt.getTime() >= LAST_SEEN_THROTTLE_MS
-      ) {
-        void db.profile
-          .update({
-            where: { userId },
-            data: { lastSeenAt: new Date() },
-          })
-          .catch(() => null);
-      }
+      await touchUserLastSeen(userId, myProfile.lastSeenAt);
 
       const expectedSpecs = buildDefaultCampusRoomSpecs(
         myProfile.schoolId,
@@ -321,32 +374,56 @@ export async function GET(request: Request) {
       }
     }
 
-    const unreadMap = new Map<string, number>();
-    for (const row of unreadRows) {
-      unreadMap.set(row.conversationId, Number(row.unread ?? 0));
-    }
-
     const convIds = memberships.map((m) => m.conversation.id);
+    const dmConvIds = memberships
+      .filter((m) => m.conversation.type === 'DM')
+      .map((m) => m.conversation.id);
     const dmPeerIds = memberships
       .filter((m) => m.conversation.type === 'DM' && m.conversation.members[0])
       .map((m) => m.conversation.members[0].userId);
+    const oldestReadAt = memberships.reduce<Date | null>(
+      (min, m) => (!min || m.lastReadAt < min ? m.lastReadAt : min),
+      null
+    );
 
-    const [hiddenByConv, dmStates, dmClearedMap, blockRelations, avatarMap, monthlyQuota] =
+    const [hiddenByConv, dmStates, dmClearedMap, blockRelations, avatarMap, monthlyQuota, unreadMsgs] =
       await Promise.all([
         readHiddenMessagesByConversation(userId, convIds),
-        readDmStatesByConversation(
-          memberships.filter((m) => m.conversation.type === 'DM').map((m) => m.conversation.id)
-        ),
-        readDmClearedByConversation(
-          userId,
-          memberships.filter((m) => m.conversation.type === 'DM').map((m) => m.conversation.id)
-        ),
+        readDmStatesByConversation(dmConvIds),
+        readDmClearedByConversation(userId, dmConvIds),
         readBlockRelations(userId),
         readAvatarUrlMap(dmPeerIds),
         readMonthlyDmQuota(userId),
+        convIds.length > 0
+          ? db.chatMessage.findMany({
+              where: {
+                conversationId: { in: convIds },
+                isDeleted: false,
+                senderId: { not: userId },
+                ...(oldestReadAt ? { createdAt: { gt: oldestReadAt } } : {}),
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 200,
+              select: { id: true, conversationId: true, createdAt: true },
+            })
+          : Promise.resolve([] as Array<{ id: string; conversationId: string; createdAt: Date }>),
       ]);
 
-    const onlineThreshold = Date.now() - ONLINE_WINDOW_MS;
+    const memberReadMap = new Map<string, Date>();
+    for (const m of memberships) {
+      memberReadMap.set(m.conversation.id, m.lastReadAt);
+    }
+    const unreadMap = new Map<string, number>();
+    for (const msg of unreadMsgs) {
+      const lastReadAt = memberReadMap.get(msg.conversationId);
+      if (!lastReadAt || msg.createdAt <= lastReadAt) continue;
+      if (hiddenByConv.get(msg.conversationId)?.has(msg.id)) continue;
+      const clearedAt = dmClearedMap.get(msg.conversationId);
+      if (clearedAt && msg.createdAt <= clearedAt) continue;
+      unreadMap.set(msg.conversationId, (unreadMap.get(msg.conversationId) ?? 0) + 1);
+    }
+
+    const nowMs = Date.now();
 
     const conversations = memberships
       .map((membership) => {
@@ -382,9 +459,7 @@ export async function GET(request: Request) {
         const latest = visibleRecent[0] ?? null;
         const unreadCount = isDm && clearedAt && !latest ? 0 : unreadMap.get(conv.id) ?? 0;
 
-        const peerOnline = Boolean(
-          peerProfile?.lastSeenAt && peerProfile.lastSeenAt.getTime() >= onlineThreshold
-        );
+        const peerOnline = isUserOnline(peerProfile?.lastSeenAt, nowMs);
 
         const dmStatus: 'accepted' | 'pending_incoming' | 'pending_outgoing' =
           isDm && dmState?.status === 'PENDING'
@@ -463,6 +538,7 @@ export async function GET(request: Request) {
           ringTone: threadTone,
           unreadTone: threadTone,
           online: isDm ? peerOnline : conv._count.members > 0,
+          peerLastSeenAt: isDm ? peerProfile?.lastSeenAt?.toISOString() ?? null : null,
           preview,
           time: formatChatTimestamp(timeIso),
           updatedAt: timeIso,
@@ -478,9 +554,7 @@ export async function GET(request: Request) {
     const pendingRequestCount = conversations.filter(
       (item) => item.kind === 'dm' && item.dmStatus === 'pending_incoming'
     ).length;
-    const totalUnread = conversations
-      .filter((item) => item.dmStatus !== 'pending_incoming')
-      .reduce((sum, item) => sum + item.unread, 0);
+    const totalUnread = countInboxUnread(conversations);
 
     return NextResponse.json({
       conversations,

@@ -21,6 +21,7 @@ import {
   readDmClearedAt,
   readDmState,
   readHiddenMessageIds,
+  touchUserLastSeen,
 } from '@/lib/yard/chatState';
 import { canSendInDmState } from '@/lib/yard/dmRules';
 
@@ -270,14 +271,17 @@ export async function GET(
       !beforeDate &&
       (!lastReadAt ||
         ordered.some((msg) => msg.senderId !== userId && msg.createdAt > lastReadAt));
-    if (hasUnreadIncoming) {
-      void db.conversationMember
-        .update({
-          where: { conversationId_userId: { conversationId, userId } },
-          data: { lastReadAt: new Date() },
-        })
-        .catch(() => null);
-    }
+    await Promise.all([
+      hasUnreadIncoming
+        ? db.conversationMember
+            .update({
+              where: { conversationId_userId: { conversationId, userId } },
+              data: { lastReadAt: new Date() },
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
+      touchUserLastSeen(userId),
+    ]);
 
     const typingUsers = getActiveTypers(conversationId, userId);
 
@@ -511,6 +515,7 @@ export async function POST(
         where: { conversationId_userId: { conversationId, userId } },
         data: { lastReadAt: new Date() },
       }),
+      touchUserLastSeen(userId),
     ]);
 
     if (member.conversation.type === 'DM' && member.conversation.members.length > 0) {

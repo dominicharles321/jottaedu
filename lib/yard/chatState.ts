@@ -7,12 +7,66 @@ import {
   type DmStateRecord,
   recordTargetInQuota,
 } from '@/lib/yard/dmRules';
+import { LAST_SEEN_THROTTLE_MS, shouldTouchLastSeen } from '@/lib/yard/presence';
 
 export const CHAT_MUTED_PREFIX = 'chat_muted:';
 export const CHAT_HIDDEN_PREFIX = 'chat_hidden:';
 export const CHAT_IMAGE_MARKER_PREFIX = 'chat_image:';
 const TYPING_TTL_MS = 5000;
 const MAX_HIDDEN_IDS_PER_THREAD = 500;
+
+const globalForPresence = globalThis as unknown as {
+  jottaLastSeenWriteMap?: Map<string, number>;
+};
+
+function getLastSeenWriteMap(): Map<string, number> {
+  if (!globalForPresence.jottaLastSeenWriteMap) {
+    globalForPresence.jottaLastSeenWriteMap = new Map();
+  }
+  return globalForPresence.jottaLastSeenWriteMap;
+}
+
+/**
+ * Updates Profile.lastSeenAt at most once per LAST_SEEN_THROTTLE_MS per user.
+ * Awaited by callers so serverless runtimes (Vercel) commit the write before exiting.
+ */
+export async function touchUserLastSeen(
+  userId: string,
+  knownLastSeenAt?: Date | string | null
+): Promise<void> {
+  if (!userId) return;
+  const nowMs = Date.now();
+  const cache = getLastSeenWriteMap();
+  const cachedWriteMs = cache.get(userId);
+  if (cachedWriteMs !== undefined && nowMs - cachedWriteMs < LAST_SEEN_THROTTLE_MS) {
+    return;
+  }
+  if (knownLastSeenAt !== undefined && !shouldTouchLastSeen(knownLastSeenAt, nowMs)) {
+    cache.set(userId, nowMs);
+    return;
+  }
+  cache.set(userId, nowMs);
+  if (cache.size > 2000) {
+    const cutoff = nowMs - LAST_SEEN_THROTTLE_MS * 2;
+    for (const [uid, ts] of Array.from(cache.entries())) {
+      if (ts < cutoff) cache.delete(uid);
+    }
+  }
+  try {
+    await db.profile.updateMany({
+      where: {
+        userId,
+        OR: [
+          { lastSeenAt: null },
+          { lastSeenAt: { lt: new Date(nowMs - LAST_SEEN_THROTTLE_MS) } },
+        ],
+      },
+      data: { lastSeenAt: new Date(nowMs) },
+    });
+  } catch {
+    // Non-fatal: presence heartbeat should never break chat requests
+  }
+}
 
 interface TypingEntry {
   nickname: string;
