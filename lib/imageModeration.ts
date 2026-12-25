@@ -1,4 +1,4 @@
-import { generateAiAnswer, isGeminiConfigured } from '@/lib/ai/aiService';
+import { AiServiceError, generateAiAnswer, isGeminiConfigured } from '@/lib/ai/aiService';
 
 export interface ImageModerationVerdict {
   allowed: boolean;
@@ -157,10 +157,42 @@ export function parseProfilePhotoModerationVerdict(rawText: string): ImageModera
   };
 }
 
+const PROFILE_PHOTO_RESPONSE_FORMAT = {
+  type: 'text' as const,
+  mime_type: 'application/json' as const,
+  schema: {
+    type: 'object',
+    properties: {
+      blocked: { type: 'boolean' },
+      reason: { type: 'string' },
+    },
+    required: ['blocked', 'reason'],
+  },
+};
+
+export function formatProfilePhotoModerationError(error: unknown): string {
+  if (error instanceof AiServiceError) {
+    if (error.code === 'QUOTA_EXCEEDED') {
+      return 'Photo safety check is busy right now (AI quota reached). Please try again in a minute.';
+    }
+    if (error.code === 'INVALID_KEY') {
+      return 'Photo safety check is temporarily unavailable (server AI key issue).';
+    }
+    if (error.code === 'TIMEOUT') {
+      return 'Photo safety check timed out. Try a smaller photo or try again in a moment.';
+    }
+    if (error.code === 'EMPTY_RESPONSE') {
+      return 'Could not read this photo clearly. Try a clearer JPEG or PNG photo.';
+    }
+  }
+  return 'Could not verify this photo right now. Please try again in a moment.';
+}
+
 /**
  * Inspects a student profile picture using Gemini Vision to block gore, graphic violence,
  * nudity, sexual content, hate symbols, and contact overlays.
- * Fails closed when GEMINI_API_KEY is configured and Vision errors out.
+ * Uses structured JSON output, per-key timeout + total failover budget, and fails closed
+ * when GEMINI_API_KEY is configured and Vision errors out.
  */
 export async function checkProfilePhotoSafety(params: {
   base64: string;
@@ -178,22 +210,48 @@ export async function checkProfilePhotoSafety(params: {
         mimeType: params.mimeType,
       },
       {
-        timeoutMs: 9000,
+        timeoutMs: 12_000,
+        totalTimeoutMs: 24_000,
         thinkingLevel: 'minimal',
+        responseFormat: PROFILE_PHOTO_RESPONSE_FORMAT,
         feature: 'profile_photo',
       }
     );
 
-    return parseProfilePhotoModerationVerdict(responseText);
+    const verdict = parseProfilePhotoModerationVerdict(responseText);
+    if (
+      !verdict.allowed &&
+      verdict.reason === 'Could not verify this photo right now. Please try a clearer image.'
+    ) {
+      // Retry once if the first response came back unparseable despite structured JSON.
+      const retryText = await generateAiAnswer(
+        PROFILE_PHOTO_MODERATION_PROMPT,
+        {
+          data: params.base64,
+          mimeType: params.mimeType,
+        },
+        {
+          timeoutMs: 10_000,
+          totalTimeoutMs: 12_000,
+          thinkingLevel: 'minimal',
+          responseFormat: PROFILE_PHOTO_RESPONSE_FORMAT,
+          feature: 'profile_photo',
+        }
+      );
+      return parseProfilePhotoModerationVerdict(retryText);
+    }
+
+    return verdict;
   } catch (error) {
+    const code = error instanceof AiServiceError ? error.code : 'UNKNOWN';
     console.warn(
-      'Profile photo moderation failed (failing closed):',
+      `Profile photo moderation failed (failing closed, code=${code}):`,
       error instanceof Error ? error.message : error
     );
     return {
       allowed: false,
       serviceUnavailable: true,
-      reason: 'Could not verify this photo right now. Please try again in a moment.',
+      reason: formatProfilePhotoModerationError(error),
     };
   }
 }

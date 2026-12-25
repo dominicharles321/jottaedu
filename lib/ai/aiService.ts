@@ -19,6 +19,7 @@ export interface GenerateAiOptions {
   thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
   responseFormat?: Interactions.TextResponseFormat;
   timeoutMs?: number;
+  totalTimeoutMs?: number;
   feature?: AiFeatureTag;
 }
 
@@ -26,6 +27,7 @@ export type AiServiceErrorCode =
   | 'MISSING_KEY'
   | 'INVALID_KEY'
   | 'QUOTA_EXCEEDED'
+  | 'TIMEOUT'
   | 'EMPTY_RESPONSE'
   | 'UPSTREAM_ERROR';
 
@@ -158,19 +160,34 @@ export async function generateAiAnswer(
   let lastError: unknown;
   let sawQuota = false;
   let sawAuth = false;
+  let sawTimeout = false;
+  let sawEmpty = false;
   const rejectedNames: string[] = [];
+  const startedAt = Date.now();
+  const perAttemptCapMs =
+    typeof options?.timeoutMs === 'number' && options.timeoutMs > 0
+      ? options.timeoutMs
+      : 25_000;
+  const totalBudgetMs =
+    typeof options?.totalTimeoutMs === 'number' && options.totalTimeoutMs > 0
+      ? options.totalTimeoutMs
+      : null;
 
   for (const { name, value } of keys) {
+    const remainingBudgetMs =
+      totalBudgetMs !== null ? totalBudgetMs - (Date.now() - startedAt) : perAttemptCapMs;
+    if (totalBudgetMs !== null && remainingBudgetMs < 1_500) {
+      sawTimeout = true;
+      break;
+    }
+    const timeoutMs =
+      totalBudgetMs !== null ? Math.min(perAttemptCapMs, remainingBudgetMs) : perAttemptCapMs;
+
     try {
       const ai = new GoogleGenAI({
         apiKey: value,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
-
-      const timeoutMs =
-        typeof options?.timeoutMs === 'number' && options.timeoutMs > 0
-          ? options.timeoutMs
-          : 25_000;
 
       const createPromise = ai.interactions.create({
         model: GEMINI_MODEL,
@@ -191,7 +208,7 @@ export async function generateAiAnswer(
             recordAiCallOutcome({ keyName: name, feature, outcome: 'error' });
             reject(
               new AiServiceError(
-                'UPSTREAM_ERROR',
+                'TIMEOUT',
                 'The AI took too long to respond. Please try again in a moment.',
                 504
               )
@@ -204,6 +221,7 @@ export async function generateAiAnswer(
 
       const text = interaction.output_text?.trim() ?? '';
       if (!text) {
+        recordAiCallOutcome({ keyName: name, feature, outcome: 'error' });
         throw new AiServiceError(
           'EMPTY_RESPONSE',
           'The AI returned an empty explanation. Try taking a clearer photo or adding a short prompt.',
@@ -213,8 +231,20 @@ export async function generateAiAnswer(
       recordAiCallOutcome({ keyName: name, feature, outcome: 'ok' });
       return text;
     } catch (error) {
-      if (error instanceof AiServiceError) throw error;
       lastError = error;
+      if (error instanceof AiServiceError) {
+        if (error.code === 'TIMEOUT') {
+          sawTimeout = true;
+          console.warn(`Gemini key ${name} timed out (${timeoutMs}ms); trying next configured key.`);
+          continue;
+        }
+        if (error.code === 'EMPTY_RESPONSE') {
+          sawEmpty = true;
+          console.warn(`Gemini key ${name} returned empty output; trying next configured key.`);
+          continue;
+        }
+        throw error;
+      }
 
       if (isQuotaError(error)) {
         sawQuota = true;
@@ -261,6 +291,22 @@ export async function generateAiAnswer(
       'INVALID_KEY',
       `Configured key rejected (${label}). Replace it with a valid key in your host environment variables (Vercel or Settings > Secrets) and redeploy.`,
       503,
+      { cause: lastError }
+    );
+  }
+  if (sawTimeout) {
+    throw new AiServiceError(
+      'TIMEOUT',
+      'The AI took too long to respond. Please try again in a moment.',
+      504,
+      { cause: lastError }
+    );
+  }
+  if (sawEmpty) {
+    throw new AiServiceError(
+      'EMPTY_RESPONSE',
+      'The AI returned an empty explanation. Try taking a clearer photo or adding a short prompt.',
+      502,
       { cause: lastError }
     );
   }

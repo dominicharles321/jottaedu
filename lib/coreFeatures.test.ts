@@ -20,7 +20,12 @@ import {
 } from './ttsCache';
 import { evaluateBlitzEligibility } from './blitzRules';
 import { checkTextModeration, shouldAutoHideByReports } from './moderation';
-import { parseImageModerationVerdict, parseProfilePhotoModerationVerdict } from './imageModeration';
+import {
+  formatProfilePhotoModerationError,
+  parseImageModerationVerdict,
+  parseProfilePhotoModerationVerdict,
+} from './imageModeration';
+import { AiServiceError } from './ai/aiService';
 import {
   canSendInDmState,
   checkMonthlyDmQuota,
@@ -772,6 +777,29 @@ test('parseProfilePhotoModerationVerdict blocks gore/NSFW and fails closed on un
   );
   // Malformed response fails closed for profile photos
   assert.equal(parseProfilePhotoModerationVerdict('unexpected error prose').allowed, false);
+});
+
+test('formatProfilePhotoModerationError returns actionable reason per AI error code', () => {
+  assert.match(
+    formatProfilePhotoModerationError(new AiServiceError('QUOTA_EXCEEDED', 'busy', 429)),
+    /quota reached/i
+  );
+  assert.match(
+    formatProfilePhotoModerationError(new AiServiceError('INVALID_KEY', 'bad key', 503)),
+    /server AI key issue/i
+  );
+  assert.match(
+    formatProfilePhotoModerationError(new AiServiceError('TIMEOUT', 'slow', 504)),
+    /timed out/i
+  );
+  assert.match(
+    formatProfilePhotoModerationError(new AiServiceError('EMPTY_RESPONSE', 'empty', 502)),
+    /clearer JPEG or PNG/i
+  );
+  assert.match(
+    formatProfilePhotoModerationError(new Error('network blip')),
+    /Could not verify this photo right now/i
+  );
 });
 
 test('mapAdminCourseError translates Prisma errors into actionable HTTP statuses and messages', () => {
