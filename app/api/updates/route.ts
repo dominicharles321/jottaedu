@@ -1,11 +1,16 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { authOptions, resolveIsAdminEmail } from '@/lib/auth';
 import { requireAdmin, logAdminAction } from '@/lib/adminAuth';
 import { db } from '@/lib/db';
 import { isMissingSchemaError, sanitizePlainText } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 import { awaitNotificationSafely, notifyPinnedAcademicNotice } from '@/lib/notify';
+import {
+  evaluateCampusUpdatePermission,
+  inferBadgeRoleFromNoticeSource,
+} from '@/lib/roles';
+import { readCampusRoleMap } from '@/lib/rolesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +49,7 @@ export async function GET(request: Request) {
         id: row.id,
         schoolShort: row.schoolShort,
         source: row.source,
+        badgeRole: inferBadgeRoleFromNoticeSource(row.source),
         category: row.category,
         title: row.title,
         summary: row.summary,
@@ -66,9 +72,14 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const admin = await requireAdmin();
-  if (!admin.ok) {
-    return NextResponse.json({ error: admin.error }, { status: admin.status });
+  const session = await getServerSession(authOptions);
+  const userId = session?.user?.id ?? null;
+  const userEmail = session?.user?.email?.trim().toLowerCase() ?? null;
+  if (!userId || !userEmail) {
+    return NextResponse.json(
+      { error: 'Sign in to publish a campus update.' },
+      { status: 401 }
+    );
   }
 
   let body: unknown;
@@ -82,19 +93,44 @@ export async function POST(request: Request) {
   }
 
   const input = body as Record<string, unknown>;
-  const rawSchool = typeof input.schoolShort === 'string' ? input.schoolShort.trim().toUpperCase() : '';
-  const source = typeof input.source === 'string' ? sanitizePlainText(input.source, 48) : 'Academic Notice';
-  const category = typeof input.category === 'string' ? input.category.trim().toUpperCase() : 'CAMPUS';
+  const requestedSchool =
+    typeof input.schoolShort === 'string' ? input.schoolShort.trim().toUpperCase() : '';
+  const requestedSource =
+    typeof input.source === 'string' ? sanitizePlainText(input.source, 48) : 'Academic Notice';
+  const category =
+    typeof input.category === 'string' ? input.category.trim().toUpperCase() : 'CAMPUS';
   const title = typeof input.title === 'string' ? sanitizePlainText(input.title, 120) : '';
   const summary = typeof input.summary === 'string' ? sanitizePlainText(input.summary, 420) : '';
-  const isPinned = Boolean(input.isPinned);
 
-  if (!rawSchool || rawSchool.length > 16 || !/^[A-Z0-9 ._-]+$/.test(rawSchool)) {
-    return NextResponse.json({ error: 'Enter a valid school code or ALL.' }, { status: 400 });
-  }
   if (!VALID_CATEGORIES.some((item) => item === category)) {
     return NextResponse.json({ error: 'Choose a valid category.' }, { status: 400 });
   }
+
+  const isAdmin = await resolveIsAdminEmail(userEmail);
+  const roleMap = isAdmin ? null : await readCampusRoleMap();
+  const assignment = roleMap?.get(userId) ?? null;
+
+  const rawSchool = requestedSchool || assignment?.schoolShort || '';
+  if (!rawSchool || rawSchool.length > 16 || !/^[A-Z0-9 ._-]+$/.test(rawSchool)) {
+    return NextResponse.json({ error: 'Enter a valid school code or ALL.' }, { status: 400 });
+  }
+
+  const permission = evaluateCampusUpdatePermission({
+    isAdmin,
+    assignment,
+    targetSchoolShort: rawSchool,
+    category,
+  });
+  if (!permission.allowed) {
+    return NextResponse.json({ error: permission.reason ?? 'Forbidden.' }, { status: 403 });
+  }
+
+  const effectiveSchool = permission.forcedSchoolShort ?? rawSchool;
+  const effectiveSource = permission.forcedSource ?? (requestedSource || 'Jotta Official');
+  const isPinned = isAdmin
+    ? Boolean(input.isPinned)
+    : Boolean(input.isPinned) && assignment?.role === 'COURSE_REP' && (category === 'EXAM' || category === 'DEADLINE');
+
   if (title.length < 4) {
     return NextResponse.json({ error: 'Headline must be at least 4 characters.' }, { status: 400 });
   }
@@ -104,46 +140,46 @@ export async function POST(request: Request) {
 
   try {
     let schoolId: string | null = null;
-    if (rawSchool !== 'ALL') {
+    if (effectiveSchool !== 'ALL') {
       const school = await db.school.findUnique({
-        where: { shortName: rawSchool },
+        where: { shortName: effectiveSchool },
         select: { id: true },
       });
       if (!school) {
-        return NextResponse.json({ error: `School "${rawSchool}" was not found.` }, { status: 404 });
+        return NextResponse.json(
+          { error: `School "${effectiveSchool}" was not found.` },
+          { status: 404 }
+        );
       }
       schoolId = school.id;
     }
 
-    const adminUser = await db.user.findUnique({
-      where: { email: admin.email },
-      select: { id: true },
-    });
-
     const created = await db.campusUpdate.create({
       data: {
         schoolId,
-        schoolShort: rawSchool,
-        source: source || 'Academic Notice',
+        schoolShort: effectiveSchool,
+        source: effectiveSource,
         category: category as UpdateCategoryCode,
         title,
         summary,
         isPinned,
         isPublished: true,
-        authorId: adminUser?.id ?? null,
+        authorId: userId,
       },
     });
 
-    await logAdminAction(admin.email, 'CREATE_CAMPUS_UPDATE', created.id, {
-      schoolShort: rawSchool,
-      category,
-      isPinned,
-    });
+    if (isAdmin) {
+      await logAdminAction(userEmail, 'CREATE_CAMPUS_UPDATE', created.id, {
+        schoolShort: effectiveSchool,
+        category,
+        isPinned,
+      });
+    }
 
     if (isPinned && (category === 'EXAM' || category === 'DEADLINE')) {
       await awaitNotificationSafely(
         notifyPinnedAcademicNotice({
-          schoolShort: rawSchool,
+          schoolShort: effectiveSchool,
           category,
           title,
           summary,
@@ -152,7 +188,15 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json({ update: created }, { status: 201 });
+    return NextResponse.json(
+      {
+        update: {
+          ...created,
+          badgeRole: inferBadgeRoleFromNoticeSource(created.source),
+        },
+      },
+      { status: 201 }
+    );
   } catch (error) {
     if (isMissingSchemaError(error)) {
       return NextResponse.json(

@@ -11,8 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import { AvatarCircle } from '@/components/profile/AvatarCircle';
+import { VerificationBadge } from '@/components/profile/VerificationBadge';
 import type { CurrentUser } from '@/components/shell/types';
 import type { DmTarget } from '@/components/yard/YardTab';
+import type { CampusBadgeRole } from '@/lib/roles';
 import { formatPresenceLabel } from '@/lib/yard/presence';
 
 export interface StudentProfileTarget {
@@ -22,6 +24,7 @@ export interface StudentProfileTarget {
   level?: string;
   avatarUrl?: string | null;
   isFounding?: boolean;
+  badgeRole?: CampusBadgeRole | null;
 }
 
 interface LoadedPublicProfile {
@@ -42,6 +45,8 @@ interface LoadedPublicProfile {
   blockedByMe: boolean;
   blockedByPeer: boolean;
   dmScope: 'DEPARTMENT' | 'SCHOOL' | 'INTER_SCHOOL' | null;
+  badgeRole?: CampusBadgeRole | null;
+  badgeLabel?: string | null;
 }
 
 interface StudentProfileModalProps {
@@ -210,12 +215,21 @@ export function StudentProfileModal({
               @{displayNickname}
             </h3>
 
-            {displayFounding && (
-              <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--accent-cyan)]">
-                <Sparkles className="h-3 w-3" strokeWidth={2.2} />
-                Founding Member
-              </span>
-            )}
+            <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+              {(profile?.badgeRole ?? target.badgeRole) && (
+                <VerificationBadge
+                  role={profile?.badgeRole ?? target.badgeRole}
+                  showLabel
+                  customLabel={profile?.badgeLabel}
+                />
+              )}
+              {displayFounding && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--accent-cyan)]">
+                  <Sparkles className="h-3 w-3" strokeWidth={2.2} />
+                  Founding Member
+                </span>
+              )}
+            </div>
 
             {displayMeta && (
               <p className="mt-2 text-xs font-semibold text-[var(--text-primary)]">

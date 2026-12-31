@@ -6,6 +6,7 @@ import { readAvatarUrl } from '@/lib/profileAvatar';
 import { checkAndRecordRateLimit, formatLevelLabel } from '@/lib/security';
 import { classifyDmScope } from '@/lib/yard/dmRules';
 import { isUserOnline } from '@/lib/yard/presence';
+import { readAdminUserIdSet, readCampusRoleMap, resolveAuthorBadgeRole } from '@/lib/rolesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,7 +31,7 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid user ID.' }, { status: 400 });
     }
 
-    const [profile, viewerProfile, avatarUrl, blockRow] = await Promise.all([
+    const [profile, viewerProfile, avatarUrl, blockRow, roleMap, adminUserIds] = await Promise.all([
       db.profile.findUnique({
         where: { userId: targetUserId },
         select: {
@@ -69,6 +70,8 @@ export async function GET(
             select: { blockerId: true },
           })
         : Promise.resolve(null),
+      readCampusRoleMap(),
+      readAdminUserIdSet(),
     ]);
 
     if (!profile) {
@@ -98,6 +101,8 @@ export async function GET(
         blockedByMe,
         blockedByPeer,
         dmScope: viewerProfile ? classifyDmScope(viewerProfile, profile) : null,
+        badgeRole: resolveAuthorBadgeRole(profile.userId, roleMap, adminUserIds),
+        badgeLabel: roleMap.get(profile.userId)?.label ?? null,
       },
     });
   } catch (error) {

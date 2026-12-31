@@ -10,6 +10,12 @@ import { isMissingSchemaError } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 import { collectYardAuthorRefs, resolveAuthorAvatarLookup } from '@/lib/yard/authorAvatars';
 import { loadPostMetaMap } from '@/lib/yard/postMeta';
+import { inferBadgeRoleFromNoticeSource } from '@/lib/roles';
+import {
+  readAdminUserIdSet,
+  readCampusRoleMap,
+  resolveAuthorBadgeRole,
+} from '@/lib/rolesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -376,34 +382,43 @@ export async function GET() {
     const viewerKey = session?.user?.id ?? (voterKey && voterKey.length <= 128 ? voterKey : null);
     const courseMetaKeys = courses.map((c) => `course_meta:${c.id}`);
 
-    // Run poll votes, yard post metadata, course metadata, and author avatar lookup in parallel
-    const [pollVoteResult, postMetaMap, courseMetaRows, authorAvatars, currentUserAvatarUrl] =
-      await Promise.all([
-        poll
-          ? Promise.all([
-              db.pollVote.groupBy({
-                by: ['optionIndex'],
-                where: { pollId: poll.id },
-                _count: { optionIndex: true },
-              }),
-              session?.user?.id
-                ? db.pollVote.findUnique({
-                    where: { pollId_voterKey: { pollId: poll.id, voterKey: session.user.id } },
-                    select: { optionIndex: true },
-                  })
-                : Promise.resolve(null),
-            ])
-          : Promise.resolve(null),
-        loadPostMetaMap(
-          messages.rows.map((m) => m.id),
-          viewerKey
-        ),
-        courseMetaKeys.length
-          ? db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
-          : Promise.resolve([]),
-        resolveAuthorAvatarLookup(collectYardAuthorRefs(messages.rows)),
-        signedInUser?.profile ? readAvatarUrl(signedInUser.id) : Promise.resolve(null),
-      ]);
+    // Run poll votes, yard post metadata, course metadata, author avatar lookup, and badge roles in parallel
+    const [
+      pollVoteResult,
+      postMetaMap,
+      courseMetaRows,
+      authorAvatars,
+      currentUserAvatarUrl,
+      campusRoleMap,
+      adminUserIds,
+    ] = await Promise.all([
+      poll
+        ? Promise.all([
+            db.pollVote.groupBy({
+              by: ['optionIndex'],
+              where: { pollId: poll.id },
+              _count: { optionIndex: true },
+            }),
+            session?.user?.id
+              ? db.pollVote.findUnique({
+                  where: { pollId_voterKey: { pollId: poll.id, voterKey: session.user.id } },
+                  select: { optionIndex: true },
+                })
+              : Promise.resolve(null),
+          ])
+        : Promise.resolve(null),
+      loadPostMetaMap(
+        messages.rows.map((m) => m.id),
+        viewerKey
+      ),
+      courseMetaKeys.length
+        ? db.systemSetting.findMany({ where: { key: { in: courseMetaKeys } } })
+        : Promise.resolve([]),
+      resolveAuthorAvatarLookup(collectYardAuthorRefs(messages.rows)),
+      signedInUser?.profile ? readAvatarUrl(signedInUser.id) : Promise.resolve(null),
+      readCampusRoleMap(),
+      readAdminUserIdSet(),
+    ]);
 
     let pollWithVotes = null;
     if (poll && pollVoteResult) {
@@ -429,6 +444,7 @@ export async function GET() {
             id: row.id,
             schoolShort: row.schoolShort,
             source: row.source,
+            badgeRole: inferBadgeRoleFromNoticeSource(row.source),
             category: row.category,
             title: row.title,
             summary: row.summary,
@@ -478,10 +494,12 @@ export async function GET() {
       messages: messages.rows.map((message) => {
         const { likedBy, replies, userId, ...messageData } = message;
         const meta = postMetaMap.get(message.id);
+        const resolvedUserId = authorAvatars.resolveUserId(userId, message.nickname);
         return {
           ...messageData,
-          authorUserId: authorAvatars.resolveUserId(userId, message.nickname),
+          authorUserId: resolvedUserId,
           avatarUrl: authorAvatars.resolveAvatarUrl(userId, message.nickname),
+          badgeRole: resolveAuthorBadgeRole(resolvedUserId, campusRoleMap, adminUserIds),
           imageUrl: messageData.imageUrl ?? null,
           tag: messageData.tag ?? null,
           hasLiked: Boolean(viewerKey && Array.isArray(likedBy) && likedBy.includes(viewerKey)),
@@ -495,10 +513,12 @@ export async function GET() {
               userId: replyUserId,
               ...replyData
             } = reply;
+            const resolvedReplyUserId = authorAvatars.resolveUserId(replyUserId, reply.nickname);
             return {
               ...replyData,
-              authorUserId: authorAvatars.resolveUserId(replyUserId, reply.nickname),
+              authorUserId: resolvedReplyUserId,
               avatarUrl: authorAvatars.resolveAvatarUrl(replyUserId, reply.nickname),
+              badgeRole: resolveAuthorBadgeRole(resolvedReplyUserId, campusRoleMap, adminUserIds),
               hasLiked: Boolean(
                 viewerKey && Array.isArray(replyLikedBy) && replyLikedBy.includes(viewerKey)
               ),
@@ -508,10 +528,19 @@ export async function GET() {
                   userId: nestedUserId,
                   ...nestedReplyData
                 } = nestedReply;
+                const resolvedNestedUserId = authorAvatars.resolveUserId(
+                  nestedUserId,
+                  nestedReply.nickname
+                );
                 return {
                   ...nestedReplyData,
-                  authorUserId: authorAvatars.resolveUserId(nestedUserId, nestedReply.nickname),
+                  authorUserId: resolvedNestedUserId,
                   avatarUrl: authorAvatars.resolveAvatarUrl(nestedUserId, nestedReply.nickname),
+                  badgeRole: resolveAuthorBadgeRole(
+                    resolvedNestedUserId,
+                    campusRoleMap,
+                    adminUserIds
+                  ),
                   hasLiked: Boolean(
                     viewerKey && Array.isArray(nestedLikedBy) && nestedLikedBy.includes(viewerKey)
                   ),
@@ -532,49 +561,64 @@ export async function GET() {
       blitzState,
       nextResetIso: getNextJottaResetIso(),
       currentUser: signedInUser
-        ? {
-            id: signedInUser.id,
-            email: signedInUser.email,
-            role: (await resolveIsAdminEmail(signedInUser.email)) ? 'ADMIN' : 'STUDENT',
-            hasProfile: Boolean(signedInUser.profile),
-            passStatus: {
-              hasActivePass: passCheck.hasActivePass,
-              plan: passCheck.status === 'NO_PASS' ? null : passCheck.access.plan,
-              until: passCheck.status === 'NO_PASS' ? null : passCheck.access.until,
-              deviceLocked: passCheck.status === 'DEVICE_LOCKED',
-              movesUsed:
-                passCheck.status === 'NO_PASS'
-                  ? null
-                  : passCheck.status === 'DEVICE_LOCKED'
-                    ? passCheck.movesUsed
-                    : passCheck.access.movesUsed,
-              movesRemaining:
-                passCheck.status === 'NO_PASS'
-                  ? null
-                  : passCheck.status === 'DEVICE_LOCKED'
-                    ? passCheck.movesRemaining
-                    : Math.max(0, 2 - passCheck.access.movesUsed),
-            },
-            profile: signedInUser.profile
-              ? {
-                  nickname: signedInUser.profile.nickname,
-                  bio: signedInUser.profile.bio ?? '',
-                  avatarUrl: currentUserAvatarUrl,
-                  schoolId: signedInUser.profile.schoolId,
-                  schoolShort: signedInUser.profile.school.shortName,
-                  department: signedInUser.profile.department,
-                  level: signedInUser.profile.level,
-                  schoolLocked: true,
-                  levelLocked: true,
-                  isFoundingMember: signedInUser.profile.isFoundingMember,
-                  streakDays: signedInUser.profile.streakDays,
-                  carryoverShield: signedInUser.profile.carryoverShield,
-                  totalPoints: signedInUser.profile.totalPoints,
-                  levelChangesRemaining: 0,
-                  lastSeenAt: signedInUser.profile.lastSeenAt,
-                }
-              : null,
-          }
+        ? await (async () => {
+            const isAdminUser = await resolveIsAdminEmail(signedInUser.email);
+            const assignedRole = campusRoleMap.get(signedInUser.id) ?? null;
+            return {
+              id: signedInUser.id,
+              email: signedInUser.email,
+              role: isAdminUser ? 'ADMIN' : 'STUDENT',
+              badgeRole: isAdminUser ? 'OFFICIAL' : (assignedRole?.role ?? null),
+              assignedRole: assignedRole
+                ? {
+                    role: assignedRole.role,
+                    schoolShort: assignedRole.schoolShort,
+                    department: assignedRole.department,
+                    level: assignedRole.level,
+                    label: assignedRole.label,
+                  }
+                : null,
+              canPostUpdates: isAdminUser || Boolean(assignedRole),
+              hasProfile: Boolean(signedInUser.profile),
+              passStatus: {
+                hasActivePass: passCheck.hasActivePass,
+                plan: passCheck.status === 'NO_PASS' ? null : passCheck.access.plan,
+                until: passCheck.status === 'NO_PASS' ? null : passCheck.access.until,
+                deviceLocked: passCheck.status === 'DEVICE_LOCKED',
+                movesUsed:
+                  passCheck.status === 'NO_PASS'
+                    ? null
+                    : passCheck.status === 'DEVICE_LOCKED'
+                      ? passCheck.movesUsed
+                      : passCheck.access.movesUsed,
+                movesRemaining:
+                  passCheck.status === 'NO_PASS'
+                    ? null
+                    : passCheck.status === 'DEVICE_LOCKED'
+                      ? passCheck.movesRemaining
+                      : Math.max(0, 2 - passCheck.access.movesUsed),
+              },
+              profile: signedInUser.profile
+                ? {
+                    nickname: signedInUser.profile.nickname,
+                    bio: signedInUser.profile.bio ?? '',
+                    avatarUrl: currentUserAvatarUrl,
+                    schoolId: signedInUser.profile.schoolId,
+                    schoolShort: signedInUser.profile.school.shortName,
+                    department: signedInUser.profile.department,
+                    level: signedInUser.profile.level,
+                    schoolLocked: true,
+                    levelLocked: true,
+                    isFoundingMember: signedInUser.profile.isFoundingMember,
+                    streakDays: signedInUser.profile.streakDays,
+                    carryoverShield: signedInUser.profile.carryoverShield,
+                    totalPoints: signedInUser.profile.totalPoints,
+                    levelChangesRemaining: 0,
+                    lastSeenAt: signedInUser.profile.lastSeenAt,
+                  }
+                : null,
+            };
+          })()
         : null,
     });
     if (passCheck.status === 'OK' && passCheck.setDeviceId) {

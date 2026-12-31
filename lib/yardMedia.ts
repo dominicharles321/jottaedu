@@ -1,13 +1,35 @@
 export const YARD_TAGS = [
-  { id: 'gist', label: 'Campus Gist' },
+  { id: 'next_lecture', label: 'Next Lecture' },
+  { id: 'test_deadline', label: 'Test / Deadline' },
+  { id: 'strike_portal', label: 'Breaking' },
+  { id: 'gist', label: 'Gist' },
+  { id: 'events', label: 'Events' },
   { id: 'notes', label: 'Notes & Past Qs' },
   { id: 'memes', label: 'Memes' },
-  { id: 'events', label: 'Events' },
   { id: 'hostel', label: 'Hostel Life' },
   { id: 'campus', label: 'Spotted' },
 ] as const;
 
 export type YardTagId = (typeof YARD_TAGS)[number]['id'];
+
+export const HOME_COMPOSER_TAGS: ReadonlyArray<{ id: YardTagId; label: string }> = [
+  { id: 'next_lecture', label: 'Next Lecture' },
+  { id: 'test_deadline', label: 'Test / Deadline' },
+  { id: 'gist', label: 'Gist' },
+  { id: 'events', label: 'Events' },
+  { id: 'strike_portal', label: 'Breaking' },
+];
+
+export const FOR_YOU_FILTER_TAGS: ReadonlyArray<{ id: YardTagId; label: string }> = [
+  { id: 'next_lecture', label: 'Next Lecture' },
+  { id: 'test_deadline', label: 'Test / Deadline' },
+];
+
+export const TRENDING_FILTER_TAGS: ReadonlyArray<{ id: YardTagId; label: string }> = [
+  { id: 'gist', label: 'Gist' },
+  { id: 'events', label: 'Events' },
+  { id: 'strike_portal', label: 'Breaking' },
+];
 
 const YARD_TAG_SET = new Set<string>(YARD_TAGS.map((t) => t.id));
 

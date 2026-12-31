@@ -1,3 +1,5 @@
+import type { CampusBadgeRole } from '@/lib/roles';
+
 export type TabView = 'home' | 'yard' | 'blitz' | 'courses' | 'pass';
 
 export interface School {
@@ -16,6 +18,7 @@ export interface ChatMessage {
   school: string;
   level: string;
   isFounding: boolean;
+  badgeRole?: CampusBadgeRole | null;
   text: string;
   time: string;
   scope: 'all' | string;
@@ -93,10 +96,21 @@ export interface CurrentUserProfile {
   lastSeenAt?: string | null;
 }
 
+export interface CurrentUserAssignedRole {
+  role: 'COURSE_REP' | 'REPORTER';
+  schoolShort: string;
+  department: string;
+  level: string;
+  label: string;
+}
+
 export interface CurrentUser {
   id: string;
   email: string;
   role: 'STUDENT' | 'ADMIN';
+  badgeRole?: CampusBadgeRole | null;
+  assignedRole?: CurrentUserAssignedRole | null;
+  canPostUpdates?: boolean;
   hasProfile: boolean;
   passStatus: {
     hasActivePass: boolean;
@@ -113,6 +127,7 @@ export interface CampusUpdateRecord {
   id: string;
   schoolShort: string;
   source: string;
+  badgeRole?: CampusBadgeRole | null;
   category: 'EXAM' | 'DEADLINE' | 'CAMPUS' | 'LIBRARY';
   title: string;
   summary: string;
@@ -156,6 +171,7 @@ export interface BootstrapData {
     schoolShort: string;
     level: string;
     isFounding: boolean;
+    badgeRole?: CampusBadgeRole | null;
     content: string;
     imageUrl?: string | null;
     tag?: string | null;
@@ -173,6 +189,7 @@ export interface BootstrapData {
       id: string;
       authorUserId?: string | null;
       avatarUrl?: string | null;
+      badgeRole?: CampusBadgeRole | null;
       nickname: string;
       schoolShort: string;
       level: string;
@@ -185,6 +202,7 @@ export interface BootstrapData {
         id: string;
         authorUserId?: string | null;
         avatarUrl?: string | null;
+        badgeRole?: CampusBadgeRole | null;
         nickname: string;
         schoolShort: string;
         level: string;

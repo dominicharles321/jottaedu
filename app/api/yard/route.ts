@@ -25,6 +25,12 @@ import {
   serializePollForViewer,
 } from '@/lib/yard/postMeta';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
+import type { CampusBadgeRole, CampusRoleAssignment } from '@/lib/roles';
+import {
+  readAdminUserIdSet,
+  readCampusRoleMap,
+  resolveAuthorBadgeRole,
+} from '@/lib/rolesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +58,9 @@ function serializeReply(
   reply: RawYardReply,
   viewerKey: string | null,
   isAdminViewer: boolean,
-  authorAvatars: AuthorAvatarLookup
+  authorAvatars: AuthorAvatarLookup,
+  campusRoleMap: ReadonlyMap<string, CampusRoleAssignment>,
+  adminUserIds: ReadonlySet<string>
 ): Record<string, unknown> {
   const likedBy = Array.isArray(reply.likedBy) ? reply.likedBy : [];
   const resolvedUserId = authorAvatars.resolveUserId(reply.userId, reply.nickname);
@@ -61,6 +69,7 @@ function serializeReply(
     id: reply.id,
     authorUserId: resolvedUserId,
     avatarUrl: authorAvatars.resolveAvatarUrl(reply.userId, reply.nickname),
+    badgeRole: resolveAuthorBadgeRole(resolvedUserId, campusRoleMap, adminUserIds),
     nickname: reply.nickname,
     school: reply.schoolShort,
     level: reply.level,
@@ -75,7 +84,14 @@ function serializeReply(
     canDelete: isMine || isAdminViewer,
     replies: Array.isArray(reply.replies)
       ? reply.replies.map((nested) =>
-          serializeReply(nested, viewerKey, isAdminViewer, authorAvatars)
+          serializeReply(
+            nested,
+            viewerKey,
+            isAdminViewer,
+            authorAvatars,
+            campusRoleMap,
+            adminUserIds
+          )
         )
       : [],
   };
@@ -292,12 +308,14 @@ export async function GET(req: Request) {
     }
 
     const nowMs = Date.now();
-    const [metaMap, authorAvatars] = await Promise.all([
+    const [metaMap, authorAvatars, campusRoleMap, adminUserIds] = await Promise.all([
       loadPostMetaMap(
         rows.map((row) => row.id),
         viewerKey
       ),
       resolveAuthorAvatarLookup(collectYardAuthorRefs(rows)),
+      readCampusRoleMap(),
+      readAdminUserIdSet(),
     ]);
     const serialized = rows.map((row) => {
       const likedBy = Array.isArray(row.likedBy) ? row.likedBy : [];
@@ -320,6 +338,7 @@ export async function GET(req: Request) {
         id: row.id,
         authorUserId: resolvedAuthorId,
         avatarUrl: authorAvatars.resolveAvatarUrl(row.userId, row.nickname),
+        badgeRole: resolveAuthorBadgeRole(resolvedAuthorId, campusRoleMap, adminUserIds),
         nickname: row.nickname,
         school: row.schoolShort,
         level: row.level,
@@ -340,7 +359,14 @@ export async function GET(req: Request) {
         replyCount,
         trendScore,
         replies: row.replies.map((reply) =>
-          serializeReply(reply, viewerKey, isAdminViewer, authorAvatars)
+          serializeReply(
+            reply,
+            viewerKey,
+            isAdminViewer,
+            authorAvatars,
+            campusRoleMap,
+            adminUserIds
+          )
         ),
       };
     });
@@ -661,12 +687,20 @@ export async function POST(req: Request) {
       savedPoll = serializePollForViewer(storedPoll, profile.userId);
     }
 
+    const isAdminAuthor = Boolean(
+      session.user?.email && (await resolveIsAdminEmail(session.user.email))
+    );
+    const authorBadgeRole: CampusBadgeRole | null = isAdminAuthor
+      ? 'OFFICIAL'
+      : (await readCampusRoleMap()).get(profile.userId)?.role ?? null;
+
     return NextResponse.json(
       {
         message: {
           id: msg.id,
           authorUserId: profile.userId,
           avatarUrl: authorAvatarUrl,
+          badgeRole: authorBadgeRole,
           nickname: msg.nickname,
           schoolShort: msg.schoolShort,
           level: msg.level,

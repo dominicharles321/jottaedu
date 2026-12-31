@@ -47,6 +47,7 @@ import { CoursesTab } from '@/components/courses/CoursesTab';
 import { CgpaCalculator, readStoredCgpaLabel } from '@/components/cgpa/CgpaCalculator';
 import { AssignmentScannerModal } from '@/components/home/AssignmentScannerModal';
 import { formatRelativeTime } from '@/lib/yardMedia';
+import { computeCampusPulseScore } from '@/lib/roles';
 import { filterCoursesForStudent } from '@/lib/courseFilter';
 import {
   appendOptimisticReply,
@@ -366,7 +367,7 @@ export default function HomePage() {
   const [blitzAwardedPoints, setBlitzAwardedPoints] = useState(0);
 
   // Campus Yard Chat state
-  const [yardFilter, setYardFilter] = useState<'all' | 'myschool' | 'hot'>('all');
+  const [yardFilter, setYardFilter] = useState<'all' | 'myschool' | 'hot'>('myschool');
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [chatInput, setChatInput] = useState('');
   const [chatWarning, setChatWarning] = useState('');
@@ -799,6 +800,7 @@ export default function HomePage() {
             school: message.schoolShort,
             level: message.level,
             isFounding: message.isFounding,
+            badgeRole: message.badgeRole ?? null,
             text: message.content,
             imageUrl: message.imageUrl ?? null,
             tag: message.tag ?? null,
@@ -814,6 +816,7 @@ export default function HomePage() {
               id: reply.id,
               authorUserId: reply.authorUserId ?? null,
               avatarUrl: reply.avatarUrl ?? null,
+              badgeRole: reply.badgeRole ?? null,
               nickname: reply.nickname,
               school: reply.schoolShort,
               level: reply.level,
@@ -828,6 +831,7 @@ export default function HomePage() {
                 id: nestedReply.id,
                 authorUserId: nestedReply.authorUserId ?? null,
                 avatarUrl: nestedReply.avatarUrl ?? null,
+                badgeRole: nestedReply.badgeRole ?? null,
                 nickname: nestedReply.nickname,
                 school: nestedReply.schoolShort,
                 level: nestedReply.level,
@@ -1106,6 +1110,7 @@ export default function HomePage() {
     const text = (parentId ? replyDrafts[parentId] : chatInput).trim();
     const imageFile = !parentId ? composerOptions?.imageFile ?? null : null;
     const postMode = !parentId ? composerOptions?.postMode ?? 'post' : 'post';
+    const selectedTag = !parentId ? composerOptions?.tag ?? null : null;
     const pollOptions = !parentId ? composerOptions?.pollOptions : undefined;
 
     if (!text && !imageFile) return false;
@@ -1138,6 +1143,7 @@ export default function HomePage() {
       id: tempId,
       authorUserId: currentUser?.id ?? null,
       avatarUrl: currentUser?.profile?.avatarUrl ?? null,
+      badgeRole: currentUser?.badgeRole ?? null,
       nickname: currentUser?.profile?.nickname ?? 'Student',
       school: selectedSchool.short,
       level: `${level}L`,
@@ -1146,7 +1152,7 @@ export default function HomePage() {
       canDelete: true,
       text: text || 'Shared a campus photo',
       imageUrl: localPreviewUrl,
-      tag: postMode === 'question' ? 'question' : null,
+      tag: postMode === 'question' ? 'question' : postMode === 'poll' ? 'poll' : selectedTag,
       time: 'Just now',
       scope: selectedSchool.short,
       likes: 0,
@@ -1210,6 +1216,7 @@ export default function HomePage() {
             level: levelSnapshot,
             ...(nicknameSnapshot ? { nickname: nicknameSnapshot } : {}),
             ...(parentId ? { parentId } : { postMode }),
+            ...(selectedTag && !parentId && postMode === 'post' ? { tag: selectedTag } : {}),
             ...(pollOptions && postMode === 'poll' ? { pollOptions } : {}),
             ...(mediaId ? { mediaId } : {}),
           }),
@@ -1219,6 +1226,7 @@ export default function HomePage() {
             id: string;
             authorUserId?: string | null;
             avatarUrl?: string | null;
+            badgeRole?: ChatMessage['badgeRole'];
             nickname: string;
             schoolShort: string;
             level: string;
@@ -1242,6 +1250,7 @@ export default function HomePage() {
           id: saved.id,
           authorUserId: saved.authorUserId ?? currentUser?.id ?? null,
           avatarUrl: saved.avatarUrl ?? currentUser?.profile?.avatarUrl ?? null,
+          badgeRole: saved.badgeRole ?? currentUser?.badgeRole ?? null,
           nickname: saved.nickname,
           school: saved.schoolShort,
           level: saved.level,
@@ -1592,10 +1601,25 @@ export default function HomePage() {
   };
 
   const shieldInfo = getShieldStatus();
-  const trendingMessages = [...messages].sort(
-    (first, second) =>
-      second.likes + second.replies.length - (first.likes + first.replies.length)
-  );
+  const trendingMessages = [...messages].sort((first, second) => {
+    const scoreA = computeCampusPulseScore({
+      likes: first.likes,
+      replyCount: first.replyCount ?? first.replies.length,
+      reposts: first.reposts,
+      hasImage: Boolean(first.imageUrl),
+      badgeRole: first.badgeRole ?? null,
+      createdAt: first.createdAt,
+    });
+    const scoreB = computeCampusPulseScore({
+      likes: second.likes,
+      replyCount: second.replyCount ?? second.replies.length,
+      reposts: second.reposts,
+      hasImage: Boolean(second.imageUrl),
+      badgeRole: second.badgeRole ?? null,
+      createdAt: second.createdAt,
+    });
+    return scoreB - scoreA;
+  });
   const trendingMessage = trendingMessages[0];
   const visibleMessages =
     yardFilter === 'hot'
@@ -1624,11 +1648,14 @@ export default function HomePage() {
       item.schoolShort === selectedSchool.short || item.schoolShort === 'ALL'
   );
   const activeReplyMessage = findMessageById(messages, activeReplyId);
+  const schoolMessages = messages.filter((message) => message.school === selectedSchool.short);
   const homeYardFeed =
     yardFilter === 'hot'
       ? trendingMessages
       : yardFilter === 'myschool'
-        ? messages.filter((message) => message.school === selectedSchool.short)
+        ? schoolMessages.length > 0
+          ? schoolMessages
+          : messages
         : messages;
   const resetTimestamp = Date.parse(nextResetIso);
   const millisecondsToReset = Number.isFinite(resetTimestamp)

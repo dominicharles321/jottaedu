@@ -6,8 +6,7 @@ import {
   BookOpen,
   Calculator,
   Camera,
-  Check,
-  ChevronDown,
+  Flame,
   Image as ImageIcon,
   Megaphone,
   MessageCircle,
@@ -30,15 +29,23 @@ import type {
   School,
   TabView,
 } from '@/components/shell/types';
-import { getYardTagLabel } from '@/lib/yardMedia';
+import {
+  FOR_YOU_FILTER_TAGS,
+  getYardTagLabel,
+  HOME_COMPOSER_TAGS,
+  TRENDING_FILTER_TAGS,
+  type YardTagId,
+} from '@/lib/yardMedia';
 import { compressYardImage } from '@/components/yard/imageUtils';
 import { AvatarCircle } from '@/components/profile/AvatarCircle';
+import { VerificationBadge } from '@/components/profile/VerificationBadge';
 import type { StudentProfileTarget } from '@/components/profile/StudentProfileModal';
 
 export interface ComposerSubmitOptions {
   postMode: 'post' | 'question' | 'poll';
   pollOptions?: string[];
   imageFile?: File | null;
+  tag?: YardTagId | null;
 }
 
 interface HomeFeedProps {
@@ -96,6 +103,7 @@ interface HomeFeedProps {
   onGoToTab: (tab: TabView) => void;
   onMessageAuthor?: (author: { nickname: string; school: string; level: string }) => void;
   onViewProfile?: (target: StudentProfileTarget) => void;
+  onNoticeCreated?: () => void;
 }
 
 function formatUpdateTime(value: string): string {
@@ -112,28 +120,47 @@ function formatUpdateTime(value: string): string {
 
 function getTagStyle(
   msg: ChatMessage
-): { text: string; tone: 'cyan' | 'violet' | 'positive' } {
+): { text: string; tone: 'cyan' | 'violet' | 'positive' | 'alert' } {
   if (msg.tag) {
     const label = getYardTagLabel(msg.tag);
     if (label) {
-      if (msg.tag === 'notes') return { text: label, tone: 'positive' };
-      if (msg.tag === 'campus' || msg.tag === 'poll') return { text: label, tone: 'violet' };
+      if (msg.tag === 'next_lecture' || msg.tag === 'notes') {
+        return { text: label, tone: 'positive' };
+      }
+      if (msg.tag === 'strike_portal') {
+        return { text: label, tone: 'alert' };
+      }
+      if (msg.tag === 'test_deadline') {
+        return { text: label, tone: 'violet' };
+      }
+      if (msg.tag === 'gist' || msg.tag === 'campus' || msg.tag === 'poll') {
+        return { text: label, tone: 'violet' };
+      }
       return { text: label, tone: 'cyan' };
     }
   }
   const lower = msg.text.toLowerCase();
+  if (lower.includes('next class') || lower.includes('lecture') || lower.includes('venue')) {
+    return { text: 'Next Lecture', tone: 'positive' };
+  }
+  if (lower.includes('strike') || lower.includes('portal') || lower.includes('resum')) {
+    return { text: 'Breaking', tone: 'alert' };
+  }
   if (lower.includes('campus war') || lower.includes('pts') || lower.includes('xp')) {
     return { text: 'Campus Wars', tone: 'cyan' };
   }
   if (lower.includes('exam') || lower.includes('timetable') || lower.includes('test')) {
-    return { text: 'Exam Notice', tone: 'positive' };
+    return { text: 'Test / Deadline', tone: 'violet' };
   }
   return { text: `${msg.school} · ${msg.level}`, tone: 'violet' };
 }
 
-function tagClasses(tone: 'cyan' | 'violet' | 'positive'): string {
+function tagClasses(tone: 'cyan' | 'violet' | 'positive' | 'alert'): string {
   if (tone === 'positive') {
     return 'border-[var(--accent-positive)] bg-[var(--accent-positive-tint)] text-[var(--accent-positive)]';
+  }
+  if (tone === 'alert') {
+    return 'border-rose-500/50 bg-rose-500/10 text-rose-500';
   }
   if (tone === 'violet') {
     return 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]';
@@ -181,35 +208,36 @@ export function HomeFeed({
   onGoToTab,
   onMessageAuthor,
   onViewProfile,
+  onNoticeCreated,
 }: HomeFeedProps) {
   const [composerOpen, setComposerOpen] = useState(false);
-  const [composerMode, setComposerMode] = useState<'post' | 'question' | 'poll'>('post');
+  const [composerMode, setComposerMode] = useState<'post' | 'question' | 'poll' | 'notice'>('post');
+  const [selectedPostTag, setSelectedPostTag] = useState<YardTagId | null>(null);
+  const [activeTagFilter, setActiveTagFilter] = useState<YardTagId | 'all'>('all');
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeSummary, setNoticeSummary] = useState('');
+  const [noticeCategory, setNoticeCategory] = useState<'EXAM' | 'DEADLINE' | 'CAMPUS'>('CAMPUS');
+  const [noticeSubmitting, setNoticeSubmitting] = useState(false);
+  const [noticeError, setNoticeError] = useState('');
   const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
   const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState('');
   const [compressingPhoto, setCompressingPhoto] = useState(false);
-  const [feedMenuOpen, setFeedMenuOpen] = useState(false);
   const [inlineFactPick, setInlineFactPick] = useState<boolean | null>(null);
-  const feedMenuRef = useRef<HTMLDivElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const canPostNotices = Boolean(
+    currentUser && (currentUser.role === 'ADMIN' || currentUser.canPostUpdates || currentUser.assignedRole)
+  );
+  const isReporterOnly =
+    currentUser?.role !== 'ADMIN' && currentUser?.assignedRole?.role === 'REPORTER';
 
   useEffect(() => {
     return () => {
       if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
     };
   }, [imagePreviewUrl]);
-
-  useEffect(() => {
-    if (!feedMenuOpen) return;
-    const handleOutside = (event: MouseEvent) => {
-      if (feedMenuRef.current && !feedMenuRef.current.contains(event.target as Node)) {
-        setFeedMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [feedMenuOpen]);
 
   const clearPendingImage = () => {
     if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
@@ -256,19 +284,45 @@ export function HomeFeed({
     (msg) => msg.school === secondSchool.short
   ).length;
 
-  const currentFeedLabel =
-    feedTab === 'updates'
-      ? 'School Updates'
-      : feedTab === 'yard'
-        ? 'Yard Gist'
-        : yardFilter === 'myschool'
-          ? `${selectedSchool.short} Only`
-          : yardFilter === 'hot'
-            ? 'Trending Now'
-            : 'For You';
-
   const handleComposerSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (composerMode === 'notice') {
+      if (noticeSubmitting) return;
+      setNoticeError('');
+      setNoticeSubmitting(true);
+      try {
+        const targetSchool =
+          currentUser?.assignedRole?.schoolShort || selectedSchool.short;
+        const res = await fetch('/api/updates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            schoolShort: targetSchool,
+            category: isReporterOnly ? 'CAMPUS' : noticeCategory,
+            title: noticeTitle.trim(),
+            summary: noticeSummary.trim(),
+            isPinned: noticeCategory === 'EXAM' || noticeCategory === 'DEADLINE',
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          throw new Error(json.error ?? 'Could not publish school notice.');
+        }
+        setNoticeTitle('');
+        setNoticeSummary('');
+        setNoticeCategory('CAMPUS');
+        setComposerMode('post');
+        setComposerOpen(false);
+        onNoticeCreated?.();
+        onRefresh();
+      } catch (err) {
+        setNoticeError(err instanceof Error ? err.message : 'Could not publish school notice.');
+      } finally {
+        setNoticeSubmitting(false);
+      }
+      return;
+    }
+
     const cleanedPollOptions =
       composerMode === 'poll'
         ? Array.from(new Set(pollOptions.map((opt) => opt.trim()).filter(Boolean)))
@@ -277,10 +331,12 @@ export function HomeFeed({
       postMode: composerMode,
       pollOptions: cleanedPollOptions,
       imageFile: composerMode === 'poll' ? null : pendingImageFile,
+      tag: composerMode === 'post' ? selectedPostTag : null,
     });
     if (ok !== false) {
       setComposerOpen(false);
       setComposerMode('post');
+      setSelectedPostTag(null);
       setPollOptions(['', '']);
       clearPendingImage();
     }
@@ -305,6 +361,7 @@ export function HomeFeed({
         level: msg.level,
         avatarUrl: msg.avatarUrl ?? null,
         isFounding: msg.isFounding,
+        badgeRole: msg.badgeRole ?? null,
       });
     };
 
@@ -351,13 +408,15 @@ export function HomeFeed({
             >
               {displayName}
             </button>
-            {msg.isFounding && (
+            {msg.badgeRole ? (
+              <VerificationBadge role={msg.badgeRole} />
+            ) : msg.isFounding ? (
               <BadgeCheck
-                className="h-4 w-4 shrink-0 fill-[var(--accent-cyan)] text-[var(--bg-surface)]"
+                className="h-3.5 w-3.5 shrink-0 fill-[var(--accent-cyan)]/70 text-[var(--bg-surface)]"
                 strokeWidth={2}
-                aria-label="Verified student"
+                aria-label="Founding student"
               />
-            )}
+            ) : null}
             <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
               @{msg.nickname.toLowerCase()} · {msg.time}
             </span>
@@ -555,11 +614,7 @@ export function HomeFeed({
           <span className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
             {update.source}
           </span>
-          <BadgeCheck
-            className="h-4 w-4 shrink-0 fill-[var(--accent-cyan)] text-[var(--bg-surface)]"
-            strokeWidth={2}
-            aria-label="Verified campus office"
-          />
+          <VerificationBadge role={update.badgeRole ?? 'OFFICIAL'} />
           <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
             @{update.schoolShort.toLowerCase()} · {formatUpdateTime(update.createdAt)}
           </span>
@@ -820,11 +875,17 @@ export function HomeFeed({
     </article>
   );
 
-  // Build ordered interleaved stream matching the screenshots
-  const firstPost = homeYardFeed[0] ?? null;
-  const remainingPosts = homeYardFeed.slice(1);
+  const visibleHomePosts =
+    activeTagFilter === 'all'
+      ? homeYardFeed
+      : homeYardFeed.filter((msg) => msg.tag === activeTagFilter);
+  const firstPost = visibleHomePosts[0] ?? null;
+  const remainingPosts = visibleHomePosts.slice(1);
   const firstUpdate = schoolUpdates[0] ?? null;
   const remainingUpdates = schoolUpdates.slice(1);
+  const isForYouActive = feedTab === 'foryou' && yardFilter !== 'hot';
+  const isTrendingActive = feedTab === 'foryou' && yardFilter === 'hot';
+  const visibleFilterTags = isTrendingActive ? TRENDING_FILTER_TAGS : FOR_YOU_FILTER_TAGS;
 
   return (
     <div className="-mx-3 pb-6">
@@ -971,114 +1032,121 @@ export function HomeFeed({
         </button>
       </section>
 
-      {/* 3. Sticky "For You ▾" Dropdown Selector Bar */}
-      <div
-        ref={feedMenuRef}
-        className="sticky top-[94px] z-20 border-y border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5"
-      >
-        <div className="relative">
+      {/* 3. Sticky X-Style "For You | Trending" Tabs + Quick Label Strip */}
+      <div className="sticky top-[94px] z-20 border-y border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-sm">
+        <div className="flex items-center" role="tablist" aria-label="Home feed">
           <button
             type="button"
-            onClick={() => setFeedMenuOpen((open) => !open)}
-            aria-expanded={feedMenuOpen}
-            aria-haspopup="menu"
-            className="flex min-h-[44px] w-full items-center justify-between rounded-[14px] border-[1.5px] px-4 text-left font-heading text-[14.5px] font-semibold transition-colors"
-            style={{
-              backgroundColor: 'var(--dropdown-bar-bg)',
-              color: 'var(--dropdown-bar-fg)',
-              borderColor: 'var(--dropdown-bar-border)',
+            role="tab"
+            aria-selected={isForYouActive}
+            onClick={() => {
+              onFeedTabChange('foryou');
+              onYardFilterChange('myschool');
+              setActiveTagFilter('all');
             }}
+            className={`relative flex min-h-[46px] flex-1 items-center justify-center font-heading text-[14px] font-bold transition-colors ${
+              isForYouActive ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
+            }`}
           >
-            <span>{currentFeedLabel}</span>
-            <ChevronDown
-              className={`h-4 w-4 opacity-80 transition-transform duration-150 ${
-                feedMenuOpen ? 'rotate-180' : ''
+            <span>For You</span>
+            {isForYouActive && (
+              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[var(--accent-cyan)]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isTrendingActive}
+            onClick={() => {
+              onFeedTabChange('foryou');
+              onYardFilterChange('hot');
+              setActiveTagFilter('all');
+            }}
+            className={`relative flex min-h-[46px] flex-1 items-center justify-center gap-1.5 font-heading text-[14px] font-bold transition-colors ${
+              isTrendingActive ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <Flame
+              className={`h-3.5 w-3.5 ${
+                isTrendingActive ? 'text-[var(--accent-violet)]' : 'text-[var(--text-muted)]'
               }`}
               strokeWidth={2.4}
             />
+            <span>Trending</span>
+            {isTrendingActive && (
+              <span className="absolute bottom-0 h-[3px] w-16 rounded-full bg-[var(--accent-violet)]" />
+            )}
           </button>
 
-          {feedMenuOpen && (
-            <div
-              role="menu"
-              className="jotta-dropdown-in absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 jotta-sheen-surface"
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={isRefreshing}
+            aria-label="Refresh feed"
+            className="flex h-[46px] w-11 shrink-0 items-center justify-center border-l border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${isRefreshing ? 'animate-spin text-[var(--accent-cyan)]' : ''}`}
+              strokeWidth={2.2}
+            />
+          </button>
+        </div>
+
+        {/* Quick Post Label Filter Strip */}
+        <div
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border-hairline)] px-3 py-2"
+          aria-label="Filter posts by label"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (feedTab === 'updates') onFeedTabChange('foryou');
+              setActiveTagFilter('all');
+            }}
+            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              feedTab !== 'updates' && activeTagFilter === 'all'
+                ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)]'
+                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+            }`}
+          >
+            All
+          </button>
+          {!isTrendingActive && (
+            <button
+              type="button"
+              onClick={() => onFeedTabChange('updates')}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                feedTab === 'updates'
+                  ? 'bg-[var(--accent-positive)] text-white'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+              }`}
             >
-              {[
-                {
-                  label: 'For You',
-                  active: feedTab === 'foryou' && yardFilter === 'all',
-                  action: () => {
-                    onFeedTabChange('foryou');
-                    onYardFilterChange('all');
-                  },
-                },
-                {
-                  label: 'School Updates',
-                  active: feedTab === 'updates',
-                  action: () => onFeedTabChange('updates'),
-                },
-                {
-                  label: 'Yard Gist',
-                  active: feedTab === 'yard' && yardFilter === 'all',
-                  action: () => {
-                    onFeedTabChange('yard');
-                    onYardFilterChange('all');
-                  },
-                },
-                {
-                  label: `${selectedSchool.short} Only`,
-                  active: feedTab !== 'updates' && yardFilter === 'myschool',
-                  action: () => {
-                    onFeedTabChange('foryou');
-                    onYardFilterChange('myschool');
-                  },
-                },
-                {
-                  label: 'Trending Now',
-                  active: feedTab !== 'updates' && yardFilter === 'hot',
-                  action: () => {
-                    onFeedTabChange('foryou');
-                    onYardFilterChange('hot');
-                  },
-                },
-              ].map((option) => (
-                <button
-                  key={option.label}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    option.action();
-                    setFeedMenuOpen(false);
-                  }}
-                  className="flex min-h-[42px] w-full items-center justify-between px-4 text-left text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-sub)]"
-                >
-                  <span>{option.label}</span>
-                  {option.active && (
-                    <Check className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2.5} />
-                  )}
-                </button>
-              ))}
-
-              <div className="my-1 border-t border-[var(--border-hairline)]" />
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onRefresh();
-                  setFeedMenuOpen(false);
-                }}
-                disabled={isRefreshing}
-                className="flex min-h-[40px] w-full items-center gap-2 px-4 text-left text-[12.5px] font-semibold text-[var(--accent-cyan)] hover:bg-[var(--bg-surface-sub)]"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                  strokeWidth={2.2}
-                />
-                Refresh feed
-              </button>
-            </div>
+              Notices{schoolUpdates.length > 0 ? ` (${schoolUpdates.length})` : ''}
+            </button>
           )}
+          {visibleFilterTags.map((item) => {
+            const active = feedTab !== 'updates' && activeTagFilter === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (feedTab === 'updates') onFeedTabChange('foryou');
+                  setActiveTagFilter(active ? 'all' : item.id);
+                }}
+                className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  active
+                    ? isTrendingActive
+                      ? 'bg-[var(--accent-violet)] text-white'
+                      : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1102,49 +1170,69 @@ export function HomeFeed({
           <div className="mx-3.5 mt-4 rounded-[18px] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
             <Megaphone className="mx-auto h-6 w-6 text-[var(--accent-violet)]" strokeWidth={2} />
             <p className="mt-2 font-heading text-sm font-bold text-[var(--text-primary)]">
-              No {selectedSchool.short} updates yet
+              No {selectedSchool.short} notices yet
             </p>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Verified exam notices and deadlines will show up here.
+              Verified Course Rep lectures, test dates, and official alerts will show up here.
             </p>
           </div>
         ) : (
           <div>{schoolUpdates.map((update) => renderUpdateRow(update))}</div>
         )
+      ) : isTrendingActive ? (
+        visibleHomePosts.length === 0 ? (
+          <div className="mx-3.5 mt-4 rounded-[18px] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
+            <Flame className="mx-auto h-6 w-6 text-[var(--accent-violet)]" strokeWidth={2} />
+            <p className="mt-2 font-heading text-sm font-bold text-[var(--text-primary)]">
+              Nothing trending under this label yet
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              Switch back to All or post what&apos;s happening across campus right now.
+            </p>
+          </div>
+        ) : (
+          <div>
+            {visibleHomePosts.map((msg, i) =>
+              renderMessageRow(msg, i, visibleHomePosts.length)
+            )}
+          </div>
+        )
       ) : (
         <div>
           {feedTab === 'foryou' ? (
             <>
-              {firstPost && renderMessageRow(firstPost, 0, Math.max(homeYardFeed.length, 2))}
-              {renderFactOrCapRow()}
-              {firstUpdate && renderUpdateRow(firstUpdate)}
-              {renderPollRow()}
+              {firstPost && renderMessageRow(firstPost, 0, Math.max(visibleHomePosts.length, 2))}
+              {!isTrendingActive && activeTagFilter === 'all' && renderFactOrCapRow()}
+              {!isTrendingActive && activeTagFilter === 'all' && firstUpdate && renderUpdateRow(firstUpdate)}
+              {!isTrendingActive && activeTagFilter === 'all' && renderPollRow()}
               {remainingPosts.map((msg, i) =>
                 renderMessageRow(msg, i + 1, remainingPosts.length + 1)
               )}
-              {remainingUpdates.map((update) => renderUpdateRow(update))}
-              {!firstPost && !firstUpdate && (
+              {!isTrendingActive && activeTagFilter === 'all' && remainingUpdates.map((update) => renderUpdateRow(update))}
+              {!firstPost && (isTrendingActive || activeTagFilter !== 'all' || !firstUpdate) && (
                 <div className="mx-3.5 mt-4 rounded-[18px] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
                   <p className="font-heading text-sm font-bold text-[var(--text-primary)]">
-                    No posts yet for {selectedSchool.short}
+                    {activeTagFilter === 'all'
+                      ? `No posts yet for ${selectedSchool.short}`
+                      : `No ${getYardTagLabel(activeTagFilter) ?? 'matching'} posts yet`}
                   </p>
                   <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                    Tap the + button below to start a campus discussion.
+                    Tap the + button below to share a campus update, lecture info, or gist.
                   </p>
                 </div>
               )}
             </>
-          ) : homeYardFeed.length === 0 ? (
+          ) : visibleHomePosts.length === 0 ? (
             <div className="mx-3.5 mt-4 rounded-[18px] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center">
               <p className="font-heading text-sm font-bold text-[var(--text-primary)]">
-                No Yard posts yet for {selectedSchool.short}
+                No posts yet for {selectedSchool.short}
               </p>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Tap + below to share notes, memes, or hot takes.
+                Tap + below to share notes, updates, or campus gist.
               </p>
             </div>
           ) : (
-            homeYardFeed.map((msg, i) => renderMessageRow(msg, i, homeYardFeed.length))
+            visibleHomePosts.map((msg, i) => renderMessageRow(msg, i, visibleHomePosts.length))
           )}
         </div>
       )}
@@ -1191,21 +1279,27 @@ export function HomeFeed({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: 'post', label: 'Text' },
                   { id: 'question', label: 'Question' },
                   { id: 'poll', label: 'Poll' },
-                ] as const
+                  ...(canPostNotices ? [{ id: 'notice' as const, label: 'School Notice' }] : []),
+                ] as Array<{ id: 'post' | 'question' | 'poll' | 'notice'; label: string }>
               ).map((m) => (
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setComposerMode(m.id)}
+                  onClick={() => {
+                    setComposerMode(m.id);
+                    setNoticeError('');
+                  }}
                   className={`min-h-[34px] rounded-full px-3 text-xs font-bold ${
                     composerMode === m.id
-                      ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                      ? m.id === 'notice'
+                        ? 'bg-[var(--accent-positive)] text-white'
+                        : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
                       : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
                   }`}
                 >
@@ -1214,148 +1308,249 @@ export function HomeFeed({
               ))}
             </div>
 
-            <textarea
-              rows={composerMode === 'poll' ? 2 : 4}
-              value={chatInput}
-              onChange={(event) => onChatInputChange(event.target.value)}
-              placeholder={
-                composerMode === 'question'
-                  ? `Ask ${selectedSchool.short} classmates a question...`
-                  : composerMode === 'poll'
-                    ? 'Write your study poll question...'
-                    : `Share an update, note, or gist with ${selectedSchool.short}...`
-              }
-              className="w-full resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-            />
+            {composerMode === 'notice' ? (
+              <div className="space-y-2.5 rounded-xl border border-[var(--accent-positive)]/35 bg-[var(--bg-canvas)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <VerificationBadge
+                    role={currentUser?.badgeRole ?? 'COURSE_REP'}
+                    showLabel
+                    customLabel={
+                      currentUser?.assignedRole?.label ||
+                      (currentUser?.role === 'ADMIN' ? 'Jotta Official' : undefined)
+                    }
+                  />
+                  <span className="text-[11px] font-bold text-[var(--text-secondary)]">
+                    School: {currentUser?.assignedRole?.schoolShort || selectedSchool.short}
+                  </span>
+                </div>
 
-            {/* Real Poll Option Inputs */}
-            {composerMode === 'poll' && (
-              <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Poll Options (2–4)
-                </p>
-                {pollOptions.map((opt, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      maxLength={60}
-                      value={opt}
-                      onChange={(event) => {
-                        const val = event.target.value;
-                        setPollOptions((prev) => prev.map((item, i) => (i === idx ? val : item)));
-                      }}
-                      placeholder={`Option ${idx + 1}`}
-                      className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                    />
-                    {pollOptions.length > 2 && (
+                {!isReporterOnly && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'CAMPUS', label: 'Campus Update' },
+                        { id: 'EXAM', label: 'Exam / Test' },
+                        { id: 'DEADLINE', label: 'Deadline' },
+                      ] as const
+                    ).map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setNoticeCategory(cat.id)}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                          noticeCategory === cat.id
+                            ? 'bg-[var(--accent-positive)] text-white'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={noticeTitle}
+                  onChange={(e) => setNoticeTitle(e.target.value)}
+                  placeholder="Headline (e.g., MTH 102 Test moved to Friday)"
+                  className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+                <textarea
+                  rows={3}
+                  maxLength={420}
+                  value={noticeSummary}
+                  onChange={(e) => setNoticeSummary(e.target.value)}
+                  placeholder="Exact time, venue, or details students need to know..."
+                  className="w-full resize-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+                {noticeError && (
+                  <p role="status" className="text-xs font-semibold text-rose-500">
+                    {noticeError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={
+                    noticeSubmitting ||
+                    noticeTitle.trim().length < 4 ||
+                    noticeSummary.trim().length < 8
+                  }
+                  className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent-positive)] px-4 text-xs font-extrabold text-white disabled:opacity-45"
+                >
+                  <Megaphone className="h-3.5 w-3.5" strokeWidth={2.4} />
+                  {noticeSubmitting ? 'Publishing…' : 'Publish Verified Notice'}
+                </button>
+              </div>
+            ) : (
+              <>
+                {composerMode === 'post' && (
+                  <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {HOME_COMPOSER_TAGS.map((tag) => {
+                      const active = selectedPostTag === tag.id;
+                      return (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          onClick={() => setSelectedPostTag(active ? null : tag.id)}
+                          className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                            active
+                              ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {tag.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <textarea
+                  rows={composerMode === 'poll' ? 2 : 4}
+                  value={chatInput}
+                  onChange={(event) => onChatInputChange(event.target.value)}
+                  placeholder={
+                    composerMode === 'question'
+                      ? `Ask ${selectedSchool.short} classmates a question...`
+                      : composerMode === 'poll'
+                        ? 'Write your study poll question...'
+                        : `Share an update, lecture info, or gist with ${selectedSchool.short}...`
+                  }
+                  className="w-full resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+
+                {/* Real Poll Option Inputs */}
+                {composerMode === 'poll' && (
+                  <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Poll Options (2–4)
+                    </p>
+                    {pollOptions.map((opt, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={opt}
+                          onChange={(event) => {
+                            const val = event.target.value;
+                            setPollOptions((prev) => prev.map((item, i) => (i === idx ? val : item)));
+                          }}
+                          placeholder={`Option ${idx + 1}`}
+                          className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                        />
+                        {pollOptions.length > 2 && (
+                          <button
+                            type="button"
+                            aria-label={`Remove option ${idx + 1}`}
+                            onClick={() =>
+                              setPollOptions((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]"
+                          >
+                            <X className="h-4 w-4" strokeWidth={2} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {pollOptions.length < 4 && (
                       <button
                         type="button"
-                        aria-label={`Remove option ${idx + 1}`}
-                        onClick={() =>
-                          setPollOptions((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]"
+                        onClick={() => setPollOptions((prev) => [...prev, ''])}
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-violet)]"
                       >
-                        <X className="h-4 w-4" strokeWidth={2} />
+                        <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
+                        Add option
                       </button>
                     )}
                   </div>
-                ))}
-                {pollOptions.length < 4 && (
-                  <button
-                    type="button"
-                    onClick={() => setPollOptions((prev) => [...prev, ''])}
-                    className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-violet-tint)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-violet)]"
-                  >
-                    <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
-                    Add option
-                  </button>
                 )}
-              </div>
-            )}
 
-            {/* Direct Photo Preview inside Home Composer */}
-            {composerMode !== 'poll' && imagePreviewUrl && (
-              <div className="relative overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]">
-                <img
-                  src={imagePreviewUrl}
-                  alt="Selected upload preview"
-                  className="max-h-48 w-full object-cover"
+                {/* Direct Photo Preview inside Home Composer */}
+                {composerMode !== 'poll' && imagePreviewUrl && (
+                  <div className="relative overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)]">
+                    <img
+                      src={imagePreviewUrl}
+                      alt="Selected upload preview"
+                      className="max-h-48 w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Remove attached photo"
+                      onClick={clearPendingImage}
+                      className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/75 text-white"
+                    >
+                      <X className="h-4 w-4" strokeWidth={2.2} />
+                    </button>
+                  </div>
+                )}
+
+                {(photoError || chatWarning) && (
+                  <p role="status" className="text-xs font-semibold text-[var(--accent-violet)]">
+                    {photoError || chatWarning}
+                  </p>
+                )}
+
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(event) => void handleSelectComposerPhoto(event)}
+                  className="hidden"
                 />
-                <button
-                  type="button"
-                  aria-label="Remove attached photo"
-                  onClick={clearPendingImage}
-                  className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/75 text-white"
-                >
-                  <X className="h-4 w-4" strokeWidth={2.2} />
-                </button>
-              </div>
-            )}
 
-            {(photoError || chatWarning) && (
-              <p role="status" className="text-xs font-semibold text-[var(--accent-violet)]">
-                {photoError || chatWarning}
-              </p>
-            )}
-
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={(event) => void handleSelectComposerPhoto(event)}
-              className="hidden"
-            />
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={compressingPhoto || composerMode === 'poll'}
-                  onClick={() => photoInputRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--bg-surface-sub)] px-3 text-xs font-bold text-[var(--text-secondary)] disabled:opacity-45"
-                >
-                  <ImageIcon className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
-                  {compressingPhoto ? 'Adding…' : pendingImageFile ? 'Change' : 'Photo'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposerOpen(false);
-                    onOpenCoach();
-                  }}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--bg-surface-sub)] px-3 text-xs font-bold text-[var(--text-secondary)]"
-                >
-                  <Camera className="h-4 w-4 text-[var(--accent-violet)]" strokeWidth={2} />
-                  Snap
-                </button>
-              </div>
-              <button
-                type="submit"
-                disabled={
-                  chatSubmitting ||
-                  compressingPhoto ||
-                  (composerMode === 'poll'
-                    ? !chatInput.trim() ||
-                      Array.from(new Set(pollOptions.map((o) => o.trim()).filter(Boolean))).length < 2
-                    : !chatInput.trim() && !pendingImageFile)
-                }
-                className="jotta-btn-cyan inline-flex min-h-[42px] items-center gap-1.5 rounded-full px-4 text-xs font-extrabold disabled:opacity-45"
-              >
-                <Send className="h-3.5 w-3.5" strokeWidth={2.4} />
-                {chatSubmitting
-                  ? 'Posting…'
-                  : composerMode === 'poll'
-                    ? 'Post Poll'
-                    : composerMode === 'question'
-                      ? 'Ask'
-                      : 'Post'}
-              </button>
-            </div>
-            {currentUser?.profile && (
-              <p className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                {freeMsgsLeft} free posts remaining today
-              </p>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={compressingPhoto || composerMode === 'poll'}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--bg-surface-sub)] px-3 text-xs font-bold text-[var(--text-secondary)] disabled:opacity-45"
+                    >
+                      <ImageIcon className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2} />
+                      {compressingPhoto ? 'Adding…' : pendingImageFile ? 'Change' : 'Photo'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerOpen(false);
+                        onOpenCoach();
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--bg-surface-sub)] px-3 text-xs font-bold text-[var(--text-secondary)]"
+                    >
+                      <Camera className="h-4 w-4 text-[var(--accent-violet)]" strokeWidth={2} />
+                      Snap
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={
+                      chatSubmitting ||
+                      compressingPhoto ||
+                      (composerMode === 'poll'
+                        ? !chatInput.trim() ||
+                          Array.from(new Set(pollOptions.map((o) => o.trim()).filter(Boolean))).length < 2
+                        : !chatInput.trim() && !pendingImageFile)
+                    }
+                    className="jotta-btn-cyan inline-flex min-h-[42px] items-center gap-1.5 rounded-full px-4 text-xs font-extrabold disabled:opacity-45"
+                  >
+                    <Send className="h-3.5 w-3.5" strokeWidth={2.4} />
+                    {chatSubmitting
+                      ? 'Posting…'
+                      : composerMode === 'poll'
+                        ? 'Post Poll'
+                        : composerMode === 'question'
+                          ? 'Ask'
+                          : 'Post'}
+                  </button>
+                </div>
+                {currentUser?.profile && (
+                  <p className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                    {freeMsgsLeft} free posts remaining today
+                  </p>
+                )}
+              </>
             )}
           </form>
         </div>
