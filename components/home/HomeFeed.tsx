@@ -29,6 +29,7 @@ import type {
   School,
   TabView,
 } from '@/components/shell/types';
+import { getAllowedSubtabTags, type CampusBadgeRole } from '@/lib/roles';
 import {
   FOR_YOU_FILTER_TAGS,
   getYardTagLabel,
@@ -38,7 +39,7 @@ import {
 } from '@/lib/yardMedia';
 import { compressYardImage } from '@/components/yard/imageUtils';
 import { AvatarCircle } from '@/components/profile/AvatarCircle';
-import { VerificationBadge } from '@/components/profile/VerificationBadge';
+import { VerificationBadge, VerificationBadges } from '@/components/profile/VerificationBadge';
 import type { StudentProfileTarget } from '@/components/profile/StudentProfileModal';
 
 export interface ComposerSubmitOptions {
@@ -227,11 +228,25 @@ export function HomeFeed({
   const [inlineFactPick, setInlineFactPick] = useState<boolean | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
+  const userBadgeRoles: CampusBadgeRole[] =
+    currentUser?.badgeRoles && currentUser.badgeRoles.length > 0
+      ? currentUser.badgeRoles
+      : currentUser?.role === 'ADMIN'
+        ? ['OFFICIAL']
+        : currentUser?.badgeRole
+          ? [currentUser.badgeRole]
+          : [];
+  const isAdminUser = currentUser?.role === 'ADMIN' || userBadgeRoles.includes('OFFICIAL');
   const canPostNotices = Boolean(
-    currentUser && (currentUser.role === 'ADMIN' || currentUser.canPostUpdates || currentUser.assignedRole)
+    currentUser && (isAdminUser || userBadgeRoles.includes('COURSE_REP'))
   );
-  const isReporterOnly =
-    currentUser?.role !== 'ADMIN' && currentUser?.assignedRole?.role === 'REPORTER';
+  const allowedComposerTagSet = new Set(
+    getAllowedSubtabTags({
+      isAdmin: isAdminUser,
+      badgeRoles: userBadgeRoles,
+    })
+  );
+  const composerTagOptions = HOME_COMPOSER_TAGS.filter((t) => allowedComposerTagSet.has(t.id));
 
   useEffect(() => {
     return () => {
@@ -298,7 +313,7 @@ export function HomeFeed({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             schoolShort: targetSchool,
-            category: isReporterOnly ? 'CAMPUS' : noticeCategory,
+            category: noticeCategory,
             title: noticeTitle.trim(),
             summary: noticeSummary.trim(),
             isPinned: noticeCategory === 'EXAM' || noticeCategory === 'DEADLINE',
@@ -331,7 +346,10 @@ export function HomeFeed({
       postMode: composerMode,
       pollOptions: cleanedPollOptions,
       imageFile: composerMode === 'poll' ? null : pendingImageFile,
-      tag: composerMode === 'post' ? selectedPostTag : null,
+      tag:
+        composerMode === 'post' && selectedPostTag && allowedComposerTagSet.has(selectedPostTag)
+          ? selectedPostTag
+          : null,
     });
     if (ok !== false) {
       setComposerOpen(false);
@@ -362,6 +380,7 @@ export function HomeFeed({
         avatarUrl: msg.avatarUrl ?? null,
         isFounding: msg.isFounding,
         badgeRole: msg.badgeRole ?? null,
+        badgeRoles: msg.badgeRoles,
       });
     };
 
@@ -408,8 +427,8 @@ export function HomeFeed({
             >
               {displayName}
             </button>
-            {msg.badgeRole ? (
-              <VerificationBadge role={msg.badgeRole} />
+            {(msg.badgeRoles && msg.badgeRoles.length > 0) || msg.badgeRole ? (
+              <VerificationBadges roles={msg.badgeRoles} fallbackRole={msg.badgeRole} />
             ) : msg.isFounding ? (
               <BadgeCheck
                 className="h-3.5 w-3.5 shrink-0 fill-[var(--accent-cyan)]/70 text-[var(--bg-surface)]"
@@ -1032,9 +1051,9 @@ export function HomeFeed({
         </button>
       </section>
 
-      {/* 3. Sticky X-Style "For You | Trending" Tabs + Quick Label Strip */}
-      <div className="sticky top-[94px] z-20 border-y border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-sm">
-        <div className="flex items-center" role="tablist" aria-label="Home feed">
+      {/* 3. Solid Sticky X-Style "For You | Trending" Tabs + Quick Label Strip */}
+      <div className="sticky top-[95px] z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="flex items-center bg-[var(--bg-surface)]" role="tablist" aria-label="Home feed">
           <button
             type="button"
             role="tab"
@@ -1084,7 +1103,7 @@ export function HomeFeed({
             onClick={onRefresh}
             disabled={isRefreshing}
             aria-label="Refresh feed"
-            className="flex h-[46px] w-11 shrink-0 items-center justify-center border-l border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] disabled:opacity-50"
+            className="flex h-[46px] w-11 shrink-0 items-center justify-center border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-cyan)] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-4 w-4 ${isRefreshing ? 'animate-spin text-[var(--accent-cyan)]' : ''}`}
@@ -1095,7 +1114,7 @@ export function HomeFeed({
 
         {/* Quick Post Label Filter Strip */}
         <div
-          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border-hairline)] px-3 py-2"
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2"
           aria-label="Filter posts by label"
         >
           <button
@@ -1107,7 +1126,7 @@ export function HomeFeed({
             className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
               feedTab !== 'updates' && activeTagFilter === 'all'
                 ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)]'
-                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
             }`}
           >
             All
@@ -1119,7 +1138,7 @@ export function HomeFeed({
               className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
                 feedTab === 'updates'
                   ? 'bg-[var(--accent-positive)] text-white'
-                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                  : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
               }`}
             >
               Notices{schoolUpdates.length > 0 ? ` (${schoolUpdates.length})` : ''}
@@ -1140,7 +1159,7 @@ export function HomeFeed({
                     ? isTrendingActive
                       ? 'bg-[var(--accent-violet)] text-white'
                       : 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                    : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
                 }`}
               >
                 {item.label}
@@ -1311,43 +1330,37 @@ export function HomeFeed({
             {composerMode === 'notice' ? (
               <div className="space-y-2.5 rounded-xl border border-[var(--accent-positive)]/35 bg-[var(--bg-canvas)] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <VerificationBadge
-                    role={currentUser?.badgeRole ?? 'COURSE_REP'}
+                  <VerificationBadges
+                    roles={userBadgeRoles.length > 0 ? userBadgeRoles : ['COURSE_REP']}
                     showLabel
-                    customLabel={
-                      currentUser?.assignedRole?.label ||
-                      (currentUser?.role === 'ADMIN' ? 'Jotta Official' : undefined)
-                    }
                   />
                   <span className="text-[11px] font-bold text-[var(--text-secondary)]">
                     School: {currentUser?.assignedRole?.schoolShort || selectedSchool.short}
                   </span>
                 </div>
 
-                {!isReporterOnly && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {(
-                      [
-                        { id: 'CAMPUS', label: 'Campus Update' },
-                        { id: 'EXAM', label: 'Exam / Test' },
-                        { id: 'DEADLINE', label: 'Deadline' },
-                      ] as const
-                    ).map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setNoticeCategory(cat.id)}
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                          noticeCategory === cat.id
-                            ? 'bg-[var(--accent-positive)] text-white'
-                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'CAMPUS', label: 'Campus Update' },
+                      { id: 'EXAM', label: 'Exam / Test' },
+                      { id: 'DEADLINE', label: 'Deadline' },
+                    ] as const
+                  ).map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setNoticeCategory(cat.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        noticeCategory === cat.id
+                          ? 'bg-[var(--accent-positive)] text-white'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
 
                 <input
                   type="text"
@@ -1385,10 +1398,12 @@ export function HomeFeed({
               </div>
             ) : (
               <>
-                {composerMode === 'post' && (
+                {composerMode === 'post' && composerTagOptions.length > 0 && (
                   <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    {HOME_COMPOSER_TAGS.map((tag) => {
+                    {composerTagOptions.map((tag) => {
                       const active = selectedPostTag === tag.id;
+                      const isTrendingTag =
+                        tag.id === 'gist' || tag.id === 'events' || tag.id === 'strike_portal';
                       return (
                         <button
                           key={tag.id}
@@ -1396,7 +1411,9 @@ export function HomeFeed({
                           onClick={() => setSelectedPostTag(active ? null : tag.id)}
                           className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                             active
-                              ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                              ? isTrendingTag
+                                ? 'border-[var(--accent-violet)] bg-[var(--accent-violet-tint)] text-[var(--accent-violet)]'
+                                : 'border-[var(--accent-positive)] bg-[var(--accent-positive-tint)] text-[var(--accent-positive)]'
                               : 'border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
                           }`}
                         >

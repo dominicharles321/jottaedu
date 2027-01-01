@@ -8,6 +8,7 @@ import { getSchemaCapabilities } from '@/lib/schemaReady';
 import { awaitNotificationSafely, notifyPinnedAcademicNotice } from '@/lib/notify';
 import {
   evaluateCampusUpdatePermission,
+  getAssignmentRoles,
   inferBadgeRoleFromNoticeSource,
 } from '@/lib/roles';
 import { readCampusRoleMap } from '@/lib/rolesServer';
@@ -129,7 +130,9 @@ export async function POST(request: Request) {
   const effectiveSource = permission.forcedSource ?? (requestedSource || 'Jotta Official');
   const isPinned = isAdmin
     ? Boolean(input.isPinned)
-    : Boolean(input.isPinned) && assignment?.role === 'COURSE_REP' && (category === 'EXAM' || category === 'DEADLINE');
+    : Boolean(input.isPinned) &&
+      getAssignmentRoles(assignment).includes('COURSE_REP') &&
+      (category === 'EXAM' || category === 'DEADLINE');
 
   if (title.length < 4) {
     return NextResponse.json({ error: 'Headline must be at least 4 characters.' }, { status: 400 });

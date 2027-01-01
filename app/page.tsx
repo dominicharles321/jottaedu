@@ -801,6 +801,7 @@ export default function HomePage() {
             level: message.level,
             isFounding: message.isFounding,
             badgeRole: message.badgeRole ?? null,
+            badgeRoles: message.badgeRoles,
             text: message.content,
             imageUrl: message.imageUrl ?? null,
             tag: message.tag ?? null,
@@ -817,6 +818,7 @@ export default function HomePage() {
               authorUserId: reply.authorUserId ?? null,
               avatarUrl: reply.avatarUrl ?? null,
               badgeRole: reply.badgeRole ?? null,
+              badgeRoles: reply.badgeRoles,
               nickname: reply.nickname,
               school: reply.schoolShort,
               level: reply.level,
@@ -832,6 +834,7 @@ export default function HomePage() {
                 authorUserId: nestedReply.authorUserId ?? null,
                 avatarUrl: nestedReply.avatarUrl ?? null,
                 badgeRole: nestedReply.badgeRole ?? null,
+                badgeRoles: nestedReply.badgeRoles,
                 nickname: nestedReply.nickname,
                 school: nestedReply.schoolShort,
                 level: nestedReply.level,
@@ -1144,6 +1147,7 @@ export default function HomePage() {
       authorUserId: currentUser?.id ?? null,
       avatarUrl: currentUser?.profile?.avatarUrl ?? null,
       badgeRole: currentUser?.badgeRole ?? null,
+      badgeRoles: currentUser?.badgeRoles,
       nickname: currentUser?.profile?.nickname ?? 'Student',
       school: selectedSchool.short,
       level: `${level}L`,
@@ -1227,6 +1231,7 @@ export default function HomePage() {
             authorUserId?: string | null;
             avatarUrl?: string | null;
             badgeRole?: ChatMessage['badgeRole'];
+            badgeRoles?: ChatMessage['badgeRoles'];
             nickname: string;
             schoolShort: string;
             level: string;
@@ -1251,6 +1256,7 @@ export default function HomePage() {
           authorUserId: saved.authorUserId ?? currentUser?.id ?? null,
           avatarUrl: saved.avatarUrl ?? currentUser?.profile?.avatarUrl ?? null,
           badgeRole: saved.badgeRole ?? currentUser?.badgeRole ?? null,
+          badgeRoles: saved.badgeRoles ?? currentUser?.badgeRoles,
           nickname: saved.nickname,
           school: saved.schoolShort,
           level: saved.level,
@@ -1608,6 +1614,7 @@ export default function HomePage() {
       reposts: first.reposts,
       hasImage: Boolean(first.imageUrl),
       badgeRole: first.badgeRole ?? null,
+      badgeRoles: first.badgeRoles,
       createdAt: first.createdAt,
     });
     const scoreB = computeCampusPulseScore({
@@ -1616,6 +1623,7 @@ export default function HomePage() {
       reposts: second.reposts,
       hasImage: Boolean(second.imageUrl),
       badgeRole: second.badgeRole ?? null,
+      badgeRoles: second.badgeRoles,
       createdAt: second.createdAt,
     });
     return scoreB - scoreA;

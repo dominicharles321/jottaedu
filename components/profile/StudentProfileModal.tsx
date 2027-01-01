@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { AvatarCircle } from '@/components/profile/AvatarCircle';
-import { VerificationBadge } from '@/components/profile/VerificationBadge';
+import { VerificationBadges } from '@/components/profile/VerificationBadge';
 import type { CurrentUser } from '@/components/shell/types';
 import type { DmTarget } from '@/components/yard/YardTab';
 import type { CampusBadgeRole } from '@/lib/roles';
@@ -25,6 +25,7 @@ export interface StudentProfileTarget {
   avatarUrl?: string | null;
   isFounding?: boolean;
   badgeRole?: CampusBadgeRole | null;
+  badgeRoles?: CampusBadgeRole[];
 }
 
 interface LoadedPublicProfile {
@@ -46,6 +47,7 @@ interface LoadedPublicProfile {
   blockedByPeer: boolean;
   dmScope: 'DEPARTMENT' | 'SCHOOL' | 'INTER_SCHOOL' | null;
   badgeRole?: CampusBadgeRole | null;
+  badgeRoles?: CampusBadgeRole[];
   badgeLabel?: string | null;
 }
 
@@ -216,13 +218,11 @@ export function StudentProfileModal({
             </h3>
 
             <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
-              {(profile?.badgeRole ?? target.badgeRole) && (
-                <VerificationBadge
-                  role={profile?.badgeRole ?? target.badgeRole}
-                  showLabel
-                  customLabel={profile?.badgeLabel}
-                />
-              )}
+              <VerificationBadges
+                roles={profile?.badgeRoles ?? target.badgeRoles}
+                fallbackRole={profile?.badgeRole ?? target.badgeRole}
+                showLabel
+              />
               {displayFounding && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-cyan)] bg-[var(--accent-cyan-tint)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--accent-cyan)]">
                   <Sparkles className="h-3 w-3" strokeWidth={2.2} />

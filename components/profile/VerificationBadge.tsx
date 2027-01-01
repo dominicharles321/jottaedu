@@ -70,3 +70,33 @@ export function VerificationBadge({
     </span>
   );
 }
+
+interface VerificationBadgesProps {
+  roles?: ReadonlyArray<CampusBadgeRole> | null;
+  fallbackRole?: CampusBadgeRole | null;
+  showLabel?: boolean;
+  size?: 'sm' | 'md';
+}
+
+export function VerificationBadges({
+  roles,
+  fallbackRole,
+  showLabel = false,
+  size = 'sm',
+}: VerificationBadgesProps) {
+  const list =
+    roles && roles.length > 0
+      ? Array.from(new Set(roles))
+      : fallbackRole
+        ? [fallbackRole]
+        : [];
+  if (list.length === 0) return null;
+
+  return (
+    <span className="inline-flex shrink-0 flex-wrap items-center gap-1">
+      {list.map((role) => (
+        <VerificationBadge key={role} role={role} showLabel={showLabel} size={size} />
+      ))}
+    </span>
+  );
+}

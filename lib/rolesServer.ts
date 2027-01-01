@@ -1,8 +1,13 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import {
+  type AssignableCampusRole,
   type CampusBadgeRole,
   type CampusRoleAssignment,
+  buildRoleSourceLabel,
+  getAssignmentRoles,
+  normalizeAssignableRoles,
+  resolveBadgeRolesList,
   sanitizeRoleAssignments,
 } from '@/lib/roles';
 
@@ -17,7 +22,9 @@ export async function listCampusRoleAssignments(): Promise<CampusRoleAssignment[
     .catch(() => null);
 
   return sanitizeRoleAssignments(row?.value).sort((a, b) => {
-    if (a.role !== b.role) return a.role.localeCompare(b.role);
+    const aRep = a.roles.includes('COURSE_REP') ? 0 : 1;
+    const bRep = b.roles.includes('COURSE_REP') ? 0 : 1;
+    if (aRep !== bRep) return aRep - bRep;
     return b.assignedAt.localeCompare(a.assignedAt);
   });
 }
@@ -56,17 +63,57 @@ export async function upsertCampusRoleAssignment(
   return saveCampusRoleAssignments([entry, ...filtered]);
 }
 
-export async function removeCampusRoleAssignment(userId: string): Promise<{
+export async function removeCampusRoleAssignment(
+  userId: string,
+  roleToRemove?: AssignableCampusRole | null
+): Promise<{
   removed: CampusRoleAssignment | null;
   assignments: CampusRoleAssignment[];
 }> {
   const current = await listCampusRoleAssignments();
-  const removed = current.find((item) => item.userId === userId) ?? null;
-  if (!removed) {
+  const existing = current.find((item) => item.userId === userId) ?? null;
+  if (!existing) {
     return { removed: null, assignments: current };
   }
+
+  if (roleToRemove) {
+    const remainingRoles = normalizeAssignableRoles(
+      getAssignmentRoles(existing).filter((r) => r !== roleToRemove)
+    );
+    if (remainingRoles.length > 0) {
+      const updatedEntry: CampusRoleAssignment = {
+        ...existing,
+        role: remainingRoles[0],
+        roles: remainingRoles,
+        label: buildRoleSourceLabel({
+          role: remainingRoles[0],
+          roles: remainingRoles,
+          schoolShort: existing.schoolShort,
+          department: existing.department,
+          level: existing.level,
+        }),
+      };
+      const next = await saveCampusRoleAssignments(
+        current.map((item) => (item.userId === userId ? updatedEntry : item))
+      );
+      return { removed: existing, assignments: next };
+    }
+  }
+
   const next = await saveCampusRoleAssignments(current.filter((item) => item.userId !== userId));
-  return { removed, assignments: next };
+  return { removed: existing, assignments: next };
+}
+
+export function resolveAuthorBadgeRoles(
+  userId: string | null | undefined,
+  roleMap: ReadonlyMap<string, CampusRoleAssignment>,
+  adminUserIds?: ReadonlySet<string>
+): CampusBadgeRole[] {
+  if (!userId) return [];
+  return resolveBadgeRolesList({
+    isAdmin: Boolean(adminUserIds?.has(userId)),
+    assignment: roleMap.get(userId) ?? null,
+  });
 }
 
 export function resolveAuthorBadgeRole(
@@ -74,9 +121,7 @@ export function resolveAuthorBadgeRole(
   roleMap: ReadonlyMap<string, CampusRoleAssignment>,
   adminUserIds?: ReadonlySet<string>
 ): CampusBadgeRole | null {
-  if (!userId) return null;
-  if (adminUserIds?.has(userId)) return 'OFFICIAL';
-  return roleMap.get(userId)?.role ?? null;
+  return resolveAuthorBadgeRoles(userId, roleMap, adminUserIds)[0] ?? null;
 }
 
 /**

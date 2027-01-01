@@ -10,11 +10,16 @@ import { isMissingSchemaError } from '@/lib/security';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
 import { collectYardAuthorRefs, resolveAuthorAvatarLookup } from '@/lib/yard/authorAvatars';
 import { loadPostMetaMap } from '@/lib/yard/postMeta';
-import { inferBadgeRoleFromNoticeSource } from '@/lib/roles';
+import {
+  getAssignmentRoles,
+  inferBadgeRoleFromNoticeSource,
+  resolveBadgeRolesList,
+} from '@/lib/roles';
 import {
   readAdminUserIdSet,
   readCampusRoleMap,
   resolveAuthorBadgeRole,
+  resolveAuthorBadgeRoles,
 } from '@/lib/rolesServer';
 
 export const dynamic = 'force-dynamic';
@@ -500,6 +505,7 @@ export async function GET() {
           authorUserId: resolvedUserId,
           avatarUrl: authorAvatars.resolveAvatarUrl(userId, message.nickname),
           badgeRole: resolveAuthorBadgeRole(resolvedUserId, campusRoleMap, adminUserIds),
+          badgeRoles: resolveAuthorBadgeRoles(resolvedUserId, campusRoleMap, adminUserIds),
           imageUrl: messageData.imageUrl ?? null,
           tag: messageData.tag ?? null,
           hasLiked: Boolean(viewerKey && Array.isArray(likedBy) && likedBy.includes(viewerKey)),
@@ -519,6 +525,7 @@ export async function GET() {
               authorUserId: resolvedReplyUserId,
               avatarUrl: authorAvatars.resolveAvatarUrl(replyUserId, reply.nickname),
               badgeRole: resolveAuthorBadgeRole(resolvedReplyUserId, campusRoleMap, adminUserIds),
+              badgeRoles: resolveAuthorBadgeRoles(resolvedReplyUserId, campusRoleMap, adminUserIds),
               hasLiked: Boolean(
                 viewerKey && Array.isArray(replyLikedBy) && replyLikedBy.includes(viewerKey)
               ),
@@ -537,6 +544,11 @@ export async function GET() {
                   authorUserId: resolvedNestedUserId,
                   avatarUrl: authorAvatars.resolveAvatarUrl(nestedUserId, nestedReply.nickname),
                   badgeRole: resolveAuthorBadgeRole(
+                    resolvedNestedUserId,
+                    campusRoleMap,
+                    adminUserIds
+                  ),
+                  badgeRoles: resolveAuthorBadgeRoles(
                     resolvedNestedUserId,
                     campusRoleMap,
                     adminUserIds
@@ -564,21 +576,28 @@ export async function GET() {
         ? await (async () => {
             const isAdminUser = await resolveIsAdminEmail(signedInUser.email);
             const assignedRole = campusRoleMap.get(signedInUser.id) ?? null;
+            const assignedRoles = getAssignmentRoles(assignedRole);
+            const badgeRoles = resolveBadgeRolesList({
+              isAdmin: isAdminUser,
+              assignment: assignedRole,
+            });
             return {
               id: signedInUser.id,
               email: signedInUser.email,
               role: isAdminUser ? 'ADMIN' : 'STUDENT',
-              badgeRole: isAdminUser ? 'OFFICIAL' : (assignedRole?.role ?? null),
+              badgeRole: badgeRoles[0] ?? null,
+              badgeRoles,
               assignedRole: assignedRole
                 ? {
                     role: assignedRole.role,
+                    roles: assignedRoles,
                     schoolShort: assignedRole.schoolShort,
                     department: assignedRole.department,
                     level: assignedRole.level,
                     label: assignedRole.label,
                   }
                 : null,
-              canPostUpdates: isAdminUser || Boolean(assignedRole),
+              canPostUpdates: isAdminUser || assignedRoles.includes('COURSE_REP'),
               hasProfile: Boolean(signedInUser.profile),
               passStatus: {
                 hasActivePass: passCheck.hasActivePass,

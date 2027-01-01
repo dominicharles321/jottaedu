@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import {
   buildRoleSourceLabel,
   normalizeAssignableRole,
+  normalizeAssignableRoles,
   type CampusRoleAssignment,
 } from '@/lib/roles';
 import {
@@ -56,7 +57,10 @@ export async function POST(request: Request) {
   const input = body as Record<string, unknown>;
   const rawNickname =
     typeof input.nickname === 'string' ? input.nickname.trim().replace(/^@+/, '') : '';
-  const role = normalizeAssignableRole(input.role);
+  const roles = normalizeAssignableRoles([
+    ...(Array.isArray(input.roles) ? input.roles : []),
+    ...(input.role ? [input.role] : []),
+  ]);
   const rawSchool =
     typeof input.schoolShort === 'string' ? input.schoolShort.trim().toUpperCase() : '';
   const department =
@@ -68,9 +72,9 @@ export async function POST(request: Request) {
   if (!rawNickname || rawNickname.length > 40) {
     return NextResponse.json({ error: 'Enter a valid student @nickname.' }, { status: 400 });
   }
-  if (!role) {
+  if (roles.length === 0) {
     return NextResponse.json(
-      { error: 'Choose either Course Rep or Campus Reporter.' },
+      { error: 'Select Course Rep, Campus Reporter, or both.' },
       { status: 400 }
     );
   }
@@ -114,20 +118,31 @@ export async function POST(request: Request) {
       resolvedSchoolShort = school.shortName;
     }
 
-    const resolvedDepartment =
-      role === 'COURSE_REP' ? department || profile.department : department;
-    const resolvedLevel =
-      role === 'COURSE_REP' ? level || profile.level.replace(/^L/, '') + 'L' : level;
+    const existingList = await listCampusRoleAssignments();
+    const existing = existingList.find((item) => item.userId === profile.userId) ?? null;
+    const mergedRoles = normalizeAssignableRoles([
+      ...(existing?.roles ?? []),
+      ...roles,
+    ]);
+    const hasCourseRep = mergedRoles.includes('COURSE_REP');
+    const resolvedDepartment = hasCourseRep
+      ? department || existing?.department || profile.department
+      : department || existing?.department || '';
+    const resolvedLevel = hasCourseRep
+      ? level || existing?.level || profile.level.replace(/^L/, '') + 'L'
+      : level || existing?.level || '';
 
     const entry: CampusRoleAssignment = {
       userId: profile.userId,
       nickname: profile.nickname,
-      role,
+      role: mergedRoles[0],
+      roles: mergedRoles,
       schoolShort: resolvedSchoolShort,
       department: resolvedDepartment,
       level: resolvedLevel,
       label: buildRoleSourceLabel({
-        role,
+        role: mergedRoles[0],
+        roles: mergedRoles,
         schoolShort: resolvedSchoolShort,
         department: resolvedDepartment,
         level: resolvedLevel,
@@ -141,7 +156,7 @@ export async function POST(request: Request) {
 
     await logAdminAction(admin.email, 'ASSIGN_CAMPUS_ROLE', profile.userId, {
       nickname: profile.nickname,
-      role,
+      roles: mergedRoles,
       schoolShort: resolvedSchoolShort,
       department: resolvedDepartment,
       level: resolvedLevel,
@@ -160,20 +175,27 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: admin.error }, { status: admin.status });
   }
 
-  const userId = new URL(request.url).searchParams.get('userId')?.trim() ?? '';
+  const url = new URL(request.url);
+  const userId = url.searchParams.get('userId')?.trim() ?? '';
+  const roleParam = url.searchParams.get('role');
+  const roleToRemove = roleParam ? normalizeAssignableRole(roleParam) : null;
+
   if (!userId || userId.length > 80) {
     return NextResponse.json({ error: 'Valid userId is required.' }, { status: 400 });
   }
+  if (roleParam && !roleToRemove) {
+    return NextResponse.json({ error: 'Invalid badge role.' }, { status: 400 });
+  }
 
   try {
-    const { removed, assignments } = await removeCampusRoleAssignment(userId);
+    const { removed, assignments } = await removeCampusRoleAssignment(userId, roleToRemove);
     if (!removed) {
       return NextResponse.json({ error: 'Role assignment not found.' }, { status: 404 });
     }
 
     await logAdminAction(admin.email, 'REVOKE_CAMPUS_ROLE', userId, {
       nickname: removed.nickname,
-      role: removed.role,
+      roleRemoved: roleToRemove ?? 'ALL',
       schoolShort: removed.schoolShort,
     });
 

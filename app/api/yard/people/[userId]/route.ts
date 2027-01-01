@@ -6,7 +6,12 @@ import { readAvatarUrl } from '@/lib/profileAvatar';
 import { checkAndRecordRateLimit, formatLevelLabel } from '@/lib/security';
 import { classifyDmScope } from '@/lib/yard/dmRules';
 import { isUserOnline } from '@/lib/yard/presence';
-import { readAdminUserIdSet, readCampusRoleMap, resolveAuthorBadgeRole } from '@/lib/rolesServer';
+import {
+  readAdminUserIdSet,
+  readCampusRoleMap,
+  resolveAuthorBadgeRole,
+  resolveAuthorBadgeRoles,
+} from '@/lib/rolesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -102,6 +107,7 @@ export async function GET(
         blockedByPeer,
         dmScope: viewerProfile ? classifyDmScope(viewerProfile, profile) : null,
         badgeRole: resolveAuthorBadgeRole(profile.userId, roleMap, adminUserIds),
+        badgeRoles: resolveAuthorBadgeRoles(profile.userId, roleMap, adminUserIds),
         badgeLabel: roleMap.get(profile.userId)?.label ?? null,
       },
     });

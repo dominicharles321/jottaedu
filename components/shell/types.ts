@@ -19,6 +19,7 @@ export interface ChatMessage {
   level: string;
   isFounding: boolean;
   badgeRole?: CampusBadgeRole | null;
+  badgeRoles?: CampusBadgeRole[];
   text: string;
   time: string;
   scope: 'all' | string;
@@ -98,6 +99,7 @@ export interface CurrentUserProfile {
 
 export interface CurrentUserAssignedRole {
   role: 'COURSE_REP' | 'REPORTER';
+  roles?: Array<'COURSE_REP' | 'REPORTER'>;
   schoolShort: string;
   department: string;
   level: string;
@@ -109,6 +111,7 @@ export interface CurrentUser {
   email: string;
   role: 'STUDENT' | 'ADMIN';
   badgeRole?: CampusBadgeRole | null;
+  badgeRoles?: CampusBadgeRole[];
   assignedRole?: CurrentUserAssignedRole | null;
   canPostUpdates?: boolean;
   hasProfile: boolean;
@@ -172,6 +175,7 @@ export interface BootstrapData {
     level: string;
     isFounding: boolean;
     badgeRole?: CampusBadgeRole | null;
+    badgeRoles?: CampusBadgeRole[];
     content: string;
     imageUrl?: string | null;
     tag?: string | null;
@@ -190,6 +194,7 @@ export interface BootstrapData {
       authorUserId?: string | null;
       avatarUrl?: string | null;
       badgeRole?: CampusBadgeRole | null;
+      badgeRoles?: CampusBadgeRole[];
       nickname: string;
       schoolShort: string;
       level: string;
@@ -203,6 +208,7 @@ export interface BootstrapData {
         authorUserId?: string | null;
         avatarUrl?: string | null;
         badgeRole?: CampusBadgeRole | null;
+        badgeRoles?: CampusBadgeRole[];
         nickname: string;
         schoolShort: string;
         level: string;

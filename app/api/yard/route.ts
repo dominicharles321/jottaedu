@@ -25,11 +25,16 @@ import {
   serializePollForViewer,
 } from '@/lib/yard/postMeta';
 import { getSchemaCapabilities } from '@/lib/schemaReady';
-import type { CampusBadgeRole, CampusRoleAssignment } from '@/lib/roles';
+import {
+  evaluateYardTagPermission,
+  resolveBadgeRolesList,
+  type CampusRoleAssignment,
+} from '@/lib/roles';
 import {
   readAdminUserIdSet,
   readCampusRoleMap,
   resolveAuthorBadgeRole,
+  resolveAuthorBadgeRoles,
 } from '@/lib/rolesServer';
 
 export const dynamic = 'force-dynamic';
@@ -70,6 +75,7 @@ function serializeReply(
     authorUserId: resolvedUserId,
     avatarUrl: authorAvatars.resolveAvatarUrl(reply.userId, reply.nickname),
     badgeRole: resolveAuthorBadgeRole(resolvedUserId, campusRoleMap, adminUserIds),
+    badgeRoles: resolveAuthorBadgeRoles(resolvedUserId, campusRoleMap, adminUserIds),
     nickname: reply.nickname,
     school: reply.schoolShort,
     level: reply.level,
@@ -339,6 +345,7 @@ export async function GET(req: Request) {
         authorUserId: resolvedAuthorId,
         avatarUrl: authorAvatars.resolveAvatarUrl(row.userId, row.nickname),
         badgeRole: resolveAuthorBadgeRole(resolvedAuthorId, campusRoleMap, adminUserIds),
+        badgeRoles: resolveAuthorBadgeRoles(resolvedAuthorId, campusRoleMap, adminUserIds),
         nickname: row.nickname,
         school: row.schoolShort,
         level: row.level,
@@ -448,6 +455,26 @@ export async function POST(req: Request) {
             ? 'poll'
             : normalizeYardTag(input.tag)
         : null;
+
+    const isAdminAuthor = Boolean(
+      session.user?.email && (await resolveIsAdminEmail(session.user.email))
+    );
+    const authorRoleMap = await readCampusRoleMap();
+    const authorAssignment = authorRoleMap.get(profile.userId) ?? null;
+
+    if (typeof parentId !== 'string' && postMode === 'post' && tag) {
+      const tagPermission = evaluateYardTagPermission({
+        isAdmin: isAdminAuthor,
+        assignment: authorAssignment,
+        tag,
+      });
+      if (!tagPermission.allowed) {
+        return NextResponse.json(
+          { error: tagPermission.reason ?? 'Your badge cannot post under this tab.' },
+          { status: 403 }
+        );
+      }
+    }
 
     let validatedPollOptions: string[] = [];
     if (postMode === 'poll' && typeof parentId !== 'string') {
@@ -687,12 +714,11 @@ export async function POST(req: Request) {
       savedPoll = serializePollForViewer(storedPoll, profile.userId);
     }
 
-    const isAdminAuthor = Boolean(
-      session.user?.email && (await resolveIsAdminEmail(session.user.email))
-    );
-    const authorBadgeRole: CampusBadgeRole | null = isAdminAuthor
-      ? 'OFFICIAL'
-      : (await readCampusRoleMap()).get(profile.userId)?.role ?? null;
+    const authorBadgeRoles = resolveBadgeRolesList({
+      isAdmin: isAdminAuthor,
+      assignment: authorAssignment,
+    });
+    const authorBadgeRole = authorBadgeRoles[0] ?? null;
 
     return NextResponse.json(
       {
@@ -701,6 +727,7 @@ export async function POST(req: Request) {
           authorUserId: profile.userId,
           avatarUrl: authorAvatarUrl,
           badgeRole: authorBadgeRole,
+          badgeRoles: authorBadgeRoles,
           nickname: msg.nickname,
           schoolShort: msg.schoolShort,
           level: msg.level,
