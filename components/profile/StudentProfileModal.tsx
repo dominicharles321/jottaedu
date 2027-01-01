@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Ban,
+  Flag,
   Flame,
   LoaderCircle,
   MessageSquarePlus,
@@ -16,6 +17,7 @@ import type { CurrentUser } from '@/components/shell/types';
 import type { DmTarget } from '@/components/yard/YardTab';
 import type { CampusBadgeRole } from '@/lib/roles';
 import { formatPresenceLabel } from '@/lib/yard/presence';
+import type { ReportTargetInput } from '@/lib/reportConstants';
 
 export interface StudentProfileTarget {
   userId?: string | null;
@@ -57,6 +59,7 @@ interface StudentProfileModalProps {
   onClose: () => void;
   onRequireAuth: (reason: string) => void;
   onMessageAuthor?: (author: DmTarget) => void;
+  onOpenReport?: (target: ReportTargetInput) => void;
 }
 
 export function StudentProfileModal({
@@ -65,6 +68,7 @@ export function StudentProfileModal({
   onClose,
   onRequireAuth,
   onMessageAuthor,
+  onOpenReport,
 }: StudentProfileModalProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -373,21 +377,43 @@ export function StudentProfileModal({
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={blocking}
-                        onClick={() => {
-                          if (profile.blockedByMe) {
-                            void handleToggleBlock();
-                          } else {
-                            setConfirmBlock(true);
-                          }
-                        }}
-                        className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-xs font-bold text-rose-500 disabled:opacity-60"
-                      >
-                        <Ban className="h-3.5 w-3.5" strokeWidth={2.2} />
-                        {profile.blockedByMe ? `Unblock @${displayNickname}` : 'Block Student'}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={blocking}
+                          onClick={() => {
+                            if (profile.blockedByMe) {
+                              void handleToggleBlock();
+                            } else {
+                              setConfirmBlock(true);
+                            }
+                          }}
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-xs font-bold text-rose-500 disabled:opacity-60"
+                        >
+                          <Ban className="h-3.5 w-3.5" strokeWidth={2.2} />
+                          {profile.blockedByMe ? `Unblock` : 'Block'}
+                        </button>
+                        {onOpenReport && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const reportPayload: ReportTargetInput = {
+                                targetType: 'USER',
+                                targetId: profile.userId,
+                                label: `@${displayNickname}`,
+                                preview: displayMeta || `Report @${displayNickname}'s account or badge`,
+                              };
+                              onClose();
+                              onOpenReport(reportPayload);
+                            }}
+                            aria-label={`Report @${displayNickname}`}
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-xs font-bold text-[var(--text-secondary)] hover:text-rose-500"
+                          >
+                            <Flag className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                            Report
+                          </button>
+                        )}
+                      </div>
                     ))}
                 </div>
               )}

@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { Bell, Check, ChevronDown, Lock, Moon, School as SchoolIcon, Sun, UserRound } from 'lucide-react';
+import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { formatCampusTickerMeta } from '@/lib/yard/dmToast';
 import type { CurrentUser, School } from './types';
 
@@ -288,6 +290,34 @@ export function AppHeader({
                 <UserRound className="h-3.5 w-3.5" strokeWidth={2} />
                 {isSignedIn ? 'Profile & Stats' : 'Sign in / Sign up'}
               </button>
+
+              <PWAInstallButton variant="menuitem" onAction={() => setMenuOpen(false)} />
+
+              <div className="my-1 border-t border-[var(--border-hairline)]" />
+
+              <div className="flex items-center justify-between px-3.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                <Link
+                  href="/terms"
+                  onClick={() => setMenuOpen(false)}
+                  className="hover:text-[var(--accent-cyan)]"
+                >
+                  Terms
+                </Link>
+                <Link
+                  href="/privacy"
+                  onClick={() => setMenuOpen(false)}
+                  className="hover:text-[var(--accent-cyan)]"
+                >
+                  Privacy
+                </Link>
+                <Link
+                  href="/rules"
+                  onClick={() => setMenuOpen(false)}
+                  className="hover:text-[var(--accent-cyan)]"
+                >
+                  Rules
+                </Link>
+              </div>
             </div>
           )}
           </div>

@@ -21,6 +21,7 @@ import {
   resolveAuthorBadgeRole,
   resolveAuthorBadgeRoles,
 } from '@/lib/rolesServer';
+import { filterCoursesForStudent } from '@/lib/courseFilter';
 
 export const dynamic = 'force-dynamic';
 
@@ -484,18 +485,38 @@ export async function GET() {
       }
     }
 
+    const isAdminUser = signedInUser
+      ? await resolveIsAdminEmail(signedInUser.email)
+      : false;
+
+    const allSerializedCourses = courses.map(({ _count, school, ...course }) => {
+      const directDept =
+        'department' in course && typeof course.department === 'string' ? course.department : '';
+      return {
+        ...course,
+        schoolShort: school?.shortName ?? null,
+        department: directDept || courseDeptMap.get(course.id) || '',
+        topicCount: _count.topics,
+      };
+    });
+
+    const visibleCourses = isAdminUser
+      ? allSerializedCourses
+      : signedInUser?.profile
+        ? filterCoursesForStudent(allSerializedCourses, {
+            level: signedInUser.profile.level,
+            schoolShort: signedInUser.profile.school.shortName,
+            department: signedInUser.profile.department,
+          })
+        : filterCoursesForStudent(allSerializedCourses, {
+            level: null,
+            schoolShort: null,
+            department: null,
+          });
+
     const response = NextResponse.json({
       schools,
-      courses: courses.map(({ _count, school, ...course }) => {
-        const directDept =
-          'department' in course && typeof course.department === 'string' ? course.department : '';
-        return {
-          ...course,
-          schoolShort: school?.shortName ?? null,
-          department: directDept || courseDeptMap.get(course.id) || '',
-          topicCount: _count.topics,
-        };
-      }),
+      courses: visibleCourses,
       messages: messages.rows.map((message) => {
         const { likedBy, replies, userId, ...messageData } = message;
         const meta = postMetaMap.get(message.id);
@@ -573,8 +594,7 @@ export async function GET() {
       blitzState,
       nextResetIso: getNextJottaResetIso(),
       currentUser: signedInUser
-        ? await (async () => {
-            const isAdminUser = await resolveIsAdminEmail(signedInUser.email);
+        ? (() => {
             const assignedRole = campusRoleMap.get(signedInUser.id) ?? null;
             const assignedRoles = getAssignmentRoles(assignedRole);
             const badgeRoles = resolveBadgeRolesList({

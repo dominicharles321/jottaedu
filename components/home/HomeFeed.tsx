@@ -6,7 +6,10 @@ import {
   BookOpen,
   Calculator,
   Camera,
+  Clock,
+  Flag,
   Flame,
+  GraduationCap,
   Image as ImageIcon,
   Megaphone,
   MessageCircle,
@@ -41,6 +44,8 @@ import { compressYardImage } from '@/components/yard/imageUtils';
 import { AvatarCircle } from '@/components/profile/AvatarCircle';
 import { VerificationBadge, VerificationBadges } from '@/components/profile/VerificationBadge';
 import type { StudentProfileTarget } from '@/components/profile/StudentProfileModal';
+import type { ReportTargetInput } from '@/lib/reportConstants';
+import { selectPinnedCampusBrief } from '@/lib/campusBrief';
 
 export interface ComposerSubmitOptions {
   postMode: 'post' | 'question' | 'poll';
@@ -100,11 +105,13 @@ interface HomeFeedProps {
   onShareText: (id: string, text: string) => void;
   onEngageUpdate: (updateId: string, action: 'like' | 'bookmark') => void;
   onReportMessage: (messageId: string) => Promise<void>;
+  onOpenReport?: (target: ReportTargetInput) => void;
   onSearchChange: (value: string) => void;
   onGoToTab: (tab: TabView) => void;
   onMessageAuthor?: (author: { nickname: string; school: string; level: string }) => void;
   onViewProfile?: (target: StudentProfileTarget) => void;
   onNoticeCreated?: () => void;
+  onApplyBadge?: () => void;
 }
 
 function formatUpdateTime(value: string): string {
@@ -206,10 +213,13 @@ export function HomeFeed({
   onToggleRepost,
   onOpenReply,
   onEngageUpdate,
+  onReportMessage,
+  onOpenReport,
   onGoToTab,
   onMessageAuthor,
   onViewProfile,
   onNoticeCreated,
+  onApplyBadge,
 }: HomeFeedProps) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<'post' | 'question' | 'poll' | 'notice'>('post');
@@ -416,29 +426,57 @@ export function HomeFeed({
 
         {/* Right Post Body */}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 overflow-hidden">
-            <button
-              type="button"
-              disabled={isPending || !onViewProfile}
-              onClick={openAuthorProfile}
-              className={`truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)] ${
-                isPending || !onViewProfile ? 'cursor-default' : 'hover:underline'
-              }`}
-            >
-              {displayName}
-            </button>
-            {(msg.badgeRoles && msg.badgeRoles.length > 0) || msg.badgeRole ? (
-              <VerificationBadges roles={msg.badgeRoles} fallbackRole={msg.badgeRole} />
-            ) : msg.isFounding ? (
-              <BadgeCheck
-                className="h-3.5 w-3.5 shrink-0 fill-[var(--accent-cyan)]/70 text-[var(--bg-surface)]"
-                strokeWidth={2}
-                aria-label="Founding student"
-              />
-            ) : null}
-            <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
-              @{msg.nickname.toLowerCase()} · {msg.time}
-            </span>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+              <button
+                type="button"
+                disabled={isPending || !onViewProfile}
+                onClick={openAuthorProfile}
+                className={`truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)] ${
+                  isPending || !onViewProfile ? 'cursor-default' : 'hover:underline'
+                }`}
+              >
+                {displayName}
+              </button>
+              {(msg.badgeRoles && msg.badgeRoles.length > 0) || msg.badgeRole ? (
+                <VerificationBadges roles={msg.badgeRoles} fallbackRole={msg.badgeRole} />
+              ) : msg.isFounding ? (
+                <BadgeCheck
+                  className="h-3.5 w-3.5 shrink-0 fill-[var(--accent-cyan)]/70 text-[var(--bg-surface)]"
+                  strokeWidth={2}
+                  aria-label="Founding student"
+                />
+              ) : null}
+              <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
+                @{msg.nickname.toLowerCase()} · {msg.time}
+              </span>
+            </div>
+            {!isPending &&
+              !(
+                currentUser?.profile?.nickname &&
+                currentUser.profile.nickname.toLowerCase() === msg.nickname.toLowerCase()
+              ) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenReport) {
+                      onOpenReport({
+                        targetType: 'YARD_MESSAGE',
+                        targetId: msg.id,
+                        label: `post by @${msg.nickname}`,
+                        preview: msg.text,
+                      });
+                    } else {
+                      void onReportMessage(msg.id);
+                    }
+                  }}
+                  aria-label={`Report post by @${msg.nickname}`}
+                  title="Report post"
+                  className="-mr-1 -mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-sub)] hover:text-rose-500"
+                >
+                  <Flag className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                </button>
+              )}
           </div>
 
           {/* Inline Tag Pill */}
@@ -629,14 +667,34 @@ export function HomeFeed({
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 overflow-hidden">
-          <span className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
-            {update.source}
-          </span>
-          <VerificationBadge role={update.badgeRole ?? 'OFFICIAL'} />
-          <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
-            @{update.schoolShort.toLowerCase()} · {formatUpdateTime(update.createdAt)}
-          </span>
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+            <span className="truncate font-heading text-[14.5px] font-bold text-[var(--text-primary)]">
+              {update.source}
+            </span>
+            <VerificationBadge role={update.badgeRole ?? 'OFFICIAL'} />
+            <span className="truncate text-[12.5px] tabular-nums text-[var(--text-secondary)]">
+              @{update.schoolShort.toLowerCase()} · {formatUpdateTime(update.createdAt)}
+            </span>
+          </div>
+          {onOpenReport && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenReport({
+                  targetType: 'CAMPUS_UPDATE',
+                  targetId: update.id,
+                  label: 'campus notice',
+                  preview: `${update.title} — ${update.summary}`,
+                })
+              }
+              aria-label={`Report notice: ${update.title}`}
+              title="Report notice"
+              className="-mr-1 -mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-sub)] hover:text-rose-500"
+            >
+              <Flag className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="mt-1.5">
@@ -1220,6 +1278,120 @@ export function HomeFeed({
         <div>
           {feedTab === 'foryou' ? (
             <>
+              {activeTagFilter === 'all' && (() => {
+                const brief = selectPinnedCampusBrief({
+                  schoolShort: selectedSchool.short,
+                  posts: homeYardFeed,
+                  updates: campusUpdates,
+                });
+                const primary = brief.primary;
+                const canPostLecture = isAdminUser || userBadgeRoles.includes('COURSE_REP');
+
+                if (!primary) {
+                  return (
+                    <section
+                      aria-label="Next lecture and test brief"
+                      className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--text-secondary)]">
+                        <GraduationCap
+                          className="h-4 w-4 shrink-0 text-[var(--accent-positive)]"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          No Next Lecture or test alert yet for{' '}
+                          <strong className="text-[var(--text-primary)]">{selectedSchool.short}</strong>
+                        </span>
+                      </div>
+                      {canPostLecture ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComposerMode('post');
+                            setSelectedPostTag('next_lecture');
+                            setComposerOpen(true);
+                          }}
+                          className="shrink-0 whitespace-nowrap text-[11.5px] font-bold text-[var(--accent-cyan)] hover:underline"
+                        >
+                          Post Next Lecture
+                        </button>
+                      ) : onApplyBadge ? (
+                        <button
+                          type="button"
+                          onClick={onApplyBadge}
+                          className="shrink-0 whitespace-nowrap text-[11.5px] font-bold text-[var(--accent-positive)] hover:underline"
+                        >
+                          Apply as Course Rep
+                        </button>
+                      ) : null}
+                    </section>
+                  );
+                }
+
+                return (
+                  <section
+                    aria-label="Next lecture and test brief"
+                    className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (primary.targetType === 'update') {
+                          onFeedTabChange('updates');
+                        } else if (primary.kind === 'next_lecture') {
+                          setActiveTagFilter('next_lecture');
+                        } else if (primary.kind === 'test_deadline') {
+                          setActiveTagFilter('test_deadline');
+                        } else {
+                          onOpenReply(primary.id);
+                        }
+                      }}
+                      className="flex w-full items-start justify-between gap-3 text-left"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                          {primary.kind === 'next_lecture' ? (
+                            <GraduationCap
+                              className="h-3.5 w-3.5 shrink-0 text-emerald-500"
+                              strokeWidth={2.3}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Clock
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--accent-violet)]"
+                              strokeWidth={2.3}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span
+                            className={`font-bold ${
+                              primary.kind === 'next_lecture'
+                                ? 'text-emerald-500'
+                                : 'text-[var(--accent-violet)]'
+                            }`}
+                          >
+                            {primary.label}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{primary.authorLabel}</span>
+                          {primary.isVerified && primary.badgeRole && (
+                            <VerificationBadge role={primary.badgeRole} />
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{primary.timeLabel}</span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 font-heading text-[13.5px] font-bold leading-snug text-[var(--text-primary)]">
+                          {primary.title}
+                        </p>
+                      </div>
+                      <span className="shrink-0 whitespace-nowrap pt-0.5 text-[11.5px] font-bold text-[var(--accent-cyan)]">
+                        View
+                      </span>
+                    </button>
+                  </section>
+                );
+              })()}
               {firstPost && renderMessageRow(firstPost, 0, Math.max(visibleHomePosts.length, 2))}
               {!isTrendingActive && activeTagFilter === 'all' && renderFactOrCapRow()}
               {!isTrendingActive && activeTagFilter === 'all' && firstUpdate && renderUpdateRow(firstUpdate)}

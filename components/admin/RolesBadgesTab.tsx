@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Flame,
   GraduationCap,
   LoaderCircle,
@@ -11,12 +12,14 @@ import {
   Trash2,
   UserPlus,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   getAssignmentRoles,
   type AssignableCampusRole,
   type CampusRoleAssignment,
 } from '@/lib/roles';
+import type { BadgeApplicationEntry } from '@/lib/badgeApplications';
 
 interface AdminPalette {
   canvas: string;
@@ -51,19 +54,33 @@ export function RolesBadgesTab({ palette }: { palette: AdminPalette }) {
   const [level, setLevel] = useState('');
   const [customLabel, setCustomLabel] = useState('');
 
+  const [applications, setApplications] = useState<BadgeApplicationEntry[]>([]);
+  const [appFilter, setAppFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
+  const [reviewingAppId, setReviewingAppId] = useState<string | null>(null);
+  const [rejectingAppId, setRejectingAppId] = useState<string | null>(null);
+  const [rejectNote, setRejectNote] = useState('');
+
   const loadRoles = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/admin/roles', { cache: 'no-store' });
-      const json = (await res.json()) as {
+      const [rolesRes, appsRes] = await Promise.all([
+        fetch('/api/admin/roles', { cache: 'no-store' }),
+        fetch('/api/admin/badge-applications', { cache: 'no-store' }).catch(() => null),
+      ]);
+      const json = (await rolesRes.json()) as {
         assignments?: CampusRoleAssignment[];
         schools?: SchoolOption[];
         error?: string;
       };
-      if (!res.ok) throw new Error(json.error ?? 'Could not load roles.');
+      if (!rolesRes.ok) throw new Error(json.error ?? 'Could not load roles.');
       setAssignments(Array.isArray(json.assignments) ? json.assignments : []);
       setSchools(Array.isArray(json.schools) ? json.schools : []);
+
+      if (appsRes && appsRes.ok) {
+        const appsJson = (await appsRes.json()) as { applications?: BadgeApplicationEntry[] };
+        setApplications(Array.isArray(appsJson.applications) ? appsJson.applications : []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load roles.');
     } finally {
@@ -74,6 +91,49 @@ export function RolesBadgesTab({ palette }: { palette: AdminPalette }) {
   useEffect(() => {
     void loadRoles();
   }, [loadRoles]);
+
+  const handleApplicationDecision = async (
+    app: BadgeApplicationEntry,
+    decision: 'APPROVE' | 'REJECT',
+    adminNote?: string
+  ) => {
+    if (reviewingAppId) return;
+    setReviewingAppId(app.id);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/admin/badge-applications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: app.id, decision, adminNote }),
+      });
+      const json = (await res.json()) as {
+        application?: BadgeApplicationEntry;
+        assignments?: CampusRoleAssignment[];
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error ?? 'Could not review application.');
+      if (json.assignments) {
+        setAssignments(json.assignments);
+      }
+      if (json.application) {
+        setApplications((prev) =>
+          prev.map((item) => (item.id === app.id ? json.application! : item))
+        );
+      }
+      setRejectingAppId(null);
+      setRejectNote('');
+      setNotice(
+        decision === 'APPROVE'
+          ? `Approved @${app.nickname} (${app.roles.map((r) => (r === 'COURSE_REP' ? 'Course Rep' : 'Campus Reporter')).join(' + ')}).`
+          : `Rejected @${app.nickname}'s badge request.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not review application.');
+    } finally {
+      setReviewingAppId(null);
+    }
+  };
 
   const toggleRole = (role: AssignableCampusRole) => {
     setSelectedRoles((prev) =>
@@ -210,6 +270,148 @@ export function RolesBadgesTab({ palette }: { palette: AdminPalette }) {
             </p>
           </div>
         </div>
+      </section>
+
+      {/* Badge Applications Queue */}
+      <section className={`rounded-2xl border p-4 ${palette.surface}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 font-heading text-sm font-extrabold">
+              <Clock className={`h-4 w-4 ${palette.accent}`} aria-hidden="true" />
+              Badge Applications
+            </h3>
+            <p className={`mt-0.5 text-xs ${palette.secondary}`}>
+              Student requests waiting for proof verification.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+            {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((status) => {
+              const count =
+                status === 'ALL'
+                  ? applications.length
+                  : applications.filter((a) => a.status === status).length;
+              return (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setAppFilter(status)}
+                  aria-pressed={appFilter === status}
+                  className={`rounded-lg border px-2.5 py-1 tabular-nums ${
+                    appFilter === status ? palette.selected : `${palette.control} border-transparent ${palette.secondary}`
+                  }`}
+                >
+                  {status === 'ALL' ? 'All' : status[0] + status.slice(1).toLowerCase()} {count}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {(() => {
+          const visibleApps =
+            appFilter === 'ALL'
+              ? applications
+              : applications.filter((a) => a.status === appFilter);
+          if (loading) {
+            return (
+              <p className={`mt-3 text-xs ${palette.secondary}`}>Loading applications…</p>
+            );
+          }
+          if (visibleApps.length === 0) {
+            return (
+              <p className={`mt-3 rounded-xl p-4 text-center text-xs ${palette.control} ${palette.secondary}`}>
+                {appFilter === 'PENDING'
+                  ? 'No pending badge applications right now.'
+                  : 'No applications match this filter.'}
+              </p>
+            );
+          }
+          return (
+            <div className="mt-3 divide-y divide-[var(--border-hairline)]">
+              {visibleApps.map((app) => (
+                <div key={app.id} className="py-3 first:pt-1 last:pb-1">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-heading text-sm font-extrabold">
+                        @{app.nickname}{' '}
+                        <span className={`font-sans text-xs font-normal ${palette.secondary}`}>
+                          · {app.schoolShort} · {app.department || 'General'} · {app.level || '—'}
+                        </span>
+                      </p>
+                      <p className={`mt-0.5 text-xs ${palette.secondary}`}>
+                        Requested:{' '}
+                        <strong className={palette.primary}>
+                          {app.roles.map((r) => (r === 'COURSE_REP' ? 'Course Rep' : 'Campus Reporter')).join(' + ')}
+                        </strong>
+                        {app.classSize ? ` · ${app.classSize}` : ''}
+                        {app.coverageFocus ? ` · Covers: ${app.coverageFocus}` : ''}
+                      </p>
+                      <p className={`mt-1.5 text-xs leading-relaxed ${palette.primary}`}>
+                        {app.proof}
+                      </p>
+                      {app.adminNote && (
+                        <p className={`mt-1 text-[11px] ${palette.secondary}`}>
+                          Note: {app.adminNote}
+                        </p>
+                      )}
+                    </div>
+
+                    {app.status === 'PENDING' ? (
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={reviewingAppId === app.id}
+                          onClick={() => void handleApplicationDecision(app, 'APPROVE')}
+                          className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-bold disabled:opacity-50 ${palette.button}`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewingAppId === app.id}
+                          onClick={() => {
+                            setRejectingAppId(rejectingAppId === app.id ? null : app.id);
+                            setRejectNote('');
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-bold text-rose-500 disabled:opacity-50"
+                        >
+                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <span className={`text-[11px] font-bold ${app.status === 'APPROVED' ? 'text-emerald-500' : 'text-rose-500'}`}>
+                        {app.status === 'APPROVED' ? 'Approved' : 'Rejected'}
+                      </span>
+                    )}
+                  </div>
+
+                  {rejectingAppId === app.id && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={240}
+                        value={rejectNote}
+                        onChange={(e) => setRejectNote(e.target.value)}
+                        placeholder="Optional reason (e.g. Need proof from dept group)"
+                        className={`h-9 min-w-[200px] flex-1 rounded-lg border px-3 text-xs ${palette.input}`}
+                      />
+                      <button
+                        type="button"
+                        disabled={reviewingAppId === app.id}
+                        onClick={() => void handleApplicationDecision(app, 'REJECT', rejectNote)}
+                        className="h-9 rounded-lg bg-rose-600 px-3 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        Confirm Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </section>
 
       {/* Assign Form */}

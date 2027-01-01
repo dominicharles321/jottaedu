@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Jotta">
+  <defs>
+    <radialGradient id="jotta-bg-glow" cx="50%" cy="32%" r="70%">
+      <stop offset="0%" stop-color="#0f2536" />
+      <stop offset="55%" stop-color="#070a0f" />
+      <stop offset="100%" stop-color="#030508" />
+    </radialGradient>
+    <radialGradient id="jotta-violet-glow" cx="76%" cy="24%" r="36%">
+      <stop offset="0%" stop-color="#b08cff" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#b08cff" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="jotta-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="55%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+    <linearGradient id="jotta-violet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d4beff" />
+      <stop offset="100%" stop-color="#9366ff" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#jotta-bg-glow)" />
+  <rect width="512" height="512" fill="url(#jotta-violet-glow)" />
+
+  <!-- Geometric J mark -->
+  <path
+    d="M286 116 H334 V288 C334 358 286 402 214 402 C158 402 118 370 112 316 L168 308 C172 336 189 352 214 352 C252 352 276 328 276 286 V170 H218 V116 Z"
+    fill="url(#jotta-cyan)"
+  />
+
+  <!-- Electric violet campus spark dot -->
+  <circle cx="364" cy="144" r="24" fill="url(#jotta-violet)" />
+</svg>

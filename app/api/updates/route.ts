@@ -157,6 +157,13 @@ export async function POST(request: Request) {
       schoolId = school.id;
     }
 
+    if (isPinned) {
+      await db.campusUpdate.updateMany({
+        where: { schoolShort: effectiveSchool, isPinned: true },
+        data: { isPinned: false },
+      });
+    }
+
     const created = await db.campusUpdate.create({
       data: {
         schoolId,
@@ -237,8 +244,21 @@ export async function PATCH(request: Request) {
   try {
     const previous = await db.campusUpdate.findUnique({
       where: { id },
-      select: { isPinned: true },
+      select: { isPinned: true, schoolShort: true },
     });
+    if (!previous) {
+      return NextResponse.json({ error: 'Notice not found.' }, { status: 404 });
+    }
+    if (input.isPinned === true) {
+      await db.campusUpdate.updateMany({
+        where: {
+          schoolShort: previous.schoolShort,
+          isPinned: true,
+          id: { not: id },
+        },
+        data: { isPinned: false },
+      });
+    }
     const updated = await db.campusUpdate.update({
       where: { id },
       data: {

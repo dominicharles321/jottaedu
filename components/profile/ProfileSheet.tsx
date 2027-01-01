@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { signOut } from 'next-auth/react';
 import {
   AlertCircle,
+  BadgeCheck,
   Calculator,
   Camera,
   Check,
@@ -24,6 +25,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { CurrentUser } from '@/components/shell/types';
+import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { compressYardImage, validateYardImageFile } from '@/components/yard/imageUtils';
 
 interface ProfileSheetProps {
@@ -34,6 +36,7 @@ interface ProfileSheetProps {
   onToggleTheme: () => void;
   onProfileUpdated: () => void;
   onGoToPass: () => void;
+  onApplyBadge?: () => void;
 }
 
 export function ProfileSheet({
@@ -44,6 +47,7 @@ export function ProfileSheet({
   onToggleTheme,
   onProfileUpdated,
   onGoToPass,
+  onApplyBadge,
 }: ProfileSheetProps) {
   const profile = currentUser?.profile ?? null;
   const [bio, setBio] = useState(profile?.bio ?? '');
@@ -408,6 +412,19 @@ export function ProfileSheet({
           </div>
 
           <div className="space-y-1 border-t border-[var(--border-hairline)] pt-3">
+            {onApplyBadge && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onApplyBadge();
+                }}
+                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-sub)]"
+              >
+                <BadgeCheck className="h-4 w-4 text-emerald-500" strokeWidth={2.2} aria-hidden="true" />
+                Apply for Course Rep / Reporter Badge
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleTheme}
@@ -461,6 +478,20 @@ export function ProfileSheet({
               <LogOut className="h-4 w-4" />
               Sign Out
             </button>
+
+            <PWAInstallButton variant="row" onAction={onClose} />
+
+            <div className="flex items-center justify-center gap-4 pt-2 text-[11.5px] font-medium text-[var(--text-muted)]">
+              <Link href="/terms" onClick={onClose} className="hover:text-[var(--accent-cyan)]">
+                Terms
+              </Link>
+              <Link href="/privacy" onClick={onClose} className="hover:text-[var(--accent-cyan)]">
+                Privacy
+              </Link>
+              <Link href="/rules" onClick={onClose} className="hover:text-[var(--accent-cyan)]">
+                Rules
+              </Link>
+            </div>
           </div>
         </div>
       </div>

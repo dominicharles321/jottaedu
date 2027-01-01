@@ -18,6 +18,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
       tag: data.tag || 'jotta-alert',
       data: { url: data.url || '/' },
     })

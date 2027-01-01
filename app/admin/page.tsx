@@ -27,8 +27,9 @@ import { ContentAiTab } from '@/components/admin/ContentAiTab';
 import { CommunityPromosTab } from '@/components/admin/CommunityPromosTab';
 import { RewardsPoolTab } from '@/components/admin/RewardsPoolTab';
 import { RolesBadgesTab } from '@/components/admin/RolesBadgesTab';
+import { ReportsQueueTab } from '@/components/admin/ReportsQueueTab';
 
-type AdminTab = 'payments' | 'content' | 'insights' | 'rewards' | 'roles' | 'community';
+type AdminTab = 'payments' | 'content' | 'insights' | 'rewards' | 'roles' | 'reports' | 'community';
 type Plan = 'MONTHLY' | 'SEMESTER' | 'STUDY_GROUP';
 
 interface AdminPayment {
@@ -160,6 +161,7 @@ export default function AdminPage() {
       requested === 'insights' ||
       requested === 'rewards' ||
       requested === 'roles' ||
+      requested === 'reports' ||
       requested === 'community'
     ) {
       setActiveTab(requested);
@@ -433,6 +435,7 @@ export default function AdminPage() {
     { id: 'insights', label: 'Insights' },
     { id: 'rewards', label: 'Rewards & Pool' },
     { id: 'roles', label: 'Roles & Badges' },
+    { id: 'reports', label: 'Reports' },
     { id: 'community', label: 'Community & Promos' },
   ];
 
@@ -980,6 +983,7 @@ export default function AdminPage() {
 
         {activeTab === 'rewards' && <RewardsPoolTab palette={palette} />}
         {activeTab === 'roles' && <RolesBadgesTab palette={palette} />}
+        {activeTab === 'reports' && <ReportsQueueTab palette={palette} />}
       </div>
 
       {rejectPayment && (

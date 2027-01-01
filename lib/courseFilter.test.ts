@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterCoursesForStudent, type FilterableCourse } from './courseFilter';
+import {
+  filterCoursesForStudent,
+  isCourseVisibleToStudent,
+  type FilterableCourse,
+} from './courseFilter';
 
 const SAMPLE: FilterableCourse[] = [
   {
@@ -53,9 +57,19 @@ const SAMPLE: FilterableCourse[] = [
     schoolShort: null,
     department: 'Computer Science',
   },
+  {
+    id: '6',
+    code: 'NSC 101',
+    title: 'Intro to Nursing',
+    description: 'All-uni nursing course',
+    level: '100',
+    isNational: true,
+    schoolShort: null,
+    department: 'Nursing Science',
+  },
 ];
 
-test('filters courses by level, school, and department by default', () => {
+test('shows only assigned school+dept+level or all-uni+same-level courses', () => {
   const result = filterCoursesForStudent(SAMPLE, {
     level: 'L100',
     schoolShort: 'UI',
@@ -63,32 +77,43 @@ test('filters courses by level, school, and department by default', () => {
   });
   assert.deepEqual(
     result.map((c) => c.code),
-    ['GST 101', 'NSC 102']
+    ['GST 101', 'NSC 102', 'NSC 101']
   );
 });
 
-test('allows showing all courses at the selected level when showAllCourses is true', () => {
-  const result = filterCoursesForStudent(SAMPLE, {
-    level: '100',
-    schoolShort: 'UI',
-    department: 'Nursing Science',
-    showAllCourses: true,
-  });
-  assert.deepEqual(
-    result.map((c) => c.code),
-    ['GST 101', 'NSC 102', 'MEE 104', 'CSC 101']
+test('never leaks other schools, departments, or levels', () => {
+  assert.equal(
+    isCourseVisibleToStudent(SAMPLE[2], { level: 'L100', schoolShort: 'UI', department: 'Nursing Science' }),
+    false
+  );
+  assert.equal(
+    isCourseVisibleToStudent(SAMPLE[3], { level: 'L100', schoolShort: 'UI', department: 'Nursing Science' }),
+    false
+  );
+  assert.equal(
+    isCourseVisibleToStudent(SAMPLE[4], { level: 'L100', schoolShort: 'UI', department: 'Nursing Science' }),
+    false
   );
 });
 
-test('matches search query across code, title, and department', () => {
+test('signed-out visitors with no school/department see only national general courses', () => {
   const result = filterCoursesForStudent(SAMPLE, {
-    level: '100',
-    schoolShort: 'UI',
-    department: 'Nursing Science',
-    searchQuery: 'english',
+    level: null,
+    schoolShort: null,
+    department: null,
   });
   assert.deepEqual(
     result.map((c) => c.code),
     ['GST 101']
   );
+});
+
+test('matches search query within strictly visible courses only', () => {
+  const result = filterCoursesForStudent(SAMPLE, {
+    level: '100',
+    schoolShort: 'UI',
+    department: 'Nursing Science',
+    searchQuery: 'algorithms',
+  });
+  assert.deepEqual(result, []);
 });

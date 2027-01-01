@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Lock, ShieldCheck, X } from 'lucide-react';
 import { signIn } from 'next-auth/react';
 
@@ -71,6 +72,22 @@ export function SignInPromptSheet({ open, reason, onClose }: SignInPromptSheetPr
             Keep browsing read-only
           </button>
         </div>
+
+        <p className="mt-3 text-center text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+          By continuing, you agree to our{' '}
+          <Link href="/terms" onClick={onClose} className="font-semibold text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--accent-cyan)]">
+            Terms
+          </Link>
+          ,{' '}
+          <Link href="/privacy" onClick={onClose} className="font-semibold text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--accent-cyan)]">
+            Privacy Policy
+          </Link>
+          , and{' '}
+          <Link href="/rules" onClick={onClose} className="font-semibold text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--accent-cyan)]">
+            Community Rules
+          </Link>
+          .
+        </p>
       </div>
     </div>
   );

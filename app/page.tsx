@@ -69,6 +69,9 @@ import {
   StudentProfileModal,
   type StudentProfileTarget,
 } from '@/components/profile/StudentProfileModal';
+import { ReportModal } from '@/components/moderation/ReportModal';
+import type { ReportTargetInput } from '@/lib/reportConstants';
+import { BadgeApplyModal } from '@/components/profile/BadgeApplyModal';
 import type {
   TabView,
   School,
@@ -382,7 +385,6 @@ export default function HomePage() {
   const [courses, setCourses] = useState<Course[]>(COURSES);
   const [level, setLevel] = useState<'100' | '200' | '300' | '400'>('100');
   const [searchQuery, setSearchQuery] = useState('');
-  const [showAllCourses, setShowAllCourses] = useState(false);
 
   // Assignment Coach
   const [coachText, setCoachText] = useState('');
@@ -412,6 +414,8 @@ export default function HomePage() {
   const [yardUnreadCount, setYardUnreadCount] = useState(0);
   const [pendingDmTarget, setPendingDmTarget] = useState<DmTarget | null>(null);
   const [profileModalTarget, setProfileModalTarget] = useState<StudentProfileTarget | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTargetInput | null>(null);
+  const [showBadgeApply, setShowBadgeApply] = useState(false);
   const handleMessageAuthor = (author: DmTarget) => {
     setPendingDmTarget(author);
     setActiveTab('yard');
@@ -1554,28 +1558,21 @@ export default function HomePage() {
     }
   };
 
-  const handleReportMessage = async (messageId: string) => {
-    if (!requireAuth('Sign in with Google to report spam or abusive posts.')) {
+  const handleOpenReport = (target: ReportTargetInput) => {
+    if (!requireAuth('Sign in with Google to report inaccurate or abusive content.')) {
       return;
     }
-    try {
-      const response = await fetch('/api/reports', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetType: 'YARD_MESSAGE',
-          targetId: messageId,
-          reason: 'Reported from feed',
-        }),
-      });
-      const result = (await response.json().catch(() => null)) as { error?: string } | null;
-      if (!response.ok) {
-        throw new Error(result?.error ?? 'Could not submit report.');
-      }
-      setChatWarning('Report submitted for admin review. Thank you for keeping The Yard safe.');
-    } catch (error) {
-      setChatWarning(error instanceof Error ? error.message : 'Could not submit report.');
-    }
+    setReportTarget(target);
+  };
+
+  const handleReportMessage = async (messageId: string) => {
+    const matched = findMessageById(messages, messageId);
+    handleOpenReport({
+      targetType: 'YARD_MESSAGE',
+      targetId: messageId,
+      label: matched ? `post by @${matched.nickname}` : 'post',
+      preview: matched?.text,
+    });
   };
 
   const copyPostText = async (id: string, text: string) => {
@@ -1639,17 +1636,15 @@ export default function HomePage() {
   const sortedSchools = [...schools].sort((a, b) => b.points - a.points);
 
   const filteredCourses = filterCoursesForStudent(courses, {
-    level,
-    schoolShort: currentUser?.profile?.schoolShort ?? selectedSchool.short,
-    department: currentUser?.profile?.department,
+    level: currentUser?.profile ? currentUser.profile.level : null,
+    schoolShort: currentUser?.profile?.schoolShort ?? null,
+    department: currentUser?.profile?.department ?? null,
     searchQuery,
-    showAllCourses: currentUser?.profile ? showAllCourses : true,
   });
   const homeQuickCourses = filterCoursesForStudent(courses, {
-    level,
-    schoolShort: currentUser?.profile?.schoolShort ?? selectedSchool.short,
-    department: currentUser?.profile?.department,
-    showAllCourses: currentUser?.profile ? showAllCourses : true,
+    level: currentUser?.profile ? currentUser.profile.level : null,
+    schoolShort: currentUser?.profile?.schoolShort ?? null,
+    department: currentUser?.profile?.department ?? null,
   }).slice(0, 5);
   const schoolCampusUpdates = campusUpdates.filter(
     (item) =>
@@ -1803,10 +1798,20 @@ export default function HomePage() {
               onShareText={(id, text) => void copyPostText(id, text)}
               onEngageUpdate={(id, action) => void handleEngageUpdate(id, action)}
               onReportMessage={handleReportMessage}
+              onOpenReport={handleOpenReport}
               onSearchChange={setSearchQuery}
               onGoToTab={setActiveTab}
               onMessageAuthor={handleMessageAuthor}
               onViewProfile={setProfileModalTarget}
+              onApplyBadge={() => {
+                if (
+                  requireAuth(
+                    'Sign in with Google to apply for a Course Rep or Campus Reporter badge.'
+                  )
+                ) {
+                  setShowBadgeApply(true);
+                }
+              }}
             />
           )}
 
@@ -1881,13 +1886,7 @@ export default function HomePage() {
               lockedSchoolShort={currentUser?.profile?.schoolShort}
               hasStudentProfile={Boolean(currentUser?.profile)}
               studentDepartment={currentUser?.profile?.department}
-              showAllCourses={showAllCourses}
-              onToggleShowAllCourses={setShowAllCourses}
               searchQuery={searchQuery}
-              onLevelChange={(nextLevel) => {
-                if (currentUser?.profile) return;
-                setLevel(nextLevel);
-              }}
               onSearchChange={setSearchQuery}
             />
           )}
@@ -1935,6 +1934,22 @@ export default function HomePage() {
         onClose={() => setProfileModalTarget(null)}
         onRequireAuth={(reason) => setSignInPromptReason(reason)}
         onMessageAuthor={handleMessageAuthor}
+        onOpenReport={handleOpenReport}
+      />
+
+      <ReportModal
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+        onRequireAuth={(reason) => setSignInPromptReason(reason)}
+        onSubmitted={({ target, autoHidden }) => {
+          if (autoHidden) {
+            if (target.targetType === 'YARD_MESSAGE') {
+              setMessages((current) => current.filter((item) => item.id !== target.targetId));
+            } else if (target.targetType === 'CAMPUS_UPDATE') {
+              setCampusUpdates((current) => current.filter((item) => item.id !== target.targetId));
+            }
+          }
+        }}
       />
 
       {/* 2. 60px Centered 5-Tab Bottom Navigation Bar */}
@@ -2129,6 +2144,14 @@ export default function HomePage() {
         onToggleTheme={() => setIsDarkMode((current) => !current)}
         onProfileUpdated={() => setBootstrapRevision((revision) => revision + 1)}
         onGoToPass={() => setActiveTab('pass')}
+        onApplyBadge={() => setShowBadgeApply(true)}
+      />
+
+      <BadgeApplyModal
+        open={showBadgeApply}
+        currentUser={currentUser}
+        onClose={() => setShowBadgeApply(false)}
+        onRequireAuth={(reason) => setSignInPromptReason(reason)}
       />
 
       <SignInPromptSheet

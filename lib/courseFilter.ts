@@ -10,29 +10,69 @@ export interface FilterableCourse {
 }
 
 export interface StudentCourseScope {
-  level: string;
+  level?: string | null;
   schoolShort?: string | null;
   department?: string | null;
   searchQuery?: string;
-  showAllCourses?: boolean;
+}
+
+function normalizeLevel(value: string | null | undefined): string {
+  return (value ?? '').replace(/^L/i, '').replace(/L$/i, '').trim();
+}
+
+function isGeneralDepartment(dept: string): boolean {
+  const clean = dept.trim().toLowerCase();
+  return !clean || clean === 'all' || clean === 'general' || clean === 'all departments';
 }
 
 /**
- * Filters courses to match a student's academic level, university (including national courses),
- * and department (including general courses without a department lock).
+ * Checks whether a single course is strictly visible to a student:
+ * - Level MUST match when provided.
+ * - School MUST be national ("all uni") OR match the student's university.
+ * - Department MUST be general/empty OR match the student's department.
+ */
+export function isCourseVisibleToStudent(
+  course: FilterableCourse,
+  scope: StudentCourseScope
+): boolean {
+  const normalizedLevel = normalizeLevel(scope.level);
+  const courseLevel = normalizeLevel(course.level);
+  if (normalizedLevel && courseLevel !== normalizedLevel) {
+    return false;
+  }
+
+  const normalizedSchool = (scope.schoolShort ?? '').trim().toLowerCase();
+  const isNational = course.isNational !== false;
+  const courseSchool = (course.schoolShort ?? '').trim().toLowerCase();
+  if (!isNational) {
+    if (!courseSchool || !normalizedSchool || courseSchool !== normalizedSchool) {
+      return false;
+    }
+  }
+
+  const courseDept = (course.department ?? '').trim().toLowerCase();
+  const normalizedDept = (scope.department ?? '').trim().toLowerCase();
+  if (!isGeneralDepartment(courseDept)) {
+    if (!normalizedDept || courseDept !== normalizedDept) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Strictly filters courses to the student's university (or all-uni),
+ * department (or general), and exact academic level.
  */
 export function filterCoursesForStudent<T extends FilterableCourse>(
   courses: T[],
   scope: StudentCourseScope
 ): T[] {
-  const normalizedLevel = scope.level.replace(/^L/i, '').trim();
-  const normalizedSchool = (scope.schoolShort ?? '').trim().toLowerCase();
-  const normalizedDept = (scope.department ?? '').trim().toLowerCase();
   const normalizedQuery = (scope.searchQuery ?? '').trim().toLowerCase();
 
   return courses.filter((course) => {
-    const courseLevel = course.level.replace(/^L/i, '').trim();
-    if (normalizedLevel && courseLevel !== normalizedLevel) {
+    if (!isCourseVisibleToStudent(course, scope)) {
       return false;
     }
 
@@ -41,23 +81,6 @@ export function filterCoursesForStudent<T extends FilterableCourse>(
       if (!hay.includes(normalizedQuery)) {
         return false;
       }
-    }
-
-    if (scope.showAllCourses) {
-      return true;
-    }
-
-    // School match: National courses or courses without a specific school apply to everyone
-    const isNational = course.isNational !== false;
-    const courseSchool = (course.schoolShort ?? '').trim().toLowerCase();
-    if (!isNational && courseSchool && normalizedSchool && courseSchool !== normalizedSchool) {
-      return false;
-    }
-
-    // Department match: Courses with no assigned department are treated as general/cross-department
-    const courseDept = (course.department ?? '').trim().toLowerCase();
-    if (courseDept && normalizedDept && courseDept !== normalizedDept) {
-      return false;
     }
 
     return true;

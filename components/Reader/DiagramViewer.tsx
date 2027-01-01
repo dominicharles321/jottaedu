@@ -116,6 +116,7 @@ const ALLOWED_SVG_ATTRS = new Set([
   'font-family',
   'font-size',
   'font-weight',
+  'font-style',
   'text-anchor',
   'dominant-baseline',
   'letter-spacing',
@@ -726,6 +727,7 @@ export function StructuredDiagramCard({
   const [zoomOpen, setZoomOpen] = useState(false);
   const [activePin, setActivePin] = useState<string | null>(null);
   const [paperBack, setPaperBack] = useState(Boolean(data.paperBack));
+  const [imgFailed, setImgFailed] = useState(false);
   const labels = data.labels ?? [];
 
   return (
@@ -742,7 +744,7 @@ export function StructuredDiagramCard({
               {data.title ?? 'Labeled Study Diagram'}
             </p>
           </div>
-          {data.image && (
+          {data.image && !imgFailed && (
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
@@ -767,30 +769,51 @@ export function StructuredDiagramCard({
           <div
             className={`relative p-3 ${paperBack ? 'bg-white' : 'bg-[var(--bg-surface-sub)]'}`}
           >
-            <img
-              src={data.image}
-              alt={data.title ?? 'Study diagram'}
-              referrerPolicy="no-referrer"
-              onClick={() => setZoomOpen(true)}
-              className="mx-auto max-h-[380px] w-full cursor-zoom-in rounded-xl object-contain"
-            />
-            {labels.map((label) =>
-              label.x !== undefined && label.y !== undefined ? (
+            {imgFailed ? (
+              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-8 text-center">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Diagram image couldn&apos;t load
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Check your connection and retry. Labels below are still readable.
+                </p>
                 <button
-                  key={label.num}
                   type="button"
-                  onClick={() => setActivePin(activePin === label.num ? null : label.num)}
-                  style={{ left: `${label.x}%`, top: `${label.y}%` }}
-                  aria-label={`Highlight label ${label.num}: ${label.title}`}
-                  className={`absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[11px] font-extrabold shadow-md transition-transform ${
-                    activePin === label.num
-                      ? 'scale-125 bg-[var(--accent-violet)] text-white'
-                      : 'bg-[#0284c7] text-white'
-                  }`}
+                  onClick={() => setImgFailed(false)}
+                  className="mt-1 rounded-full bg-[var(--accent-cyan-tint)] px-3 py-1 text-[11px] font-bold text-[var(--accent-cyan)]"
                 >
-                  {label.num}
+                  Retry image
                 </button>
-              ) : null
+              </div>
+            ) : (
+              <>
+                <img
+                  src={data.image}
+                  alt={data.title ?? 'Study diagram'}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  onClick={() => setZoomOpen(true)}
+                  className="mx-auto max-h-[380px] w-full cursor-zoom-in rounded-xl object-contain"
+                />
+                {labels.map((label) =>
+                  label.x !== undefined && label.y !== undefined ? (
+                    <button
+                      key={label.num}
+                      type="button"
+                      onClick={() => setActivePin(activePin === label.num ? null : label.num)}
+                      style={{ left: `${label.x}%`, top: `${label.y}%` }}
+                      aria-label={`Highlight label ${label.num}: ${label.title}`}
+                      className={`absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[11px] font-extrabold shadow-md transition-transform ${
+                        activePin === label.num
+                          ? 'scale-125 bg-[var(--accent-violet)] text-white'
+                          : 'bg-[#0284c7] text-white'
+                      }`}
+                    >
+                      {label.num}
+                    </button>
+                  ) : null
+                )}
+              </>
             )}
           </div>
         )}

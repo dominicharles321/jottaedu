@@ -25,10 +25,7 @@ interface CoursesTabProps {
   lockedSchoolShort?: string;
   hasStudentProfile?: boolean;
   studentDepartment?: string;
-  showAllCourses?: boolean;
-  onToggleShowAllCourses?: (showAll: boolean) => void;
   searchQuery: string;
-  onLevelChange: (level: '100' | '200' | '300' | '400') => void;
   onSearchChange: (value: string) => void;
 }
 
@@ -69,10 +66,7 @@ export function CoursesTab({
   lockedSchoolShort,
   hasStudentProfile = false,
   studentDepartment = '',
-  showAllCourses = false,
-  onToggleShowAllCourses,
   searchQuery,
-  onLevelChange,
   onSearchChange,
 }: CoursesTabProps) {
   const [filter, setFilter] = useState<'all' | 'saved'>('all');
@@ -324,10 +318,13 @@ export function CoursesTab({
             </p>
           </div>
           {levelLocked && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold tabular-nums text-[var(--text-secondary)]">
-              <Lock className="h-3 w-3 text-[var(--accent-cyan)]" strokeWidth={2.2} />
-              {lockedSchoolShort ? `${lockedSchoolShort} · ` : ''}
-              {level}L
+            <span className="inline-flex max-w-[190px] shrink-0 items-center gap-1 truncate rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold tabular-nums text-[var(--text-secondary)]">
+              <Lock className="h-3 w-3 shrink-0 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+              <span className="truncate">
+                {[lockedSchoolShort, studentDepartment || null, `${level}L`]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
             </span>
           )}
         </div>
@@ -357,89 +354,37 @@ export function CoursesTab({
           )}
         </div>
 
-        {/* Simple Filter Row */}
+        {/* Clean Course Count & Saved Toggle (Strictly locked to student's dept & level) */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {!levelLocked ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(['100', '200', '300', '400'] as const).map((lvl) => {
-                const active = level === lvl;
-                return (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => onLevelChange(lvl)}
-                    className={`min-h-[34px] rounded-full px-3 text-[11.5px] font-bold tabular-nums transition-colors ${
-                      active
-                        ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                        : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {lvl}L
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <span className="text-xs font-medium tabular-nums text-[var(--text-secondary)]">
-              {filtered.length} {filtered.length === 1 ? 'course' : 'courses'}
-            </span>
-          )}
+          <span className="text-xs font-medium tabular-nums text-[var(--text-secondary)]">
+            {hasStudentProfile
+              ? `${filtered.length} ${filtered.length === 1 ? 'course' : 'courses'} for your department & level`
+              : `${filtered.length} general ${filtered.length === 1 ? 'course' : 'courses'} · sign in for yours`}
+          </span>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {hasStudentProfile && onToggleShowAllCourses && (
-              <div
-                className="flex shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5"
-                title={studentDepartment ? `Filter by ${studentDepartment}` : 'Filter by department'}
-              >
+          <div className="flex shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'saved', label: `Saved${visibleBookmarkCount > 0 ? ` (${visibleBookmarkCount})` : ''}` },
+              ] as const
+            ).map((item) => {
+              const active = filter === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => onToggleShowAllCourses(false)}
-                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-bold transition-colors ${
-                    !showAllCourses
-                      ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                  onClick={() => setFilter(item.id)}
+                  className={`min-h-[28px] rounded-full px-3 text-[11px] font-bold transition-colors ${
+                    active
+                      ? 'bg-[var(--bg-surface-sub)] text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  My Dept
+                  {item.label}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleShowAllCourses(true)}
-                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-bold transition-colors ${
-                    showAllCourses
-                      ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  All Jotta
-                </button>
-              </div>
-            )}
-
-            <div className="flex shrink-0 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'saved', label: `Saved${visibleBookmarkCount > 0 ? ` (${visibleBookmarkCount})` : ''}` },
-                ] as const
-              ).map((item) => {
-                const active = filter === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setFilter(item.id)}
-                    className={`min-h-[28px] rounded-full px-3 text-[11px] font-bold transition-colors ${
-                      active
-                        ? 'bg-[var(--bg-surface-sub)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
+              );
+            })}
           </div>
         </div>
       </div>

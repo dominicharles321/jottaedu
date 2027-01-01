@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Jotta maskable icon">
+  <defs>
+    <radialGradient id="jotta-m-bg" cx="50%" cy="35%" r="72%">
+      <stop offset="0%" stop-color="#0f2536" />
+      <stop offset="58%" stop-color="#070a0f" />
+      <stop offset="100%" stop-color="#030508" />
+    </radialGradient>
+    <radialGradient id="jotta-m-violet" cx="72%" cy="28%" r="34%">
+      <stop offset="0%" stop-color="#b08cff" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#b08cff" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="jotta-m-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="55%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+    <linearGradient id="jotta-m-dot" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d4beff" />
+      <stop offset="100%" stop-color="#9366ff" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#jotta-m-bg)" />
+  <rect width="512" height="512" fill="url(#jotta-m-violet)" />
+
+  <!-- Centered within safe 62% zone (~19% padding on every edge) -->
+  <g transform="translate(256 256) scale(0.68) translate(-256 -256)">
+    <path
+      d="M286 116 H334 V288 C334 358 286 402 214 402 C158 402 118 370 112 316 L168 308 C172 336 189 352 214 352 C252 352 276 328 276 286 V170 H218 V116 Z"
+      fill="url(#jotta-m-cyan)"
+    />
+    <circle cx="364" cy="144" r="24" fill="url(#jotta-m-dot)" />
+  </g>
+</svg>

@@ -234,7 +234,7 @@ export function CampusUpdatesManager({ isDarkMode, schools }: CampusUpdatesManag
               onChange={(e) => setIsPinned(e.target.checked)}
               className={`h-4 w-4 ${isDarkMode ? 'accent-[#22D3EE]' : 'accent-[#0284C7]'}`}
             />
-            Pin to top of school feed
+            Pin to top of school feed (replaces current pin)
           </label>
           <button
             type="submit"
