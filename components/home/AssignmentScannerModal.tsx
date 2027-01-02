@@ -1,24 +1,29 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
+  BookOpen,
   Camera,
   Check,
   CheckCircle2,
   Copy,
   Image as ImageIcon,
+  Lightbulb,
   LoaderCircle,
+  PenLine,
   RotateCcw,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-
-interface AssignmentStep {
-  title: string;
-  body: string;
-}
+import { renderInlineText } from '@/lib/reader/inlineText';
+import { MathExpression } from '@/lib/reader/mathText';
+import {
+  parseCoachResponse,
+  splitCoachBodySegments,
+} from '@/lib/assignment/parseCoachResponse';
 
 interface AssignmentScannerModalProps {
   open: boolean;
@@ -101,25 +106,42 @@ async function optimizeAssignmentPhoto(inputFile: File): Promise<File> {
   }
 }
 
-function parseSteps(text: string): AssignmentStep[] {
-  const cleaned = text.trim();
-  if (!cleaned) return [];
-  const blocks = cleaned
-    .split(/\n{2,}/)
-    .map((block) => block.trim())
-    .filter(Boolean);
-  if (blocks.length <= 1) {
-    return [{ title: 'Step-by-step explanation', body: cleaned }];
-  }
-  return blocks.map((block, index) => {
-    const lines = block.split('\n');
-    const firstLine = lines[0].replace(/^(\d+[.)]|[-*•]|#+)\s*/, '').replace(/\*\*/g, '').trim();
-    const rest = lines.slice(1).join('\n').trim();
-    if (rest) {
-      return { title: firstLine || `Step ${index + 1}`, body: rest };
-    }
-    return { title: `Step ${index + 1}`, body: firstLine };
-  });
+function CoachFormattedBody({ body }: { body: string }) {
+  const segments = useMemo(() => splitCoachBodySegments(body), [body]);
+
+  if (segments.length === 0) return null;
+
+  return (
+    <div className="space-y-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+      {segments.map((segment, idx) => {
+        if (segment.type === 'math') {
+          return (
+            <div key={idx} className="my-1.5">
+              <MathExpression latex={segment.latex} display />
+            </div>
+          );
+        }
+
+        if (segment.type === 'list') {
+          return (
+            <ul key={idx} className="space-y-1.5 pl-4">
+              {segment.items.map((item, itemIdx) => (
+                <li key={itemIdx} className="list-disc marker:text-[var(--accent-cyan)]">
+                  <span>{renderInlineText(item)}</span>
+                </li>
+              ))}
+            </ul>
+          );
+        }
+
+        return (
+          <p key={idx} className="whitespace-pre-line">
+            {renderInlineText(segment.text)}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 export function AssignmentScannerModal({
@@ -144,9 +166,17 @@ export function AssignmentScannerModal({
 }: AssignmentScannerModalProps) {
   const [fileNote, setFileNote] = useState('');
   const [optimizingImage, setOptimizingImage] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'all' | 'writeThis' | null>(null);
+  const [activeTab, setActiveTab] = useState<'steps' | 'writeThis'>('steps');
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setActiveTab('steps');
+    setCopiedKey(null);
+  }, [reply]);
+
+  const parsed = useMemo(() => parseCoachResponse(reply), [reply]);
 
   if (!open) return null;
 
@@ -215,24 +245,27 @@ export function AssignmentScannerModal({
     onSolve();
   };
 
-  const handleCopy = async () => {
-    if (!reply.trim() || !navigator.clipboard) return;
+  const handleCopyText = async (text: string, key: 'all' | 'writeThis') => {
+    const value = text.trim();
+    if (!value || !navigator.clipboard) return;
     try {
-      await navigator.clipboard.writeText(reply.trim());
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1800);
     } catch {
-      setCopied(false);
+      setCopiedKey(null);
     }
   };
 
   const handleResetAll = () => {
     setFileNote('');
+    setActiveTab('steps');
+    setCopiedKey(null);
     resetFileInputs();
     onReset();
   };
 
-  const steps = parseSteps(reply);
+  const hasAnswer = parsed.steps.length > 0 || Boolean(parsed.writeThis) || Boolean(parsed.keyPoints);
   const quotaExhausted = remainingToday === 0;
   const activeError = error || fileNote;
 
@@ -436,26 +469,26 @@ export function AssignmentScannerModal({
           </button>
         </form>
 
-        {/* Numbered Step-by-Step Explanation Cards */}
-        {steps.length > 0 && (
-          <div className="mt-4 space-y-2.5">
+        {/* Step-by-Step Explanation & "Write this" Notebook Answer */}
+        {hasAnswer && (
+          <div className="mt-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent-cyan)]">
-                <CheckCircle2 className="h-4 w-4" strokeWidth={2.2} />
-                Step-by-step method ({subject})
+                <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2.2} />
+                <span className="truncate">Solution ({subject})</span>
               </p>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void handleCopy()}
+                  onClick={() => void handleCopyText(reply, 'all')}
                   className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
-                  {copied ? (
+                  {copiedKey === 'all' ? (
                     <Check className="h-3.5 w-3.5 text-[var(--accent-cyan)]" strokeWidth={2.4} />
                   ) : (
                     <Copy className="h-3.5 w-3.5" strokeWidth={2} />
                   )}
-                  {copied ? 'Copied' : 'Copy'}
+                  {copiedKey === 'all' ? 'Copied' : 'Copy all'}
                 </button>
                 <button
                   type="button"
@@ -467,22 +500,134 @@ export function AssignmentScannerModal({
                 </button>
               </div>
             </div>
-            {steps.map((step, index) => (
-              <div
-                key={index}
-                className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3"
+
+            {/* Segmented Tab Switcher: Explain vs Write this */}
+            <div
+              role="tablist"
+              aria-label="Assignment Coach answer view"
+              className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'steps'}
+                onClick={() => setActiveTab('steps')}
+                className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                  activeTab === 'steps'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
               >
-                <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan)] font-heading text-[11px] font-extrabold tabular-nums text-[var(--accent-cyan-fg)]">
-                    {index + 1}
-                  </span>
-                  <h3 className="text-xs font-bold text-[var(--text-primary)]">{step.title}</h3>
-                </div>
-                <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {step.body}
-                </p>
+                <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                <span>Steps ({parsed.steps.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'writeThis'}
+                onClick={() => setActiveTab('writeThis')}
+                className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                  activeTab === 'writeThis'
+                    ? 'bg-[var(--accent-cyan)] text-[var(--accent-cyan-fg)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <PenLine className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                <span>Write this</span>
+              </button>
+            </div>
+
+            {activeTab === 'steps' ? (
+              <div role="tabpanel" aria-label="Step-by-step explanation" className="space-y-2.5">
+                {parsed.steps.map((step, index) => (
+                  <div
+                    key={index}
+                    className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3.5"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-cyan)] font-heading text-[11px] font-extrabold tabular-nums text-[var(--accent-cyan-fg)]">
+                        {index + 1}
+                      </span>
+                      <h3 className="text-[13px] font-bold leading-snug text-[var(--text-primary)]">
+                        {renderInlineText(step.title)}
+                      </h3>
+                    </div>
+                    <div className="mt-2">
+                      <CoachFormattedBody body={step.body} />
+                    </div>
+                  </div>
+                ))}
+
+                {parsed.keyPoints && (
+                  <div className="rounded-xl border border-[var(--accent-violet)]/35 bg-[var(--accent-violet-tint)] p-3.5">
+                    <div className="flex items-center gap-2">
+                      <Lightbulb
+                        className="h-4 w-4 shrink-0 text-[var(--accent-violet)]"
+                        strokeWidth={2.2}
+                      />
+                      <h3 className="text-xs font-extrabold text-[var(--text-primary)]">
+                        {renderInlineText(parsed.keyPoints.title)}
+                      </h3>
+                    </div>
+                    <div className="mt-2">
+                      <CoachFormattedBody body={parsed.keyPoints.body} />
+                    </div>
+                  </div>
+                )}
+
+                {parsed.writeThis && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('writeThis')}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl border border-[var(--accent-cyan)]/45 bg-[var(--accent-cyan-tint)] px-3.5 py-2.5 text-left transition-opacity hover:opacity-90"
+                  >
+                    <span className="flex items-center gap-2">
+                      <PenLine className="h-4 w-4 shrink-0 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+                      <span className="text-xs font-bold text-[var(--text-primary)]">
+                        Ready to put it in your book? Open Write this
+                      </span>
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+                  </button>
+                )}
               </div>
-            ))}
+            ) : (
+              <div
+                role="tabpanel"
+                aria-label="What to write in your notebook"
+                className="rounded-2xl border border-[var(--accent-cyan)]/45 border-l-4 border-l-[var(--accent-cyan)] bg-[var(--bg-surface)] p-4"
+              >
+                <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2.5">
+                  <div>
+                    <h3 className="flex items-center gap-1.5 font-heading text-sm font-extrabold text-[var(--text-primary)]">
+                      <PenLine className="h-4 w-4 text-[var(--accent-cyan)]" strokeWidth={2.2} />
+                      <span>Write this in your book</span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                      {parsed.hasExplicitWriteThis
+                        ? 'Clean, exam-ready wording with textbook equations.'
+                        : 'Concise worked lines ready to copy and study.'}
+                    </p>
+                  </div>
+                  {parsed.writeThis && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(parsed.writeThis!.body, 'writeThis')}
+                      className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full bg-[var(--accent-cyan)] px-3 text-[11px] font-bold text-[var(--accent-cyan-fg)] transition-opacity hover:opacity-90"
+                    >
+                      {copiedKey === 'writeThis' ? (
+                        <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" strokeWidth={2.2} />
+                      )}
+                      {copiedKey === 'writeThis' ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                </div>
+
+                {parsed.writeThis && <CoachFormattedBody body={parsed.writeThis.body} />}
+              </div>
+            )}
           </div>
         )}
       </div>
