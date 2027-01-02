@@ -31,6 +31,7 @@ import { DeviceLockCard } from '@/components/DeviceLockCard';
 import { initSpeechEngine, type SpeechEngine } from '@/lib/reader/listenEngine';
 import { renderInlineText } from '@/lib/reader/inlineText';
 import { buildPageSpeechText } from '@/lib/reader/speechPages';
+import { findNextReadablePageIndex, resolveSwipePageDelta } from '@/lib/reader/readerNavigation';
 import {
   extractTopicSubtitle,
   paginateTopic,
@@ -72,6 +73,7 @@ type FontSizePreset = 'sm' | 'md' | 'lg';
 type ReaderSurface = 'midnight' | 'daylight' | 'paper';
 const READER_FONT_KEY = 'jotta-reader-font-v1';
 const READER_SURFACE_KEY = 'jotta-reader-surface-v1';
+const READER_CONTINUOUS_KEY = 'jotta-reader-continuous-v1';
 const OFFLINE_TOPIC_PREFIX = 'jotta-offline-topic:';
 const LAST_READ_KEY = 'jotta-last-read-v1';
 const COMPLETED_TOPICS_KEY = 'jotta-completed-topics-v1';
@@ -116,10 +118,22 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   const [ttsNotice, setTtsNotice] = useState('');
   const [audioSpeed, setAudioSpeed] = useState(1.0);
   const [naturalPacing, setNaturalPacing] = useState(true);
+  const [continuousRead, setContinuousRead] = useState(true);
+  const [pageTurnDir, setPageTurnDir] = useState<'next' | 'prev' | null>(null);
   const speechRef = useRef<SpeechEngine | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const ttsCacheRef = useRef<Map<string, string>>(new Map());
   const ttsAbortRef = useRef<AbortController | null>(null);
+  const playbackSessionRef = useRef(0);
+  const autoAdvanceTimerRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const continuousReadRef = useRef(true);
+  const currentPageIndexRef = useRef(0);
+  const pagesRef = useRef<ReaderPage[]>([]);
+  const topicRef = useRef<TopicPayload | null>(null);
+  const subtitleRef = useRef('');
+  const audioSpeedRef = useRef(1.0);
+  const isSignedInRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -131,10 +145,41 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       if (savedSurface === 'midnight' || savedSurface === 'daylight' || savedSurface === 'paper') {
         setReaderSurface(savedSurface);
       }
+      const savedContinuous = window.localStorage.getItem(READER_CONTINUOUS_KEY);
+      if (savedContinuous === '0' || savedContinuous === 'false') {
+        setContinuousRead(false);
+        continuousReadRef.current = false;
+      }
     } catch {
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    continuousReadRef.current = continuousRead;
+  }, [continuousRead]);
+
+  useEffect(() => {
+    currentPageIndexRef.current = currentPageIndex;
+  }, [currentPageIndex]);
+
+  useEffect(() => {
+    audioSpeedRef.current = audioSpeed;
+  }, [audioSpeed]);
+
+  useEffect(() => {
+    isSignedInRef.current = Boolean(session?.user);
+  }, [session?.user]);
+
+  const updateContinuousRead = (next: boolean) => {
+    setContinuousRead(next);
+    continuousReadRef.current = next;
+    try {
+      window.localStorage.setItem(READER_CONTINUOUS_KEY, next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
 
   const updateFontSize = (next: FontSizePreset) => {
     setFontSize(next);
@@ -250,6 +295,11 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     const engine = initSpeechEngine();
     speechRef.current = engine;
     return () => {
+      playbackSessionRef.current += 1;
+      if (autoAdvanceTimerRef.current !== null) {
+        window.clearTimeout(autoAdvanceTimerRef.current);
+        autoAdvanceTimerRef.current = null;
+      }
       ttsAbortRef.current?.abort();
       if (audioElRef.current) {
         audioElRef.current.pause();
@@ -289,6 +339,12 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
       gistSummary: topic.gistSummary,
     });
   }, [topic]);
+
+  useEffect(() => {
+    pagesRef.current = pages;
+    topicRef.current = topic;
+    subtitleRef.current = subtitle;
+  }, [pages, subtitle, topic]);
 
   const gistPoints = useMemo(() => {
     if (!topic?.gistSummary?.trim()) return [];
@@ -656,6 +712,11 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
   };
 
   const stopAudio = () => {
+    playbackSessionRef.current += 1;
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
     ttsAbortRef.current?.abort();
     ttsAbortRef.current = null;
     if (audioElRef.current) {
@@ -670,15 +731,50 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     setAudioSource(null);
   };
 
-  const goToPage = (index: number) => {
-    if (index < 0 || index >= totalPages) return;
+  const goToPage = (index: number, direction?: 'next' | 'prev') => {
+    if (index < 0 || index >= totalPages || index === currentPageIndex) return;
     stopAudio();
+    const resolvedDir = direction ?? (index > currentPageIndex ? 'next' : 'prev');
+    setPageTurnDir(resolvedDir);
     setCurrentPageIndex(index);
+    currentPageIndexRef.current = index;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleNext = () => goToPage(currentPageIndex + 1);
-  const handlePrev = () => goToPage(currentPageIndex - 1);
+  const handleNext = () => goToPage(currentPageIndex + 1, 'next');
+  const handlePrev = () => goToPage(currentPageIndex - 1, 'prev');
+
+  const handleReaderTouchStart = (event: React.TouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (
+      target?.closest(
+        'button, a, input, textarea, select, pre, code, table, .katex-display, .jotta-zoomable-media, [data-no-swipe]'
+      )
+    ) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const handleReaderTouchEnd = (event: React.TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || event.changedTouches.length !== 1) return;
+    const touch = event.changedTouches[0];
+    const delta = resolveSwipePageDelta({
+      dx: touch.clientX - start.x,
+      dy: touch.clientY - start.y,
+      durationMs: Date.now() - start.time,
+    });
+    if (delta === 1) handleNext();
+    else if (delta === -1) handlePrev();
+  };
 
   const toggleBookmark = () => {
     try {
@@ -697,106 +793,118 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
     }
   };
 
-  const playDeviceSpeech = (cleanText: string) => {
+  const finishPlaybackState = () => {
+    setIsLoadingAudio(false);
+    setIsPlayingAudio(false);
+    setIsAudioPaused(false);
+    setAudioSource(null);
+    audioElRef.current = null;
+  };
+
+  const handlePageAudioEnded = (pageIndex: number, playbackSession: number) => {
+    if (playbackSessionRef.current !== playbackSession) return;
+    audioElRef.current = null;
+
+    if (!continuousReadRef.current) {
+      finishPlaybackState();
+      return;
+    }
+
+    const nextIdx = findNextReadablePageIndex(pagesRef.current, pageIndex);
+    if (nextIdx === null) {
+      finishPlaybackState();
+      setTtsNotice('Finished reading lesson.');
+      window.setTimeout(() => setTtsNotice(''), 3500);
+      return;
+    }
+
+    setPageTurnDir('next');
+    setCurrentPageIndex(nextIdx);
+    currentPageIndexRef.current = nextIdx;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+    }
+    autoAdvanceTimerRef.current = window.setTimeout(() => {
+      autoAdvanceTimerRef.current = null;
+      if (playbackSessionRef.current !== playbackSession) return;
+      startReadingPage(nextIdx, playbackSession);
+    }, 280);
+  };
+
+  const playDeviceSpeech = (cleanText: string, pageIndex: number, playbackSession: number) => {
     const engine = speechRef.current;
     if (!engine) {
-      setIsPlayingAudio(false);
-      setIsAudioPaused(false);
-      setAudioSource(null);
+      finishPlaybackState();
       return;
     }
     setAudioSource('device');
     engine.speak(cleanText, {
       onEnd: () => {
-        setIsPlayingAudio(false);
-        setIsAudioPaused(false);
-        setAudioSource(null);
+        if (playbackSessionRef.current !== playbackSession) return;
+        handlePageAudioEnded(pageIndex, playbackSession);
       },
       onError: () => {
-        setIsPlayingAudio(false);
-        setIsAudioPaused(false);
-        setAudioSource(null);
+        if (playbackSessionRef.current !== playbackSession) return;
+        finishPlaybackState();
       },
     });
     setIsPlayingAudio(true);
     setIsAudioPaused(false);
   };
 
-  const playAudioDataUrl = (dataUrl: string) => {
+  const playAudioDataUrl = (dataUrl: string, pageIndex: number, playbackSession: number) => {
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current = null;
     }
     const audio = new Audio(dataUrl);
-    audio.playbackRate = audioSpeed;
+    audio.playbackRate = audioSpeedRef.current;
     audio.onended = () => {
-      setIsPlayingAudio(false);
-      setIsAudioPaused(false);
-      setAudioSource(null);
-      audioElRef.current = null;
+      if (playbackSessionRef.current !== playbackSession) return;
+      handlePageAudioEnded(pageIndex, playbackSession);
     };
     audio.onerror = () => {
-      setIsPlayingAudio(false);
-      setIsAudioPaused(false);
-      setAudioSource(null);
-      audioElRef.current = null;
+      if (playbackSessionRef.current !== playbackSession) return;
+      finishPlaybackState();
     };
     audioElRef.current = audio;
     setAudioSource('gemini');
     setIsPlayingAudio(true);
     setIsAudioPaused(false);
     void audio.play().catch(() => {
-      setIsPlayingAudio(false);
-      setIsAudioPaused(false);
-      setAudioSource(null);
-      audioElRef.current = null;
+      if (playbackSessionRef.current !== playbackSession) return;
+      finishPlaybackState();
     });
   };
 
-  const toggleSpeech = () => {
-    if (!currentPage) return;
-
-    if (isLoadingAudio) {
-      stopAudio();
+  const startReadingPage = (pageIndex: number, playbackSession: number) => {
+    const targetPage = pagesRef.current[pageIndex];
+    const activeTopic = topicRef.current;
+    if (!targetPage || !activeTopic) {
+      finishPlaybackState();
+      return;
+    }
+    const cleanText = buildPageSpeechText(targetPage, activeTopic.title, subtitleRef.current);
+    if (!cleanText) {
+      handlePageAudioEnded(pageIndex, playbackSession);
       return;
     }
 
-    if (isPlayingAudio) {
-      if (audioSource === 'gemini' && audioElRef.current) {
-        audioElRef.current.pause();
-      } else {
-        speechRef.current?.pause();
-      }
-      setIsPlayingAudio(false);
-      setIsAudioPaused(true);
-      return;
-    }
-
-    if (isAudioPaused) {
-      if (audioSource === 'gemini' && audioElRef.current) {
-        void audioElRef.current.play();
-      } else {
-        speechRef.current?.resume();
-      }
-      setIsPlayingAudio(true);
-      setIsAudioPaused(false);
-      return;
-    }
-
-    const cleanText = getPageSpeechText(currentPage);
-    if (!cleanText) return;
-
-    const cacheKey = `${topicId}:${currentPageIndex}`;
+    const cacheKey = `${activeTopic.id}:${pageIndex}`;
     const cachedUrl = getLocalTtsClip(cacheKey);
     if (cachedUrl) {
-      playAudioDataUrl(cachedUrl);
+      playAudioDataUrl(cachedUrl, pageIndex, playbackSession);
       return;
     }
 
-    if (!session?.user) {
-      setTtsNotice('Playing Device Voice. Sign in to use Jotta Studio Voice.');
-      window.setTimeout(() => setTtsNotice(''), 5500);
-      playDeviceSpeech(cleanText);
+    if (!isSignedInRef.current) {
+      if (pageIndex === currentPageIndexRef.current && !ttsNotice) {
+        setTtsNotice('Playing Device Voice. Sign in to use Jotta Studio Voice.');
+        window.setTimeout(() => setTtsNotice(''), 5500);
+      }
+      playDeviceSpeech(cleanText, pageIndex, playbackSession);
       return;
     }
 
@@ -830,20 +938,59 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
         if (!data?.audioBase64) throw new Error('Empty audio');
         const dataUrl = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
         saveLocalTtsClip(cacheKey, dataUrl);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || playbackSessionRef.current !== playbackSession) return;
         setIsLoadingAudio(false);
-        playAudioDataUrl(dataUrl);
+        playAudioDataUrl(dataUrl, pageIndex, playbackSession);
       })
       .catch(() => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || playbackSessionRef.current !== playbackSession) return;
         setIsLoadingAudio(false);
-        playDeviceSpeech(cleanText);
+        playDeviceSpeech(cleanText, pageIndex, playbackSession);
       })
       .finally(() => {
         if (ttsAbortRef.current === controller) {
           ttsAbortRef.current = null;
         }
       });
+  };
+
+  const toggleSpeech = () => {
+    if (!currentPage) return;
+
+    if (isLoadingAudio) {
+      stopAudio();
+      return;
+    }
+
+    if (isPlayingAudio) {
+      if (autoAdvanceTimerRef.current !== null) {
+        window.clearTimeout(autoAdvanceTimerRef.current);
+        autoAdvanceTimerRef.current = null;
+      }
+      if (audioSource === 'gemini' && audioElRef.current) {
+        audioElRef.current.pause();
+      } else {
+        speechRef.current?.pause();
+      }
+      setIsPlayingAudio(false);
+      setIsAudioPaused(true);
+      return;
+    }
+
+    if (isAudioPaused) {
+      if (audioSource === 'gemini' && audioElRef.current) {
+        void audioElRef.current.play();
+      } else {
+        speechRef.current?.resume();
+      }
+      setIsPlayingAudio(true);
+      setIsAudioPaused(false);
+      return;
+    }
+
+    const nextSession = playbackSessionRef.current + 1;
+    playbackSessionRef.current = nextSession;
+    startReadingPage(currentPageIndex, nextSession);
   };
 
   const bodyTextClass =
@@ -981,8 +1128,19 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
         </div>
       </header>
 
-      {/* Main Editorial Container */}
-      <main className="mx-auto max-w-[42rem] px-5 pt-5">
+      {/* Main Editorial Container (supports horizontal swipe left/right to turn pages) */}
+      <main
+        key={`${topic.id}:${currentPageIndex}`}
+        onTouchStart={handleReaderTouchStart}
+        onTouchEnd={handleReaderTouchEnd}
+        className={`mx-auto max-w-[42rem] px-5 pt-5 ${
+          pageTurnDir === 'next'
+            ? 'jotta-page-next'
+            : pageTurnDir === 'prev'
+              ? 'jotta-page-prev'
+              : ''
+        }`}
+      >
         {/* Hero Title + Subtitle */}
         <div className="mb-6">
           <h1 className="font-heading text-[26px] font-extrabold leading-[1.18] tracking-tight text-[var(--text-primary)] sm:text-[31px]">
@@ -1189,7 +1347,7 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
                 ? 'Preparing natural voice…'
                 : `Reading aloud (${audioSpeed.toFixed(1)}x${
                     audioSource === 'device' ? ' · Device' : ''
-                  })`}
+                  }${continuousRead ? ' · Auto-next' : ''})`}
             </span>
             <button type="button" onClick={stopAudio} className="font-bold text-[var(--accent-cyan)]">
               Stop
@@ -1445,6 +1603,23 @@ export function BookReader({ topicId, courseId, initialShowGist = false, onBack 
                     {speed.toFixed(1)}x
                   </button>
                 ))}
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Keep reading next page automatically
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateContinuousRead(!continuousRead)}
+                  aria-pressed={continuousRead}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                    continuousRead
+                      ? 'bg-[var(--accent-cyan-tint)] text-[var(--accent-cyan)]'
+                      : 'bg-[var(--bg-surface-sub)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Continuous Read: {continuousRead ? 'On' : 'Off'}
+                </button>
               </div>
             </div>
 

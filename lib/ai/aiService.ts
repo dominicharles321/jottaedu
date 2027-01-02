@@ -186,7 +186,10 @@ export async function generateAiAnswer(
     try {
       const ai = new GoogleGenAI({
         apiKey: value,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+          timeout: timeoutMs,
+        },
       });
 
       const createPromise = ai.interactions.create({
