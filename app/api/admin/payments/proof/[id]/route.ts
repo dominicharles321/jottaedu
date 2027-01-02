@@ -48,7 +48,7 @@ export async function GET(
         'Content-Type': media.mimeType,
         'Content-Length': String(bytes.length),
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, max-age=300',
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (error) {
